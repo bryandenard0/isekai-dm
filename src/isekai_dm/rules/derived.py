@@ -1,7 +1,7 @@
 """Numbers computed from a character: AC, saves, skills, passive Perception, initiative."""
 from __future__ import annotations
 
-from isekai_dm.rules.abilities import modifier, proficiency_bonus
+from isekai_dm.rules.abilities import modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.srd import Srd
 
@@ -23,6 +23,7 @@ def armor_class(srd: Srd, ch: Character) -> int:
 
 
 def save_bonus(ch: Character, ability: str) -> int:
+    ability = normalize_ability(ability)
     bonus = modifier(ch.ability_scores[ability])
     if ability in ch.save_proficiencies:
         bonus += proficiency_bonus(ch.level)

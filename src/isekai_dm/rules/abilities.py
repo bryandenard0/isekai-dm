@@ -1,7 +1,10 @@
 """Ability scores, modifiers, proficiency bonus, and the 2024 background increase."""
 from __future__ import annotations
 
+import difflib
+
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.srd import SrdLookupError
 
 ABILITIES = ("str", "dex", "con", "int", "wis", "cha")
 ABILITY_NAMES = {
@@ -10,6 +13,30 @@ ABILITY_NAMES = {
 }
 STANDARD_ARRAY = (15, 14, 13, 12, 10, 8)
 MAX_SCORE = 20
+_ABILITY_KEYS = {**{a: a for a in ABILITIES}, **{n.lower(): a for a, n in ABILITY_NAMES.items()}}
+
+
+def normalize_ability(name: str) -> str:
+    """'DEX', ' Dex ', 'Dexterity' -> 'dex'. Unknown names raise with a suggestion."""
+    key = str(name).strip().lower()
+    if key in _ABILITY_KEYS:
+        return _ABILITY_KEYS[key]
+    close = difflib.get_close_matches(key, list(_ABILITY_KEYS), n=2, cutoff=0.6)
+    hint = f" Did you mean: {', '.join(ABILITY_NAMES[_ABILITY_KEYS[c]] for c in close)}?" if close else ""
+    raise SrdLookupError(f"'{str(name).strip()}' is not an ability. Abilities: {_names(ABILITIES)}.{hint}")
+
+
+def _normalize_keys(values: dict[str, int]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for key, value in values.items():
+        try:
+            ability = normalize_ability(key)
+        except SrdLookupError as e:
+            raise CreationError(str(e)) from e
+        if ability in out:
+            raise CreationError(f"{ABILITY_NAMES[ability]} is listed twice.")
+        out[ability] = value
+    return out
 
 
 def modifier(score: int) -> int:
@@ -25,6 +52,7 @@ def _names(abilities) -> str:
 
 
 def assign_standard_array(assignment: dict[str, int]) -> dict[str, int]:
+    assignment = _normalize_keys(assignment)
     if set(assignment) != set(ABILITIES):
         raise CreationError(f"Give a score to each of the six abilities: {_names(ABILITIES)}.")
     if sorted(assignment.values(), reverse=True) != list(STANDARD_ARRAY):
@@ -33,6 +61,7 @@ def assign_standard_array(assignment: dict[str, int]) -> dict[str, int]:
 
 
 def apply_background_increase(scores: dict[str, int], background: dict, increase: dict[str, int]) -> dict[str, int]:
+    increase = _normalize_keys(increase)
     allowed = [a["index"] for a in background["ability_scores"]]
     bg_name = background["name"]
     outside = [a for a in increase if a not in allowed]

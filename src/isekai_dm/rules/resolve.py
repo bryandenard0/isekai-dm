@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, proficiency_bonus
+from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, parse, roll
 from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
@@ -52,6 +52,7 @@ def _resolve(kind: str, ability: str, skill: str | None, dc: int, parts: list[tu
 
 
 def saving_throw(ch: Character, ability: str, *, dc: int, rng: Rng, mode: RollMode = RollMode.NORMAL) -> CheckResult:
+    ability = normalize_ability(ability)
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
     if ability in ch.save_proficiencies:
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
@@ -60,6 +61,7 @@ def saving_throw(ch: Character, ability: str, *, dc: int, rng: Rng, mode: RollMo
 
 def ability_check(srd: Srd, ch: Character, ability: str, *, dc: int, rng: Rng, skill: str | None = None,
                   mode: RollMode = RollMode.NORMAL) -> CheckResult:
+    ability = normalize_ability(ability)
     skill_index = srd.skill(skill)["index"] if skill else None
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
     if skill_index and skill_index in ch.skill_proficiencies:
@@ -76,10 +78,10 @@ def _properties(record: dict) -> set[str]:
 
 
 def _attack_ability(ch: Character, record: dict) -> str:
-    if "ranged-weapons" in _categories(record):
-        return "dex"
     if "finesse" in _properties(record):
         return max(("str", "dex"), key=lambda a: ch.ability_scores[a])
+    if "ranged-weapons" in _categories(record):
+        return "dex"
     return "str"
 
 
@@ -109,9 +111,13 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     damage_roll = None
     damage = 0
     if hit:
-        base = parse(damage_info["damage_dice"])
-        expr = DiceExpr(base.count, base.sides, base.modifier + ability_mod)
-        damage_roll = roll(expr, rng, extra_dice=base.count if critical else 0)
-        damage = max(0, damage_roll.total)
+        dice_text = str(damage_info["damage_dice"]).strip()
+        if dice_text.isdigit():  # flat damage (Blowgun: 1); a critical has no dice to double
+            damage = max(0, int(dice_text) + ability_mod)
+        else:
+            base = parse(dice_text)
+            expr = DiceExpr(base.count, base.sides, base.modifier + ability_mod)
+            damage_roll = roll(expr, rng, extra_dice=base.count if critical else 0)
+            damage = max(0, damage_roll.total)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
                         damage_info["damage_type"]["index"], tuple(parts))

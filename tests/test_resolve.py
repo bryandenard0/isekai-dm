@@ -38,7 +38,7 @@ def test_kunai_finesse_attack(srd, kaito):
 
 
 def test_katana_uses_strength(srd, kaito):
-    assert weapon_attack(srd, kaito, "Katana", target_ac=10, rng=FixedRng([10, 5])).attack_bonus == 2
+    assert weapon_attack(srd, kaito, "Katana", target_ac=10, rng=FixedRng([10, 5])).attack_bonus == 0  # 2024 Rogue: no longsword training
 
 
 def test_katana_two_handed_uses_d10(srd, kaito):

@@ -1,0 +1,64 @@
+"""Corrections applied on load where the vendored data still carries 2014 values.
+
+Each entry is checked against the SRD 5.2.1 Core Traits tables (see SOURCE.md) and pinned by
+tests/test_errata.py. Rules that are stated as a property ("Martial weapons that have the Finesse or
+Light property") are computed from the weapon data instead of listed by hand.
+"""
+from __future__ import annotations
+
+import copy
+
+SKILL_OPTIONS_ADD = {"fighter": ["persuasion"], "wizard": ["nature"]}
+SKILL_OPTIONS_REMOVE = {"rogue": ["performance"]}
+MARTIAL_BY_PROPERTY = {"rogue": {"finesse", "light"}, "monk": {"light"}}
+CATEGORY_REPLACE = {"hide-armor": ("light-armor", "medium-armor")}
+
+
+def _skill_ref(skill: str) -> dict:
+    return {"option_type": "reference",
+            "item": {"index": f"skill-{skill}", "name": f"Skill: {skill.replace('-', ' ').title()}",
+                     "url": f"/api/2024/proficiencies/skill-{skill}"}}
+
+
+def _skill_choice(cls: dict) -> dict | None:
+    for choice in cls.get("proficiency_choices", []):
+        opts = choice["from"]["options"]
+        if opts and all(o.get("option_type") == "reference" and o["item"]["index"].startswith("skill-")
+                        for o in opts):
+            return choice
+    return None
+
+
+def apply_class_errata(classes: list[dict], equipment: list[dict]) -> list[dict]:
+    classes = copy.deepcopy(classes)
+    martial = [e for e in equipment
+               if any(c["index"] == "martial-weapons" for c in e.get("equipment_categories", []))]
+    for cls in classes:
+        idx = cls["index"]
+        choice = _skill_choice(cls)
+        if choice is not None:
+            opts = choice["from"]["options"]
+            drop = {f"skill-{s}" for s in SKILL_OPTIONS_REMOVE.get(idx, [])}
+            opts[:] = [o for o in opts if o["item"]["index"] not in drop]
+            have = {o["item"]["index"] for o in opts}
+            opts.extend(_skill_ref(s) for s in SKILL_OPTIONS_ADD.get(idx, []) if f"skill-{s}" not in have)
+        if idx in MARTIAL_BY_PROPERTY:
+            wanted = MARTIAL_BY_PROPERTY[idx]
+            allowed = {f"{e['index']}s" for e in martial
+                       if wanted & {p["index"] for p in e.get("properties", [])}}
+            all_martial = {f"{e['index']}s" for e in martial}
+            kept = [p for p in cls["proficiencies"] if p["index"] not in all_martial]
+            kept += [{"index": a, "name": a.replace("-", " ").title(), "url": ""} for a in sorted(allowed)]
+            cls["proficiencies"] = kept
+    return classes
+
+
+def apply_equipment_errata(equipment: list[dict]) -> list[dict]:
+    equipment = copy.deepcopy(equipment)
+    for item in equipment:
+        if item["index"] in CATEGORY_REPLACE:
+            old, new = CATEGORY_REPLACE[item["index"]]
+            for cat in item.get("equipment_categories", []):
+                if cat["index"] == old:
+                    cat.update(index=new, name=new.replace("-", " ").title())
+    return equipment

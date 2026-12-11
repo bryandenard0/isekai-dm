@@ -30,3 +30,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Corrections applied on load
+
+The vendored data still carries a few 2014 values. `src/isekai_dm/srd/errata.py` corrects them when the data is
+loaded, checked against the Core Traits tables of SRD 5.2.1, and `tests/test_errata.py` pins the result:
+
+- Fighter skill options gain Persuasion; Wizard skill options gain Nature; Rogue skill options lose Performance.
+- Rogue and Monk martial-weapon training is computed from the rule, not listed: Rogue = Martial weapons with the
+  Finesse or Light property (this removes Longsword); Monk = Martial weapons with the Light property.
+- Hide Armor is Medium armor, not Light.

@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 
 from isekai_dm.rules.abilities import apply_background_increase, assign_standard_array, modifier
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd, SrdLookupError
 
 _SKILL_PREFIX = "skill-"
@@ -70,9 +71,16 @@ def build_character(
         cls_record = srd.cls(class_name)
         species = srd.species(species_name)
         background = srd.background(background_name)
-        armor_index = srd.equipment(armor)["index"] if armor else None
+        armor_record = srd.equipment(armor) if armor else None
+        for weapon in weapons:
+            resolve_weapon(srd, weapon)
     except SrdLookupError as e:
         raise CreationError(str(e)) from e
+    if armor_record is not None:
+        categories = {c["index"] for c in armor_record.get("equipment_categories", [])}
+        if "armor" not in categories or armor_record["index"] == "shield":
+            raise CreationError(f"'{armor_record['name']}' is not body armor. Shields are chosen separately.")
+    armor_index = armor_record["index"] if armor_record else None
 
     final_scores = apply_background_increase(assign_standard_array(scores), background, background_increase)
 

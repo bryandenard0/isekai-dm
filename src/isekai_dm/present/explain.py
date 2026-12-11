@@ -3,7 +3,15 @@ from __future__ import annotations
 
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.dice import RollMode, RollResult
 from isekai_dm.rules.resolve import PROFICIENCY, AttackResult, CheckResult
+
+
+def _mode_note(r: RollResult) -> str:
+    if r.mode is RollMode.NORMAL:
+        return ""
+    label, kept = ("Advantage", "higher") if r.mode is RollMode.ADVANTAGE else ("Disadvantage", "lower")
+    return f" ({label}: rolled {r.rolls[0]} and {r.rolls[1]}, kept the {kept}.)"
 
 
 def _plus(value: int) -> str:
@@ -20,15 +28,17 @@ def explain_save(ch: Character, r: CheckResult, class_name: str) -> str:
     d20 = r.roll.total
     outcome = "Success!" if r.success else "Failure."
     return (f"📘 Your {short} save is {r.bonus:+d}: {why}.\n"
-            f"→ {d20} {_plus(r.bonus)} = {r.total} vs DC {r.dc}. {outcome}")
+            f"→ {d20} {_plus(r.bonus)} = {r.total} vs DC {r.dc}. {outcome}{_mode_note(r.roll)}")
 
 
 def explain_attack(a: AttackResult) -> str:
     name = a.weapon.display_name
+    note = _mode_note(a.roll)
     if a.roll.natural == 1:
-        return f"→ {name}: natural 1. Miss."
+        return f"→ {name}: natural 1. Miss.{note}"
     if a.critical:
-        return f"→ {name}: natural 20! Critical hit for {a.damage} {a.damage_type} damage."
+        return f"→ {name}: natural 20! Critical hit for {a.damage} {a.damage_type} damage.{note}"
     d20 = a.roll.total
     head = f"→ {name}: {d20} {_plus(a.attack_bonus)} = {d20 + a.attack_bonus} vs AC {a.target_ac}."
-    return f"{head} Hit for {a.damage} {a.damage_type} damage." if a.hit else f"{head} Miss."
+    result = f" Hit for {a.damage} {a.damage_type} damage." if a.hit else " Miss."
+    return f"{head}{result}{note}"

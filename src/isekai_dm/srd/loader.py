@@ -7,6 +7,8 @@ import re
 from functools import cache
 from pathlib import Path
 
+from isekai_dm.srd.errata import apply_class_errata, apply_equipment_errata
+
 DATA_DIR = Path(__file__).parent / "data"
 
 
@@ -43,13 +45,17 @@ class _Table:
 
 class Srd:
     def __init__(self, data_dir: Path):
-        def table(kind: str, filename: str) -> _Table:
-            return _Table(kind, json.loads((data_dir / f"5e-SRD-{filename}.json").read_text(encoding="utf-8")))
+        def read(filename: str) -> list[dict]:
+            return json.loads((data_dir / f"5e-SRD-{filename}.json").read_text(encoding="utf-8"))
 
-        self._classes = table("class", "Classes")
+        def table(kind: str, filename: str) -> _Table:
+            return _Table(kind, read(filename))
+
+        equipment = apply_equipment_errata(read("Equipment"))
+        self._classes = _Table("class", apply_class_errata(read("Classes"), equipment))
         self._species = table("species", "Species")
         self._backgrounds = table("background", "Backgrounds")
-        self._equipment = table("equipment", "Equipment")
+        self._equipment = _Table("equipment", equipment)
         self._skills = table("skill", "Skills")
         self._levels = table("class level", "Levels")
 
@@ -67,6 +73,9 @@ class Srd:
 
     def equipment(self, name: str) -> dict:
         return self._equipment.get(name)
+
+    def equipment_records(self) -> list[dict]:
+        return list(self._equipment.records)
 
     def skill(self, name: str) -> dict:
         return self._skills.get(name)

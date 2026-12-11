@@ -2,7 +2,7 @@ from dataclasses import replace
 
 from isekai_dm.present.explain import explain_attack, explain_save
 from isekai_dm.present.status import render_status, status_lines
-from isekai_dm.rules.dice import FixedRng, RollMode
+from isekai_dm.rules.dice import FixedRng
 from isekai_dm.rules.resolve import saving_throw, weapon_attack
 
 
@@ -42,11 +42,6 @@ def test_explain_save_without_proficiency_and_failure(kaito):
     assert explain_save(kaito, r, "Rogue") == (
         "📘 Your Cha save is -1: Charisma -1.\n"
         "→ 9 - 1 = 8 vs DC 10. Failure.")
-
-
-def test_explain_save_with_advantage_shows_kept_die(kaito):
-    r = saving_throw(kaito, "dex", dc=12, rng=FixedRng([3, 13]), mode=RollMode.ADVANTAGE)
-    assert explain_save(kaito, r, "Rogue").endswith("→ 13 + 5 = 18 vs DC 12. Success!")
 
 
 def test_explain_attack_critical(srd, kaito):

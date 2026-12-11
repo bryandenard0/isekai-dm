@@ -54,10 +54,12 @@ class DiceExpr:
         return f"{self.count}d{self.sides}{mod}"
 
 
-_PATTERN = re.compile(r"^\s*(\d*)\s*d\s*(\d+)\s*(?:([+-])\s*(\d+))?\s*$", re.IGNORECASE)
+_PATTERN = re.compile(r"^\s*(\d{0,3})\s*d\s*(\d{1,3})\s*(?:([+-])\s*(\d{1,4}))?\s*$", re.IGNORECASE)
 
 
 def parse(expr: str) -> DiceExpr:
+    if not isinstance(expr, str):
+        raise DiceError(f"{expr!r} is not a dice expression like 1d20+5.")
     match = _PATTERN.match(expr)
     if not match:
         raise DiceError(f"'{expr}' is not a dice expression like 1d20+5.")
@@ -79,6 +81,7 @@ class RollResult:
     modifier: int
     total: int
     natural: int | None
+    mode: RollMode = RollMode.NORMAL
 
 
 def roll(expr: str | DiceExpr, rng: Rng, mode: RollMode = RollMode.NORMAL, extra_dice: int = 0) -> RollResult:
@@ -94,5 +97,5 @@ def roll(expr: str | DiceExpr, rng: Rng, mode: RollMode = RollMode.NORMAL, extra
         kept = rolls
     return RollResult(
         expr=e, rolls=rolls, kept=kept, modifier=e.modifier,
-        total=sum(kept) + e.modifier, natural=kept[0] if single_d20 else None,
+        total=sum(kept) + e.modifier, natural=kept[0] if single_d20 else None, mode=mode,
     )
