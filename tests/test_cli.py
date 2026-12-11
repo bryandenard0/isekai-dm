@@ -1,0 +1,19 @@
+from isekai_dm.cli import main
+
+
+def test_demo_is_reproducible(capsys):
+    assert main(["demo", "--seed", "7"]) == 0
+    first = capsys.readouterr().out
+    main(["demo", "--seed", "7"])
+    assert capsys.readouterr().out == first
+    assert "STATUS ─ Kaito · Lv 1 Rogue" in first
+    assert "📘 Your Dex save is +5" in first
+    assert "Kunai (Dagger rules)" in first
+
+
+def test_different_seeds_can_differ(capsys):
+    outputs = set()
+    for seed in range(5):
+        main(["demo", "--seed", str(seed)])
+        outputs.add(capsys.readouterr().out)
+    assert len(outputs) > 1

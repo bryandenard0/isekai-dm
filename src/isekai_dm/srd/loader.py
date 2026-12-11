@@ -1,0 +1,93 @@
+"""Load the vendored SRD 5.2.1 (2024 rules) data and look records up by name or index."""
+from __future__ import annotations
+
+import difflib
+import json
+import re
+from functools import cache
+from pathlib import Path
+
+from isekai_dm.srd.errata import apply_class_errata, apply_equipment_errata
+
+DATA_DIR = Path(__file__).parent / "data"
+
+
+class SrdLookupError(KeyError):
+    """A rules record was not found. The message suggests the closest valid names."""
+
+    def __str__(self) -> str:  # KeyError wraps its message in quotes; show it plainly
+        return str(self.args[0]) if self.args else ""
+
+
+def normalize(name: str) -> str:
+    """'  Sleight of Hand ' -> 'sleight-of-hand'."""
+    return re.sub(r"[\s_]+", "-", name.strip().lower())
+
+
+class _Table:
+    def __init__(self, kind: str, records: list[dict]):
+        self.kind = kind
+        self.records = records
+        self._by_key: dict[str, dict] = {}
+        for r in records:
+            self._by_key[r["index"]] = r
+            self._by_key.setdefault(normalize(r["name"]), r)
+
+    def get(self, name: str) -> dict:
+        key = normalize(name)
+        if key in self._by_key:
+            return self._by_key[key]
+        indexes = [r["index"] for r in self.records]
+        close = difflib.get_close_matches(key, indexes, n=3, cutoff=0.5)
+        hint = f" Did you mean: {', '.join(close)}?" if close else ""
+        raise SrdLookupError(f"No {self.kind} named '{name.strip()}'.{hint}")
+
+
+class Srd:
+    def __init__(self, data_dir: Path):
+        def read(filename: str) -> list[dict]:
+            return json.loads((data_dir / f"5e-SRD-{filename}.json").read_text(encoding="utf-8"))
+
+        def table(kind: str, filename: str) -> _Table:
+            return _Table(kind, read(filename))
+
+        equipment = apply_equipment_errata(read("Equipment"))
+        self._classes = _Table("class", apply_class_errata(read("Classes"), equipment))
+        self._species = table("species", "Species")
+        self._backgrounds = table("background", "Backgrounds")
+        self._equipment = _Table("equipment", equipment)
+        self._skills = table("skill", "Skills")
+        self._levels = table("class level", "Levels")
+
+    def cls(self, name: str) -> dict:
+        return self._classes.get(name)
+
+    def classes(self) -> list[dict]:
+        return list(self._classes.records)
+
+    def species(self, name: str) -> dict:
+        return self._species.get(name)
+
+    def background(self, name: str) -> dict:
+        return self._backgrounds.get(name)
+
+    def equipment(self, name: str) -> dict:
+        return self._equipment.get(name)
+
+    def equipment_records(self) -> list[dict]:
+        return list(self._equipment.records)
+
+    def skill(self, name: str) -> dict:
+        return self._skills.get(name)
+
+    def level(self, class_index: str, level: int) -> dict:
+        return self._levels.get(f"{self.cls(class_index)['index']}-{level}")
+
+
+@cache
+def _load(data_dir: Path) -> Srd:
+    return Srd(data_dir)
+
+
+def load_srd(data_dir: Path | None = None) -> Srd:
+    return _load(Path(data_dir) if data_dir else DATA_DIR)

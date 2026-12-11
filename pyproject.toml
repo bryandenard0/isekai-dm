@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "isekai-dm"
+version = "0.1.0"
+description = "A Discord AI Dungeon Master that teaches D&D 5e (2024 rules) in an anime isekai world."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Denard Bryan" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+isekai-dm = "isekai_dm.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/isekai_dm"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/isekai_dm/srd/data" = "isekai_dm/srd/data"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
