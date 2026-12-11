@@ -129,8 +129,8 @@ class Encounter:
         if helper and helper != attacker.id and self.combatants[helper].side == attacker.side:
             help_from = self.combatants[helper].name
             del self.help_marks[target_id]
-        kwargs = dict(within_5ft=within_5ft, ranged=ranged, rng=self.rng, nonlethal=self.nonlethal,
-                      help_from=help_from, target_dodging=self.turns[target_id].dodging)
+        kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
+                      "help_from": help_from, "target_dodging": self.turns[target_id].dodging}
         if attacker.kind == "character":
             return character_attack(srd, attacker, target, weapon_or_action, **kwargs)
         return monster_attack(srd, attacker, target, weapon_or_action, **kwargs)
