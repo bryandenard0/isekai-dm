@@ -136,3 +136,12 @@ def test_temp_hp_does_not_wake(srd, kaito):
     apply_damage(k, 10, "slashing")
     grant_temp_hp(k, 5)
     assert (k.temp_hp, k.hp, "unconscious" in k.conditions) == (5, 0, True)
+
+
+def test_waking_keeps_a_directly_applied_incapacitated(srd, kaito):
+    from isekai_dm.combat.conditions import add_condition
+    k = from_character(srd, kaito)
+    add_condition(k, "incapacitated")
+    apply_damage(k, 10, "slashing")
+    heal(k, 3)
+    assert "incapacitated" in k.conditions and "unconscious" not in k.conditions

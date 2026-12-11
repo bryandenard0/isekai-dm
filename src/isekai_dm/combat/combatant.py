@@ -29,6 +29,7 @@ class Combatant:
     immunities: frozenset[str] = frozenset()
     condition_immunities: frozenset[str] = frozenset()
     conditions: set[str] = field(default_factory=set)
+    direct_conditions: set[str] = field(default_factory=set)
     exhaustion: int = 0
     death_successes: int = 0
     death_failures: int = 0

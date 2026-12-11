@@ -4,10 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from isekai_dm.combat.combatant import Combatant
+from isekai_dm.combat.conditions import add_condition, remove_condition
 from isekai_dm.rules.dice import Rng
-
-DOWNED = ("unconscious", "prone", "incapacitated")
-_OTHER_INCAPACITATING = ("paralyzed", "stunned", "petrified")
 
 
 @dataclass(frozen=True)
@@ -51,13 +49,11 @@ def _adjust(c: Combatant, amount: int, damage_type: str, notes: list[str]) -> in
 
 def _fall(c: Combatant) -> None:
     c.hp = 0
-    c.conditions.update(DOWNED)
+    add_condition(c, "unconscious")
 
 
 def _wake(c: Combatant) -> None:
-    c.conditions.discard("unconscious")
-    if not any(x in c.conditions for x in _OTHER_INCAPACITATING):
-        c.conditions.discard("incapacitated")
+    remove_condition(c, "unconscious")  # Prone remains
     c.death_successes = c.death_failures = 0
     c.stable = False
 
@@ -107,7 +103,7 @@ def apply_damage(c: Combatant, amount: int, damage_type: str, *, critical: bool 
 
     if nonlethal:
         c.hp = 1
-        c.conditions.update(DOWNED)
+        add_condition(c, "unconscious")
         return report(taken, absorbed, knocked=True)
     if c.kind == "monster":
         _die(c)
