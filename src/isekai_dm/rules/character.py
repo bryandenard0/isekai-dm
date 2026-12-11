@@ -30,6 +30,10 @@ class Character:
     shield: bool
     weapons: tuple[str, ...]
     gift_id: str | None = None
+    temp_hp: int = 0
+    hit_dice_spent: int = 0
+    exhaustion: int = 0
+    dead: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
