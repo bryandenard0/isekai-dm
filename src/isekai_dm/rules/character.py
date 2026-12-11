@@ -1,0 +1,113 @@
+"""A level-1 character built from the SRD by the 2024 creation rules."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+from isekai_dm.rules.abilities import apply_background_increase, assign_standard_array, modifier
+from isekai_dm.rules.errors import CreationError
+from isekai_dm.srd import Srd, SrdLookupError
+
+_SKILL_PREFIX = "skill-"
+_SAVE_PREFIX = "saving-throw-"
+
+
+@dataclass
+class Character:
+    name: str
+    class_index: str
+    species_index: str
+    background_index: str
+    level: int
+    ability_scores: dict[str, int]
+    save_proficiencies: frozenset[str]
+    skill_proficiencies: frozenset[str]
+    weapon_proficiencies: frozenset[str]
+    max_hp: int
+    current_hp: int
+    speed: int
+    armor: str | None
+    shield: bool
+    weapons: tuple[str, ...]
+    gift_id: str | None = None
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        for key in ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies"):
+            d[key] = sorted(d[key])
+        d["weapons"] = list(d["weapons"])
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Character:
+        d = dict(d)
+        for key in ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies"):
+            d[key] = frozenset(d[key])
+        d["weapons"] = tuple(d["weapons"])
+        return cls(**d)
+
+
+def _skill_index(srd: Srd, name: str) -> str:
+    try:
+        return srd.skill(name.removeprefix(_SKILL_PREFIX))["index"]
+    except SrdLookupError as e:
+        raise CreationError(str(e)) from e
+
+
+def _class_skill_choice(cls_record: dict) -> tuple[int, list[str]]:
+    for choice in cls_record.get("proficiency_choices", []):
+        options = [o["item"]["index"] for o in choice["from"]["options"] if o.get("option_type") == "reference"]
+        if options and all(o.startswith(_SKILL_PREFIX) for o in options):
+            return choice["choose"], [o.removeprefix(_SKILL_PREFIX) for o in options]
+    raise CreationError(f"{cls_record['name']} has no skill choice in the rules data.")
+
+
+def build_character(
+    srd: Srd, *, name: str, class_name: str, species_name: str, background_name: str,
+    scores: dict[str, int], background_increase: dict[str, int], class_skills: list[str],
+    armor: str | None = None, shield: bool = False, weapons: tuple[str, ...] = (),
+) -> Character:
+    try:
+        cls_record = srd.cls(class_name)
+        species = srd.species(species_name)
+        background = srd.background(background_name)
+        armor_index = srd.equipment(armor)["index"] if armor else None
+    except SrdLookupError as e:
+        raise CreationError(str(e)) from e
+
+    final_scores = apply_background_increase(assign_standard_array(scores), background, background_increase)
+
+    background_skills = {p["index"].removeprefix(_SKILL_PREFIX)
+                         for p in background["proficiencies"] if p["index"].startswith(_SKILL_PREFIX)}
+    count, options = _class_skill_choice(cls_record)
+    chosen = [_skill_index(srd, s) for s in class_skills]
+    if len(set(chosen)) != count:
+        raise CreationError(f"{cls_record['name']} chooses {count} different skills; you picked {len(set(chosen))}.")
+    not_options = [s for s in chosen if s not in options]
+    if not_options:
+        raise CreationError(f"{cls_record['name']} can't choose {', '.join(not_options)}. "
+                            f"Options: {', '.join(options)}.")
+    duplicates = [s for s in chosen if s in background_skills]
+    if duplicates:
+        raise CreationError(f"Your {background['name']} background already gives you {', '.join(duplicates)}; "
+                            "pick a different class skill.")
+
+    proficiencies = [p["index"] for p in cls_record["proficiencies"]]
+    hp = cls_record["hit_die"] + modifier(final_scores["con"])
+    return Character(
+        name=name.strip(),
+        class_index=cls_record["index"],
+        species_index=species["index"],
+        background_index=background["index"],
+        level=1,
+        ability_scores=final_scores,
+        save_proficiencies=frozenset(s["index"] for s in cls_record["saving_throws"]),
+        skill_proficiencies=frozenset(background_skills | set(chosen)),
+        weapon_proficiencies=frozenset(p for p in proficiencies
+                                       if not p.startswith((_SKILL_PREFIX, _SAVE_PREFIX, "tool-"))),
+        max_hp=hp,
+        current_hp=hp,
+        speed=species["speed"],
+        armor=armor_index,
+        shield=shield,
+        weapons=tuple(weapons),
+    )
