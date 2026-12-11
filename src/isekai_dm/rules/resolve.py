@@ -1,0 +1,117 @@
+"""Resolve ability checks, saving throws and weapon attacks, keeping a breakdown for teaching tips."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, proficiency_bonus
+from isekai_dm.rules.character import Character
+from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, parse, roll
+from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
+from isekai_dm.srd import Srd
+
+PROFICIENCY = "Proficiency"
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    kind: str  # "check" | "save"
+    ability: str
+    skill: str | None
+    dc: int
+    roll: RollResult
+    bonus: int
+    total: int
+    success: bool
+    parts: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class AttackResult:
+    weapon: WeaponRef
+    roll: RollResult
+    attack_bonus: int
+    target_ac: int
+    hit: bool
+    critical: bool
+    damage: int
+    damage_roll: RollResult | None
+    damage_type: str
+    parts: tuple[tuple[str, int], ...]
+
+
+def _d20(rng: Rng, mode: RollMode) -> RollResult:
+    return roll(DiceExpr(1, 20), rng, mode)
+
+
+def _resolve(kind: str, ability: str, skill: str | None, dc: int, parts: list[tuple[str, int]],
+             rng: Rng, mode: RollMode) -> CheckResult:
+    d20 = _d20(rng, mode)
+    bonus = sum(v for _, v in parts)
+    total = d20.total + bonus
+    return CheckResult(kind, ability, skill, dc, d20, bonus, total, total >= dc, tuple(parts))
+
+
+def saving_throw(ch: Character, ability: str, *, dc: int, rng: Rng, mode: RollMode = RollMode.NORMAL) -> CheckResult:
+    parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
+    if ability in ch.save_proficiencies:
+        parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+    return _resolve("save", ability, None, dc, parts, rng, mode)
+
+
+def ability_check(srd: Srd, ch: Character, ability: str, *, dc: int, rng: Rng, skill: str | None = None,
+                  mode: RollMode = RollMode.NORMAL) -> CheckResult:
+    skill_index = srd.skill(skill)["index"] if skill else None
+    parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
+    if skill_index and skill_index in ch.skill_proficiencies:
+        parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+    return _resolve("check", ability, skill_index, dc, parts, rng, mode)
+
+
+def _categories(record: dict) -> set[str]:
+    return {c["index"] for c in record.get("equipment_categories", [])}
+
+
+def _properties(record: dict) -> set[str]:
+    return {p["index"] for p in record.get("properties", [])}
+
+
+def _attack_ability(ch: Character, record: dict) -> str:
+    if "ranged-weapons" in _categories(record):
+        return "dex"
+    if "finesse" in _properties(record):
+        return max(("str", "dex"), key=lambda a: ch.ability_scores[a])
+    return "str"
+
+
+def _is_proficient(ch: Character, record: dict) -> bool:
+    by_category = _categories(record) & {"simple-weapons", "martial-weapons"}
+    return bool(by_category & ch.weapon_proficiencies) or f"{record['index']}s" in ch.weapon_proficiencies
+
+
+def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: Rng,
+                  mode: RollMode = RollMode.NORMAL, two_handed: bool = False) -> AttackResult:
+    ref = resolve_weapon(srd, weapon)
+    record = srd.equipment(ref.rules_index)
+    ability = _attack_ability(ch, record)
+    ability_mod = modifier(ch.ability_scores[ability])
+    parts = [(ABILITY_NAMES[ability], ability_mod)]
+    if _is_proficient(ch, record):
+        parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+    attack_bonus = sum(v for _, v in parts)
+
+    d20 = _d20(rng, mode)
+    critical = d20.natural == 20
+    hit = critical or (d20.natural != 1 and d20.total + attack_bonus >= target_ac)
+
+    damage_info = record["damage"]
+    if two_handed and record.get("two_handed_damage"):
+        damage_info = record["two_handed_damage"]
+    damage_roll = None
+    damage = 0
+    if hit:
+        base = parse(damage_info["damage_dice"])
+        expr = DiceExpr(base.count, base.sides, base.modifier + ability_mod)
+        damage_roll = roll(expr, rng, extra_dice=base.count if critical else 0)
+        damage = max(0, damage_roll.total)
+    return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
+                        damage_info["damage_type"]["index"], tuple(parts))
