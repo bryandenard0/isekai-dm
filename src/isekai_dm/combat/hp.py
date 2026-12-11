@@ -65,7 +65,9 @@ def _die(c: Combatant) -> None:
 
 
 def apply_damage(c: Combatant, amount: int, damage_type: str, *, critical: bool = False,
-                 nonlethal: bool = False) -> DamageReport:
+                 nonlethal: bool = False, death_failure: bool = True) -> DamageReport:
+    """`death_failure=False` is for the second and later damage types of one attack: a single hit adds
+    death-save failures once."""
     notes: list[str] = []
 
     def report(taken=0, absorbed=0, dropped=False, died=False, knocked=False, failures=0) -> DamageReport:
@@ -89,7 +91,7 @@ def apply_damage(c: Combatant, amount: int, damage_type: str, *, critical: bool 
         if c.protected or c.kind == "monster":
             return report(taken, absorbed)
         c.stable = False
-        added = 2 if critical else 1
+        added = (2 if critical else 1) if death_failure else 0
         c.death_failures += added
         if remaining >= c.max_hp or c.death_failures >= 3:
             _die(c)
