@@ -17,3 +17,12 @@ def test_different_seeds_can_differ(capsys):
         main(["demo", "--seed", str(seed)])
         outputs.add(capsys.readouterr().out)
     assert len(outputs) > 1
+
+
+def test_fight_demo_is_reproducible(capsys):
+    assert main(["fight", "--seed", "3"]) == 0
+    first = capsys.readouterr().out
+    main(["fight", "--seed", "3"])
+    assert capsys.readouterr().out == first
+    assert "Initiative" in first
+    assert "defeated" in first or "falls unconscious" in first or "knocked out" in first

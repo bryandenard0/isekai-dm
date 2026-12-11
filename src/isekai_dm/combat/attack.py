@@ -57,6 +57,7 @@ def _merge(reports: list[DamageReport], target: Combatant) -> DamageReport | Non
         dropped_to_zero=any(r.dropped_to_zero for r in reports), died=any(r.died for r in reports),
         knocked_out=any(r.knocked_out for r in reports),
         death_failures_added=sum(r.death_failures_added for r in reports), notes=notes,
+        damage_type=" and ".join(dict.fromkeys(r.damage_type for r in reports if r.taken)),
     )
 
 

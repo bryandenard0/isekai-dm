@@ -20,6 +20,7 @@ class DamageReport:
     knocked_out: bool
     death_failures_added: int
     notes: tuple[str, ...]
+    damage_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,8 @@ def apply_damage(c: Combatant, amount: int, damage_type: str, *, critical: bool 
     notes: list[str] = []
 
     def report(taken=0, absorbed=0, dropped=False, died=False, knocked=False, failures=0) -> DamageReport:
-        return DamageReport(c.id, amount, taken, absorbed, c.hp, dropped, died, knocked, failures, tuple(notes))
+        return DamageReport(c.id, amount, taken, absorbed, c.hp, dropped, died, knocked, failures, tuple(notes),
+                            damage_type.strip().lower())
 
     if c.dead:
         notes.append(f"{c.name} is already dead.")
