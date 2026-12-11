@@ -1,0 +1,96 @@
+"""A combatant: the in-fight state of one creature, built from a Character or an SRD monster."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field, replace
+
+from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier
+from isekai_dm.rules.character import Character
+from isekai_dm.rules.derived import armor_class, initiative_bonus, save_bonus
+from isekai_dm.srd import Srd
+
+
+@dataclass
+class Combatant:
+    id: str
+    name: str
+    side: str  # "party" | "enemy"
+    kind: str  # "character" | "monster"
+    ac: int
+    max_hp: int
+    hp: int
+    temp_hp: int
+    speed: int
+    ability_scores: dict[str, int]
+    save_bonuses: dict[str, int]
+    initiative_bonus: int
+    resistances: frozenset[str] = frozenset()
+    vulnerabilities: frozenset[str] = frozenset()
+    immunities: frozenset[str] = frozenset()
+    condition_immunities: frozenset[str] = frozenset()
+    conditions: set[str] = field(default_factory=set)
+    exhaustion: int = 0
+    death_successes: int = 0
+    death_failures: int = 0
+    stable: bool = False
+    dead: bool = False
+    protected: bool = False
+    character: Character | None = None
+    monster_index: str | None = None
+
+    @property
+    def conscious(self) -> bool:
+        return not self.dead and self.hp > 0 and "unconscious" not in self.conditions
+
+    @property
+    def bloodied(self) -> bool:
+        return self.hp <= self.max_hp // 2
+
+
+def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: bool = False) -> Combatant:
+    return Combatant(
+        id=ch.name, name=ch.name, side=side, kind="character",
+        ac=armor_class(srd, ch), max_hp=ch.max_hp, hp=ch.current_hp, temp_hp=ch.temp_hp, speed=ch.speed,
+        ability_scores=dict(ch.ability_scores),
+        save_bonuses={a: save_bonus(ch, a) for a in ABILITIES},
+        initiative_bonus=initiative_bonus(ch),
+        exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
+    )
+
+
+def _names(values) -> frozenset[str]:
+    out = set()
+    for v in values or []:
+        text = v.get("index") or v.get("name", "") if isinstance(v, dict) else str(v)
+        out.add(text.strip().lower())
+    return frozenset(out)
+
+
+def _speed(speed: dict) -> int:
+    match = re.search(r"\d+", str(speed.get("walk", "0")))
+    return int(match.group()) if match else 0
+
+
+def from_monster(srd: Srd, name: str, *, combatant_id: str, side: str = "enemy") -> Combatant:
+    m = srd.monster(name)
+    scores = {a: m[ABILITY_NAMES[a].lower()] for a in ABILITIES}
+    saves = {a: modifier(scores[a]) for a in ABILITIES}
+    for p in m.get("proficiencies", []):
+        idx = p["proficiency"]["index"]
+        if idx.startswith("saving-throw-"):
+            saves[idx.removeprefix("saving-throw-")] = p["value"]
+    return Combatant(
+        id=combatant_id, name=m["name"], side=side, kind="monster",
+        ac=m["armor_class"][0]["value"], max_hp=m["hit_points"], hp=m["hit_points"], temp_hp=0,
+        speed=_speed(m["speed"]), ability_scores=scores, save_bonuses=saves,
+        initiative_bonus=modifier(scores["dex"]),
+        resistances=_names(m.get("damage_resistances")), vulnerabilities=_names(m.get("damage_vulnerabilities")),
+        immunities=_names(m.get("damage_immunities")), condition_immunities=_names(m.get("condition_immunities")),
+        monster_index=m["index"],
+    )
+
+
+def sync_to_character(c: Combatant) -> Character:
+    if c.character is None:
+        raise ValueError(f"{c.name} is not a player character.")
+    return replace(c.character, current_hp=c.hp, temp_hp=c.temp_hp, exhaustion=c.exhaustion, dead=c.dead)
