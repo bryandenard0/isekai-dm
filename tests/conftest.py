@@ -18,3 +18,13 @@ def kaito(srd):
         class_skills=["Acrobatics", "Deception", "Insight", "Perception"],
         armor="leather-armor", weapons=("Katana", "Kunai"),
     )
+
+
+@pytest.fixture
+def mira(srd):
+    return build_character(
+        srd, name="Mira", class_name="Fighter", species_name="Dwarf", background_name="Soldier",
+        scores={"str": 15, "dex": 13, "con": 14, "int": 8, "wis": 12, "cha": 10},
+        background_increase={"str": 2, "con": 1}, class_skills=["Perception", "Survival"],
+        armor="chain-mail", shield=True, weapons=("Katana",),
+    )

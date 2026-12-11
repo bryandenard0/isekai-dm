@@ -58,6 +58,7 @@ class Srd:
         self._equipment = _Table("equipment", equipment)
         self._skills = table("skill", "Skills")
         self._levels = table("class level", "Levels")
+        self._monsters = table("monster", "Monsters")
 
     def cls(self, name: str) -> dict:
         return self._classes.get(name)
@@ -79,6 +80,9 @@ class Srd:
 
     def skill(self, name: str) -> dict:
         return self._skills.get(name)
+
+    def monster(self, name: str) -> dict:
+        return self._monsters.get(name)
 
     def level(self, class_index: str, level: int) -> dict:
         return self._levels.get(f"{self.cls(class_index)['index']}-{level}")

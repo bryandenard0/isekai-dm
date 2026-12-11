@@ -51,21 +51,24 @@ def _resolve(kind: str, ability: str, skill: str | None, dc: int, parts: list[tu
     return CheckResult(kind, ability, skill, dc, d20, bonus, total, total >= dc, tuple(parts))
 
 
-def saving_throw(ch: Character, ability: str, *, dc: int, rng: Rng, mode: RollMode = RollMode.NORMAL) -> CheckResult:
+def saving_throw(ch: Character, ability: str, *, dc: int, rng: Rng, mode: RollMode = RollMode.NORMAL,
+                 extra_parts: tuple[tuple[str, int], ...] = ()) -> CheckResult:
     ability = normalize_ability(ability)
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
     if ability in ch.save_proficiencies:
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+    parts.extend(extra_parts)
     return _resolve("save", ability, None, dc, parts, rng, mode)
 
 
 def ability_check(srd: Srd, ch: Character, ability: str, *, dc: int, rng: Rng, skill: str | None = None,
-                  mode: RollMode = RollMode.NORMAL) -> CheckResult:
+                  mode: RollMode = RollMode.NORMAL, extra_parts: tuple[tuple[str, int], ...] = ()) -> CheckResult:
     ability = normalize_ability(ability)
     skill_index = srd.skill(skill)["index"] if skill else None
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
     if skill_index and skill_index in ch.skill_proficiencies:
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+    parts.extend(extra_parts)
     return _resolve("check", ability, skill_index, dc, parts, rng, mode)
 
 
@@ -91,7 +94,8 @@ def _is_proficient(ch: Character, record: dict) -> bool:
 
 
 def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: Rng,
-                  mode: RollMode = RollMode.NORMAL, two_handed: bool = False) -> AttackResult:
+                  mode: RollMode = RollMode.NORMAL, two_handed: bool = False,
+                  extra_parts: tuple[tuple[str, int], ...] = (), auto_crit: bool = False) -> AttackResult:
     ref = resolve_weapon(srd, weapon)
     record = srd.equipment(ref.rules_index)
     ability = _attack_ability(ch, record)
@@ -99,11 +103,12 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     parts = [(ABILITY_NAMES[ability], ability_mod)]
     if _is_proficient(ch, record):
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+    parts.extend(extra_parts)
     attack_bonus = sum(v for _, v in parts)
 
     d20 = _d20(rng, mode)
-    critical = d20.natural == 20
-    hit = critical or (d20.natural != 1 and d20.total + attack_bonus >= target_ac)
+    hit = d20.natural == 20 or (d20.natural != 1 and d20.total + attack_bonus >= target_ac)
+    critical = hit and (d20.natural == 20 or auto_crit)
 
     damage_info = record["damage"]
     if two_handed and record.get("two_handed_damage"):

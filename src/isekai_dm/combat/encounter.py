@@ -1,0 +1,198 @@
+"""An encounter: initiative, the turn order, the action economy and the core actions."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from isekai_dm.combat import ActionError
+from isekai_dm.combat.attack import (
+    CombatAttack,
+    _monster_action,
+    character_attack,
+    monster_attack,
+    require_can_act,
+)
+from isekai_dm.combat.combatant import Combatant
+from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
+from isekai_dm.combat.hp import death_save
+from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
+from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
+from isekai_dm.rules.reskins import resolve_weapon
+from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
+from isekai_dm.srd import Srd
+
+HIDE_DC = 15
+_KIND_WORDS = {"action": "action", "bonus_action": "bonus action", "reaction": "reaction"}
+
+
+@dataclass
+class TurnState:
+    action: bool = True
+    bonus_action: bool = True
+    reaction: bool = True
+    movement: int = 0
+    disengaged: bool = False
+    dodging: bool = False
+
+
+class Encounter:
+    """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
+
+    def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False):
+        self.rng = rng
+        self.surprised = set(surprised)
+        self.nonlethal = nonlethal
+        self.combatants = {c.id: c for c in combatants}
+        self.initiative = {}
+        for c in combatants:  # Initiative is a Dexterity check
+            disadvantage = (c.id in self.surprised or "incapacitated" in c.conditions
+                            or check_context(c).mode is RollMode.DISADVANTAGE)
+            mode = combine_modes("invisible" in c.conditions, disadvantage)
+            self.initiative[c.id] = roll(DiceExpr(1, 20), rng, mode).total + c.initiative_bonus + d20_penalty(c)
+        self.order = sorted(self.initiative, key=lambda i: (
+            -self.initiative[i], -self.combatants[i].initiative_bonus,
+            self.combatants[i].side != "party", self.combatants[i].name))
+        self.round = 1
+        self._index = 0
+        self.current = self.order[0]
+        self.turns = {i: TurnState() for i in self.order}
+        self.hide_totals = {}
+        self.help_marks = {}
+
+    # --- helpers -------------------------------------------------------
+    def _get(self, combatant_id: str) -> Combatant:
+        if combatant_id not in self.combatants:
+            raise ActionError(f"There's no one called '{combatant_id}' in this fight.")
+        return self.combatants[combatant_id]
+
+    @property
+    def actor(self) -> Combatant:
+        return self.combatants[self.current]
+
+    # --- turn flow -----------------------------------------------------
+    def start_turn(self) -> list[str]:
+        c = self.actor
+        self.turns[c.id] = TurnState(movement=effective_speed(c, c.speed))
+        for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
+            if helper == c.id:
+                del self.help_marks[target_id]
+        notes: list[str] = []
+        if c.kind == "character" and c.hp == 0 and not (c.dead or c.stable or c.protected):
+            r = death_save(c, self.rng)
+            outcome = "success" if r.success else "failure"
+            notes.append(f"{c.name} makes a death saving throw: {r.roll} ({outcome}).")
+        return notes
+
+    def end_turn(self) -> str:
+        for _ in range(len(self.order)):
+            self._index += 1
+            if self._index >= len(self.order):
+                self._index = 0
+                self.round += 1
+            if not self.combatants[self.order[self._index]].dead:
+                break
+        self.current = self.order[self._index]
+        return self.current
+
+    def use(self, kind: str, combatant_id: str | None = None) -> None:
+        if kind not in _KIND_WORDS:
+            raise ActionError(f"'{kind}' isn't an action type. Use: action, bonus_action or reaction.")
+        c = self._get(combatant_id or self.current)
+        if c.id != self.current and kind != "reaction":
+            raise ActionError(f"It's not {c.name}'s turn; only a reaction can be used now.")
+        require_can_act(c)
+        turn = self.turns[c.id]
+        if not getattr(turn, kind):
+            raise ActionError(f"You've already used your {_KIND_WORDS[kind]} this turn.")
+        setattr(turn, kind, False)
+
+    def is_over(self) -> str | None:
+        party = any(c.conscious for c in self.combatants.values() if c.side == "party")
+        enemy = any(c.conscious for c in self.combatants.values() if c.side == "enemy")
+        if not enemy:
+            return "party"
+        if not party:
+            return "enemy"
+        return None
+
+    # --- actions -------------------------------------------------------
+    def dash(self) -> None:
+        self.use("action")
+        self.turns[self.current].movement += effective_speed(self.actor, self.actor.speed)
+
+    def disengage(self) -> None:
+        self.use("action")
+        self.turns[self.current].disengaged = True
+
+    def dodge(self) -> None:
+        self.use("action")
+        self.turns[self.current].dodging = True
+
+    def help_attack(self, target_id: str) -> None:
+        self._get(target_id)
+        self.use("action")
+        self.help_marks[target_id] = self.current
+
+    def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
+               ranged: bool) -> CombatAttack:
+        target = self._get(target_id)
+        attacker = self.actor
+        if attacker.kind == "character":  # check the name before spending the Action
+            resolve_weapon(srd, weapon_or_action)
+        else:
+            _monster_action(srd, attacker, weapon_or_action)
+        self.use("action")
+        helper = self.help_marks.get(target_id)
+        help_from = None
+        if helper and helper != attacker.id and self.combatants[helper].side == attacker.side:
+            help_from = self.combatants[helper].name
+            del self.help_marks[target_id]
+        kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
+                      "help_from": help_from, "target_dodging": self.turns[target_id].dodging}
+        if attacker.kind == "character":
+            result = character_attack(srd, attacker, target, weapon_or_action, **kwargs)
+        else:
+            result = monster_attack(srd, attacker, target, weapon_or_action, **kwargs)
+        if attacker.id in self.hide_totals:  # making an attack roll ends hiding
+            remove_condition(attacker, "invisible")
+            del self.hide_totals[attacker.id]
+        return result
+
+    def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
+        mode = check_context(c).mode
+        penalty = d20_penalty(c)
+        extra = (("Exhaustion", penalty),) if penalty else ()
+        if c.character is not None:
+            return ability_check(srd, c.character, ability, skill=skill, dc=dc, rng=self.rng, mode=mode,
+                                 extra_parts=extra)
+        record = srd.monster(c.monster_index)
+        listed = {p["proficiency"]["index"]: p["value"] for p in record.get("proficiencies", [])}
+        mod = modifier(c.ability_scores[ability])
+        parts = [(ABILITY_NAMES[ability], mod)]
+        if f"skill-{skill}" in listed:
+            parts.append((PROFICIENCY, listed[f"skill-{skill}"] - mod))
+        parts.extend(extra)
+        d20 = roll(DiceExpr(1, 20), self.rng, mode)
+        bonus = sum(v for _, v in parts)
+        total = d20.total + bonus
+        return CheckResult("check", ability, skill, dc, d20, bonus, total, total >= dc, tuple(parts))
+
+    def hide(self, srd: Srd, *, concealed: bool) -> CheckResult:
+        if not concealed:
+            raise ActionError("You need cover or heavy obscurement to hide.")
+        self.use("action")
+        c = self.actor
+        result = self._skill_check(srd, c, "dex", "stealth", HIDE_DC)
+        if result.success:
+            add_condition(c, "invisible")
+            self.hide_totals[c.id] = result.total
+        return result
+
+    def search(self, srd: Srd, hidden_id: str) -> CheckResult:
+        hidden = self._get(hidden_id)
+        self.use("action")
+        dc = self.hide_totals.get(hidden_id, 10)
+        result = self._skill_check(srd, self.actor, "wis", "perception", dc)
+        if result.success and hidden_id in self.hide_totals:
+            remove_condition(hidden, "invisible")
+            del self.hide_totals[hidden_id]
+        return result
