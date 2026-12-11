@@ -8,13 +8,13 @@ from dataclasses import dataclass
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import RollContext, attack_context, d20_penalty
-from isekai_dm.combat.hp import DamageReport, apply_damage
+from isekai_dm.combat.hp import DamageReport, apply_damage, apply_hit
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, parse, roll
 from isekai_dm.rules.resolve import weapon_attack
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
-_ADVANTAGE_ONLY = "if the attack roll had advantage"
 _RIDER = re.compile(r",\s*and (the target [^.]+)\.", re.IGNORECASE)
+_DICE_IN_TEXT = re.compile(r"\(\s*\d+d\d+(?:\s*[+\u2212-]\s*\d+)?\s*\)\s+[A-Za-z]+\s+damage", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -45,20 +45,57 @@ def _exhaustion_parts(c: Combatant) -> tuple[tuple[str, int], ...]:
     return (("Exhaustion", penalty),) if penalty else ()
 
 
-def _merge(reports: list[DamageReport], target: Combatant) -> DamageReport | None:
-    if not reports:
-        return None
-    notes: tuple[str, ...] = ()
-    for r in reports:
-        notes += r.notes
-    return DamageReport(
-        target_id=target.id, raw=sum(r.raw for r in reports), taken=sum(r.taken for r in reports),
-        absorbed_by_temp=sum(r.absorbed_by_temp for r in reports), hp_after=target.hp,
-        dropped_to_zero=any(r.dropped_to_zero for r in reports), died=any(r.died for r in reports),
-        knocked_out=any(r.knocked_out for r in reports),
-        death_failures_added=sum(r.death_failures_added for r in reports), notes=notes,
-        damage_type=" and ".join(dict.fromkeys(r.damage_type for r in reports if r.taken)),
-    )
+def _clause_end(text: str, start: int, limit: int) -> int:
+    ends = [i for i in (text.find(".", start), text.find("\u2014", start)) if i != -1]
+    return min([limit, *ends])
+
+
+def _sentence_at(text: str, pos: int) -> str:
+    start = text.rfind(". ", 0, pos)
+    end = text.find(".", pos)
+    return text[start + 2 if start != -1 else 0: end + 1 if end != -1 else len(text)].strip()
+
+
+def _select_damage(act: dict, attacker: Combatant, target: Combatant, mode: RollMode) -> tuple[list[dict], list[str]]:
+    """Pick which damage entries one hit deals, from the wording of the action's Hit: clause.
+
+    "plus X" adds X; "or X if <condition>" replaces the first entry when the condition holds (Bloodied
+    attacker, Advantage, Grappled target); damage in a later sentence (a charge, an attach, a failed save)
+    is not part of the hit and is returned as rider text for the DM.
+    """
+    entries = act.get("damage", [])
+    desc = act["desc"]
+    hit_at = desc.find("Hit:")
+    found = [m for m in _DICE_IN_TEXT.finditer(desc) if m.start() > hit_at]
+    if not entries:
+        return [], []
+    if len(found) != len(entries):
+        return [entries[0]], ["Extra damage in this attack's description isn't automated."]
+    chosen = [0]
+    riders: list[str] = []
+    for i in range(1, len(entries)):
+        connector = desc[found[i - 1].end():found[i].start()].lower()
+        limit = found[i + 1].start() if i + 1 < len(found) else len(desc)
+        tail = desc[found[i].end():_clause_end(desc, found[i].end(), limit)].lower()
+        if ". " in connector or "instead" in tail:
+            riders.append(f"Not automated: {_sentence_at(desc, found[i].start())}")
+        elif re.search(r"\bor\b", connector):
+            holds = (("bloodied" in tail and attacker.bloodied)
+                     or ("advantage" in tail and mode is RollMode.ADVANTAGE)
+                     or ("grappled" in tail and "grappled" in target.conditions))
+            if holds:
+                chosen[0] = i
+        elif "plus" in connector:
+            if re.search(r"\bif\b", tail):
+                if "advantage" in tail and mode is RollMode.ADVANTAGE:
+                    chosen.append(i)
+                elif "advantage" not in tail:
+                    riders.append(f"Not automated: {_sentence_at(desc, found[i].start())}")
+            else:
+                chosen.append(i)
+        else:
+            riders.append(f"Not automated: {_sentence_at(desc, found[i].start())}")
+    return [entries[i] for i in chosen], riders
 
 
 def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *, within_5ft: bool,
@@ -98,16 +135,15 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
     critical = hit and (d20.natural == 20 or ctx.auto_crit)
-    reports: list[DamageReport] = []
+    damage = None
+    extra_riders: list[str] = []
     if hit:
-        advantage_only = _ADVANTAGE_ONLY in act["desc"].lower()
-        for i, entry in enumerate(act.get("damage", [])):
-            if i > 0 and advantage_only and ctx.mode is not RollMode.ADVANTAGE:
-                continue
+        chosen, extra_riders = _select_damage(act, attacker, target, ctx.mode)
+        parts = []
+        for entry in chosen:
             base = parse(str(entry["damage_dice"]))
             dmg = roll(base, rng, extra_dice=base.count if critical else 0)
-            reports.append(apply_damage(target, max(0, dmg.total), entry["damage_type"]["index"],
-                                        critical=critical, nonlethal=nonlethal, death_failure=not reports))
-    riders = tuple(m.group(1).strip() for m in _RIDER.finditer(act["desc"])) if hit else ()
-    return CombatAttack(attacker.id, target.id, act["name"], d20, bonus, hit, critical, _merge(reports, target),
-                        ctx, riders)
+            parts.append((max(0, dmg.total), entry["damage_type"]["index"]))
+        damage = apply_hit(target, parts, critical=critical, nonlethal=nonlethal)
+    riders = tuple(m.group(1).strip() for m in _RIDER.finditer(act["desc"])) + tuple(extra_riders) if hit else ()
+    return CombatAttack(attacker.id, target.id, act["name"], d20, bonus, hit, critical, damage, ctx, riders)

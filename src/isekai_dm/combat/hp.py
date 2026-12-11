@@ -66,59 +66,67 @@ def _die(c: Combatant) -> None:
 
 
 def apply_damage(c: Combatant, amount: int, damage_type: str, *, critical: bool = False,
-                 nonlethal: bool = False, death_failure: bool = True) -> DamageReport:
-    """`death_failure=False` is for the second and later damage types of one attack: a single hit adds
-    death-save failures once."""
-    notes: list[str] = []
+                 nonlethal: bool = False) -> DamageReport:
+    return apply_hit(c, [(amount, damage_type)], critical=critical, nonlethal=nonlethal)
 
-    def report(taken=0, absorbed=0, dropped=False, died=False, knocked=False, failures=0) -> DamageReport:
-        return DamageReport(c.id, amount, taken, absorbed, c.hp, dropped, died, knocked, failures, tuple(notes),
-                            damage_type.strip().lower())
+
+def apply_hit(c: Combatant, parts: list[tuple[int, str]], *, critical: bool = False,
+              nonlethal: bool = False) -> DamageReport:
+    """Apply one hit's damage (one or more damage types) as a single damage event."""
+    notes: list[str] = []
+    raw = sum(max(0, amount) for amount, _ in parts)
+    types = " and ".join(dict.fromkeys(t.strip().lower() for amount, t in parts if amount > 0))
+
+    def report(taken=0, absorbed=0, dropped=False, died=False, knocked=False, failures=0, kinds=types):
+        return DamageReport(c.id, raw, taken, absorbed, c.hp, dropped, died, knocked, failures, tuple(notes), kinds)
 
     if c.dead:
         notes.append(f"{c.name} is already dead.")
         return report()
-    if amount <= 0:
+    if raw <= 0:
         notes.append("No damage.")
         return report()
 
-    taken = _adjust(c, amount, damage_type, notes)
+    taken_by_type = [(_adjust(c, max(0, amount), kind, notes), kind.strip().lower()) for amount, kind in parts]
+    taken = sum(t for t, _ in taken_by_type)
+    kinds = " and ".join(dict.fromkeys(k for t, k in taken_by_type if t > 0)) or types
     absorbed = min(c.temp_hp, taken)
     c.temp_hp -= absorbed
     remaining = taken - absorbed
     if remaining <= 0:
-        return report(taken, absorbed)
+        return report(taken, absorbed, kinds=kinds)
 
     if c.hp == 0:  # already down
         if c.protected or c.kind == "monster":
-            return report(taken, absorbed)
+            return report(taken, absorbed, kinds=kinds)
         c.stable = False
-        added = (2 if critical else 1) if death_failure else 0
+        added = 2 if critical else 1
         c.death_failures += added
         if remaining >= c.max_hp or c.death_failures >= 3:
             _die(c)
-            return report(taken, absorbed, died=True, failures=added)
-        return report(taken, absorbed, failures=added)
+            return report(taken, absorbed, died=True, failures=added, kinds=kinds)
+        return report(taken, absorbed, failures=added, kinds=kinds)
 
     overflow = remaining - c.hp
     if overflow < 0:
         c.hp -= remaining
-        return report(taken, absorbed)
+        return report(taken, absorbed, kinds=kinds)
 
     if nonlethal:
         c.hp = 1
+        c.knocked_out = True
         add_condition(c, "unconscious")
-        return report(taken, absorbed, knocked=True)
+        return report(taken, absorbed, knocked=True, kinds=kinds)
     if c.kind == "monster":
         _die(c)
-        return report(taken, absorbed, dropped=True, died=True)
+        return report(taken, absorbed, dropped=True, died=True, kinds=kinds)
     if overflow >= c.max_hp and not c.protected:
         _die(c)
-        return report(taken, absorbed, dropped=True, died=True)
+        return report(taken, absorbed, dropped=True, died=True, kinds=kinds)
     _fall(c)
     if c.protected:
         c.stable = True
-    return report(taken, absorbed, dropped=True)
+    return report(taken, absorbed, dropped=True, kinds=kinds)
 
 
 def heal(c: Combatant, amount: int) -> int:
@@ -127,9 +135,10 @@ def heal(c: Combatant, amount: int) -> int:
     gained = min(amount, c.max_hp - c.hp)
     if gained <= 0:
         return 0
-    was_down = c.hp == 0
+    was_down = c.hp == 0 or c.knocked_out
     c.hp += gained
     if was_down:
+        c.knocked_out = False
         _wake(c)
     return gained
 

@@ -34,6 +34,7 @@ class Combatant:
     death_successes: int = 0
     death_failures: int = 0
     stable: bool = False
+    knocked_out: bool = False
     dead: bool = False
     protected: bool = False
     character: Character | None = None

@@ -50,6 +50,9 @@ def add_condition(c: Combatant, name: str) -> tuple[bool, str]:
     if cond == "exhaustion":
         c.exhaustion += 1
         c.conditions.add("exhaustion")
+        if c.exhaustion >= 6 and c.protected:
+            c.exhaustion = 5
+            return True, f"{c.name} stays at Exhaustion level 5 (tutorial characters can't die)."
         if c.exhaustion >= 6:
             c.dead, c.hp, c.stable = True, 0, False
             return True, f"{c.name} reaches Exhaustion level 6 and dies."
@@ -116,6 +119,8 @@ def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, 
             dis.append(f"Disadvantage: {t} is Prone and {a} is more than 5 feet away.")
     if target_dodging and "incapacitated" not in target.conditions and effective_speed(target, target.speed) > 0:
         dis.append(f"Disadvantage: {t} is Dodging.")
+    if ranged and within_5ft and "incapacitated" not in target.conditions:
+        dis.append(f"Disadvantage: {a} is making a ranged attack within 5 feet of {t}.")
     if help_from:
         adv.append(f"Advantage: {help_from} is helping.")
     auto_crit = within_5ft and any(x in target.conditions for x in _AUTO_CRIT)
