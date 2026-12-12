@@ -37,14 +37,22 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng) -> RestResult:
         hp = min(ch.max_hp, hp + max(0, roll + con))
         spent += 1
     notes = (f"Spent {len(rolls)} Hit Point Dice (d{die}); {available - len(rolls)} left.",)
-    return RestResult(replace(ch, current_hp=hp, hit_dice_spent=spent), hp - ch.current_hp, tuple(rolls), notes)
+    slots = ch.slots_expended
+    if ch.class_index == "warlock" and slots:
+        slots = {}
+        notes += ("Pact Magic spell slots restored.",)
+    new = replace(ch, current_hp=hp, hit_dice_spent=spent, slots_expended=slots)
+    return RestResult(new, hp - ch.current_hp, tuple(rolls), notes)
 
 
 def long_rest(ch: Character) -> RestResult:
     """All HP and spent Hit Point Dice back, one Exhaustion level removed, Temporary HP end."""
     _alive(ch)
-    new = replace(ch, current_hp=ch.max_hp, temp_hp=0, hit_dice_spent=0, exhaustion=max(0, ch.exhaustion - 1))
+    new = replace(ch, current_hp=ch.max_hp, temp_hp=0, hit_dice_spent=0, exhaustion=max(0, ch.exhaustion - 1),
+                  slots_expended={})
     notes = ("Hit points and Hit Point Dice fully restored.",)
+    if ch.slots_expended:
+        notes += ("Spell slots restored.",)
     if ch.exhaustion:
         notes += (f"Exhaustion drops to level {new.exhaustion}.",)
     return RestResult(new, ch.max_hp - ch.current_hp, (), notes)
