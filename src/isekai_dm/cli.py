@@ -1,4 +1,4 @@
-"""Command-line demos of the rules core: `isekai-dm demo`, `isekai-dm fight`, `isekai-dm spells`."""
+"""Command-line demos of the rules core: `isekai-dm demo`, `fight`, `spells` and `classes --party 1|2|3`."""
 from __future__ import annotations
 
 import argparse
@@ -353,8 +353,144 @@ def _classes_mystic(seed: int) -> None:
           "\n💤 The party is knocked out." if winner == "enemy" else "\n⏳ The fight goes on...")
 
 
+def _caster_party(srd):
+    mei = build_character(
+        srd, name="Mei", class_name="Bard", species_name="Human", background_name="Acolyte",
+        scores={"str": 8, "dex": 14, "con": 13, "int": 10, "wis": 12, "cha": 15},
+        background_increase={"cha": 2, "wis": 1}, class_skills=["Performance", "Persuasion", "Deception"],
+        armor="leather-armor", weapons=("Kunai",),
+    )
+    sora = build_character(
+        srd, name="Sora", class_name="Cleric", species_name="Human", background_name="Acolyte",
+        scores={"str": 13, "dex": 10, "con": 14, "int": 8, "wis": 15, "cha": 12},
+        background_increase={"wis": 2, "cha": 1}, class_skills=["Medicine", "Persuasion"],
+        armor="chain-shirt", shield=True,
+    )
+    rin = build_character(
+        srd, name="Rin", class_name="Wizard", species_name="Elf", background_name="Sage",
+        scores={"str": 8, "dex": 14, "con": 13, "int": 15, "wis": 12, "cha": 10},
+        background_increase={"int": 2, "con": 1}, class_skills=["Investigation", "Medicine"],
+    )
+    mei = choose_spells(srd, mei, cantrips=["Vicious Mockery", "Light"],
+                        prepared=["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray"])
+    sora = choose_spells(srd, choose_class_options(srd, sora, order="Protector"),
+                         cantrips=["Sacred Flame", "Guidance", "Spare the Dying"],
+                         prepared=["Bless", "Cure Wounds", "Guiding Bolt", "Healing Word"])
+    book = ["Magic Missile", "Burning Hands", "Shield", "Sleep", "Detect Magic", "Mage Armor"]
+    rin = choose_spells(srd, rin, cantrips=["Fire Bolt", "Light", "Mage Hand"],
+                        prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep"], spellbook=book)
+    wiz4 = ["Magic Missile", "Burning Hands", "Shield", "Sleep"]
+    steps = {
+        "Mei": [{"expertise": ["Performance", "Persuasion"],
+                 "prepared": ["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray", "Thunderwave"]},
+                {"subclass": "College of Lore", "bonus_skills": ["Arcana", "History", "Nature"],
+                 "prepared": ["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray", "Thunderwave",
+                              "Hold Person"]}],
+        "Sora": [{"prepared": ["Bless", "Cure Wounds", "Guiding Bolt", "Healing Word", "Shield of Faith"]},
+                 {"subclass": "Life Domain", "prepared": ["Guiding Bolt", "Healing Word", "Shield of Faith",
+                                                          "Spiritual Weapon", "Prayer of Healing", "Sanctuary"]}],
+        "Rin": [{"expertise": ["Investigation"], "spellbook_add": ["Chromatic Orb", "Thunderwave"],
+                 "prepared": [*wiz4, "Thunderwave"]},
+                {"subclass": "Evoker", "spellbook_add": ["Misty Step", "Hold Person"],
+                 "savant": ["Scorching Ray", "Shatter"], "prepared": [*wiz4, "Thunderwave", "Scorching Ray"]}],
+    }
+    party = []
+    for ch in (mei, sora, rin):
+        for choices in steps[ch.name]:
+            before, ch = ch, level_up(srd, ch, **choices)
+            for line in level_up_summary(srd, before, ch):
+                print(f"⬆️ {ch.name}: {line}")
+        party.append(ch)
+    return party
+
+
+def _classes_casters(seed: int) -> None:
+    srd = load_srd()
+    rng = random.Random(seed)
+    print("📜 Mei, Sora and Rin study for the tournament and reach level 3.")
+    party = [from_character(srd, ch, protected=True) for ch in _caster_party(srd)]
+    foes = [from_monster(srd, "zombie", combatant_id="zombie"),
+            from_monster(srd, "skeleton", combatant_id="skeleton"),
+            from_monster(srd, "goblin-warrior", combatant_id="goblin-1"),
+            from_monster(srd, "goblin-warrior", combatant_id="goblin-2")]
+    names = {c.id: c.name for c in party} | {"goblin-1": "Goblin 1", "goblin-2": "Goblin 2",
+                                             "zombie": "Zombie", "skeleton": "Skeleton"}
+    enc = Encounter(party + foes, rng)
+    print("\n⚔️ A crypt-raiding gang of goblins and their undead guards! Roll for Initiative.")
+    print(explain_initiative(enc, names))
+    cut_used = False
+
+    def up(side):
+        return [c for c in enc.combatants.values() if c.side == side and c.conscious]
+
+    def cast(spell, targets, **kwargs):
+        print(explain_spell(enc.cast(srd, spell, targets=targets, **kwargs), names))
+
+    while enc.round <= 8 and not enc.is_over():
+        actor = enc.actor
+        for note in enc.start_turn():
+            print(note)
+        if not actor.conscious:
+            enc.end_turn()
+            continue
+        print(f"\nRound {enc.round} · {names[actor.id]}'s turn.")
+        enemies, allies = up("enemy"), up("party")
+        if "incapacitated" in actor.conditions:
+            print(f"{names[actor.id]} cowers from the holy light and can't act.")
+        elif actor.id == "Mei":
+            if "Rin" not in enc.inspiration and enc.combatants["Rin"].conscious \
+                    and uses_left(srd, actor.character)["bardic-inspiration"] > 1:
+                print(enc.inspire(srd, "Rin"))
+            cast("Vicious Mockery", [enemies[-1].id])
+        elif actor.id == "Sora":
+            bloodied = [c for c in party if not c.dead and c.hp <= c.max_hp // 2]
+            undead = [c for c in enemies if c.monster_index in ("zombie", "skeleton")
+                      and "incapacitated" not in c.conditions]
+            cd = uses_left(srd, actor.character)["channel-divinity"]
+            if enc.round == 1 and undead and cd:
+                for line in enc.turn_undead(srd, [c.id for c in undead]):
+                    print(line)
+            elif len(bloodied) >= 2 and cd:
+                pool, allot = 5 * actor.character.level, {}
+                for c in sorted(bloodied, key=lambda c: c.hp):
+                    give = min(pool, c.max_hp // 2 - c.hp)
+                    if give > 0:
+                        allot[c.id], pool = give, pool - give
+                print(enc.preserve_life(srd, allot))
+            else:
+                cast("Sacred Flame", [enemies[0].id])
+        elif actor.id == "Rin":
+            if len(enemies) >= 2 and not actor.character.slots_expended:
+                cast("Burning Hands", [c.id for c in enemies[:2]])
+            else:
+                cast("Fire Bolt", [enemies[0].id])
+        else:
+            target = next((c for c in (enc.combatants[i] for i in ("Mei", "Rin", "Sora")) if c.conscious), allies[0])
+            if actor.monster_index == "skeleton" or actor.monster_index == "zombie":
+                target = next((c for c in allies if c.id == "Sora"), target)
+            weapon = {"zombie": "Slam", "skeleton": "Shortsword"}.get(actor.monster_index, "Scimitar")
+            mei = enc.combatants["Mei"]
+            cut = (None if cut_used or not mei.conscious or not enc.turns["Mei"].reaction
+                   or uses_left(srd, mei.character)["bardic-inspiration"] == 0 else ("Mei", "attack"))
+            a = enc.attack(srd, target.id, weapon, within_5ft=True, ranged=False, cutting_words=cut)
+            cut_used = cut_used or any(n.startswith("✂️") for n in a.notes)
+            print(f"{names[actor.id]} attacks {names[target.id]} with {a.name}.")
+            print(explain_attack_line(a, names, target.ac))
+            if a.damage:
+                print(explain_damage(a.damage, names[target.id], kind=target.kind))
+        enc.end_turn()
+        for note in enc.end_turn_notes:
+            print(note)
+        if not up("enemy"):
+            break
+    winner = enc.is_over()
+    print("\n🏆 The party wins!" if winner == "party" else
+          "\n💤 The party is knocked out." if winner == "enemy" else "\n⏳ The fight goes on...")
+
+
 PARTY_1_SEED = 4
 PARTY_2_SEED = 1
+PARTY_3_SEED = 21
 
 
 def _classes(seed: int) -> None:
@@ -432,8 +568,8 @@ def main(argv: list[str] | None = None) -> int:
     spells.add_argument("--seed", type=int, default=8, help="Random seed, for a repeatable fight.")
     classes = sub.add_parser("classes", help="Goro, Mira and Kaito level up to 3 and use their class features.")
     classes.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable fight.")
-    classes.add_argument("--party", type=int, choices=(1, 2), default=1,
-                         help="1: Goro, Mira and Kaito (default). 2: Lin, Aria and Fen.")
+    classes.add_argument("--party", type=int, choices=(1, 2, 3), default=1,
+                         help="1: Goro, Mira and Kaito (default). 2: Lin, Aria and Fen. 3: Mei, Sora and Rin.")
     args = parser.parse_args(argv)
     if args.command == "demo":
         _demo(args.seed)
@@ -442,7 +578,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "spells":
         _spells(args.seed)
     elif args.command == "classes":
-        if args.party == 2:
+        if args.party == 3:
+            _classes_casters(PARTY_3_SEED if args.seed is None else args.seed)
+        elif args.party == 2:
             _classes_mystic(PARTY_2_SEED if args.seed is None else args.seed)
         else:
             _classes(PARTY_1_SEED if args.seed is None else args.seed)

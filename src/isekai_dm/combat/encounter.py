@@ -454,8 +454,11 @@ class Encounter(ClassFeatures):
         outcomes, shared, spell_notes, dc = resolve_spell(
             srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
             dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
-            with_slot=bool(slot) and not free)
+            with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None)
         notes += spell_notes
+        rescued = next((o.rescue for o in outcomes if o.rescue), 0)
+        if rescued:
+            notes.append(self._rescue_note(caster, rescued))
         if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
             remove_condition(caster, "invisible")  # an attack roll or a Verbal component gives you away
             del self.hide_totals[caster.id]

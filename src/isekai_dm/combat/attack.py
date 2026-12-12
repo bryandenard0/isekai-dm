@@ -193,7 +193,7 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
     bonus = act["attack_bonus"] + d20_penalty(attacker)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
-    if hit and attack_hook is not None:
+    if hit and d20.natural != 20 and attack_hook is not None:  # a natural 20 can't be talked down
         bonus = attack_hook(d20.total + bonus) - d20.total
         hit = d20.natural == 20 or d20.total + bonus >= target.ac
     critical = hit and (d20.natural == 20 or ctx.auto_crit)

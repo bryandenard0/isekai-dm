@@ -174,7 +174,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         parts.append((RESCUE, rescue))
         attack_bonus += rescue
         hit = d20.total + attack_bonus >= target_ac
-    if hit and attack_hook is not None:  # Cutting Words: lower the total of a hit
+    if hit and natural < crit_on and attack_hook is not None:  # Cutting Words can't undo an automatic hit
         new_total = attack_hook(d20.total + attack_bonus)
         attack_bonus += new_total - (d20.total + attack_bonus)
         hit = natural >= crit_on or d20.total + attack_bonus >= target_ac

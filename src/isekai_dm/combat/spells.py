@@ -8,6 +8,7 @@ from isekai_dm.combat.conditions import add_condition, attack_context, d20_penal
 from isekai_dm.combat.hp import DamageReport, apply_hit, heal
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
+from isekai_dm.rules.resolve import rescue_roll
 from isekai_dm.rules.spellcasting import casting_ability, spell_attack_bonus, spell_save_dc
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, projectile_count
@@ -26,6 +27,7 @@ class TargetOutcome:
     attack_roll: RollResult | None = None
     attack_bonus: int = 0
     target_ac: int | None = None
+    rescue: int = 0  # Bardic Inspiration added to this attack roll after a miss
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,7 @@ def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: R
 
 def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Combatant], *, slot: int, rng: Rng,
                   within_5ft: bool = False, dodging: dict[str, bool] | None = None,
-                  nonlethal: bool = False, with_slot: bool | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  nonlethal: bool = False, with_slot: bool | None = None, rescue_die: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -78,6 +80,11 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                                  target_dodging=dodging.get(target.id, False))
             d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
             hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+            rescue = 0
+            if not hit and d20.natural != 1 and rescue_die:  # Bardic Inspiration, spent once
+                rescue = rescue_roll(rescue_die, rng)
+                rescue_die = None
+                hit = d20.total + bonus + rescue >= target.ac
             critical = hit and (d20.natural == 20 or ctx.auto_crit)
             report = None
             reasons = ctx.reasons
@@ -88,8 +95,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 dmg = _damage_roll(srd, caster, p, slot, rng)
                 report = apply_hit(target, [(max(0, dmg.total) // 2, damage_type)], nonlethal=nonlethal)
                 reasons = (*reasons, POTENT_NOTE)
-            outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20, bonus,
-                                          target.ac))
+            outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
+                                          bonus + rescue, target.ac, rescue))
     elif p.kind == "save":
         dc = spell_save_dc(srd, ch)
         if p.dice:

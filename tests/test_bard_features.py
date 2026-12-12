@@ -117,3 +117,21 @@ def test_inspiration_on_a_failed_check(srd, mei1, barbarian3):
     enc.end_turn()
     r = enc.hide(srd, concealed=True)                                # Goro's Stealth: 3 + 1 = 4 fails DC 15
     assert ("Bardic Inspiration", 6) in r.parts and "Goro" not in enc.inspiration
+
+
+def test_inspiration_rescues_a_spell_attack(srd, mei1, wizard3):
+    enc, _, _gobs = fight(srd, mei1, [8, 4, 6], allies=[wizard3])
+    enc.inspire(srd, "Rin")
+    enc.end_turn()                                                    # Rin's turn
+    r = enc.cast(srd, "Fire Bolt", targets=["goblin-1"])              # 8 + 5 = 13 misses AC 15; +4 = 17
+    o = r.outcomes[0]
+    assert o.hit and o.rescue == 4 and o.damage.taken == 6 and "Rin" not in enc.inspiration
+    assert "🎵 Rin adds Bardic Inspiration: +4." in r.notes
+
+
+def test_cutting_words_not_spent_on_a_natural_20(srd, mei3):
+    enc, mei, _ = fight(srd, mei3, [20, 4, 4])
+    enc.end_turn()
+    a = enc.attack(srd, "Mei", "Scimitar", within_5ft=True, ranged=False, cutting_words=("Mei", "attack"))
+    assert a.hit and a.critical and enc.turns["Mei"].reaction
+    assert uses_left(srd, mei.character)["bardic-inspiration"] == 3

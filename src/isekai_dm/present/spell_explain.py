@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from isekai_dm.combat.spells import SpellResult, TargetOutcome
+from isekai_dm.combat.spells import POTENT_NOTE, SpellResult, TargetOutcome
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.spellcasting import max_slots, slots_left
@@ -32,9 +32,15 @@ def _attack_line(o: TargetOutcome, name: str) -> str:
     sign = "+" if bonus >= 0 else "-"
     head = f"→ {name}: {d20.total} {sign} {abs(bonus)} = {d20.total + bonus} vs AC {o.target_ac}."
     if not o.hit:
+        if o.damage is not None and POTENT_NOTE in o.notes:
+            return f"{head} Miss. {_potent(o)}{_fate(o, name)}"
         return f"{head} Miss."
     verdict = "Critical hit" if o.critical else "Hit"
     return f"{head} {verdict} for {_damage_words(o.damage.taken, o.damage.damage_type)}.{_fate(o, name)}"
+
+
+def _potent(o: TargetOutcome) -> str:
+    return f"Potent Cantrip: {_damage_words(o.damage.taken, o.damage.damage_type)} (half)."
 
 
 def _failure_effects(o: TargetOutcome) -> str:
@@ -56,6 +62,8 @@ def _save_line(o: TargetOutcome, name: str, half: bool) -> str:
         if o.damage is not None and half:
             kind = f" {o.damage.damage_type}" if o.damage.damage_type else ""
             return f"{head} Success: half damage, {o.damage.taken}{kind}.{_fate(o, name)}"
+        if o.damage is not None and POTENT_NOTE in o.notes:
+            return f"{head} Success: {_potent(o)}{_fate(o, name)}"
         return f"{head} Success: no effect."
     return f"{head} Failure: {_failure_effects(o)}{_fate(o, name)}"
 
@@ -67,16 +75,22 @@ def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     for o in r.outcomes:
         name = names.get(o.target_id, o.target_id)
         for reason in o.notes if o.attack_roll is not None else ():
+            if reason == POTENT_NOTE:
+                continue
             lines.append(f"📘 {reason}")
         if o.attack_roll is not None:
             lines.append(_attack_line(o, name))
         elif o.save is not None:
             lines.append(_save_line(o, name, r.spell.half_on_success))
         elif r.spell.kind == "heal":
+            bonus = next((n for n in o.notes if n.startswith("Disciple of Life")), None)
             if o.notes and "dead" in o.notes[0]:
                 lines.append(f"→ {name} is dead.")
-            elif o.notes:
+            elif o.notes and bonus is None:
                 lines.append(f"→ {name} is already at full HP.")
+            elif bonus:
+                extra = bonus.removeprefix("Disciple of Life: ").removesuffix(" HP.")
+                lines.append(f"→ {name} regains {o.healed} HP (Disciple of Life {extra}).")
             else:
                 lines.append(f"→ {name} regains {o.healed} HP.")
         elif o.damage is not None:
