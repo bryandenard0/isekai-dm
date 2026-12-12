@@ -193,3 +193,13 @@ def mei3(srd, mei1):
                   prepared=["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray", "Thunderwave"])
     return level_up(srd, b2, subclass="College of Lore", bonus_skills=["Arcana", "History", "Nature"],
                     prepared=BARD_6)
+
+
+CLERIC_5 = ["Bless", "Cure Wounds", "Guiding Bolt", "Healing Word", "Shield of Faith"]
+CLERIC_6 = ["Cure Wounds", "Guiding Bolt", "Healing Word", "Shield of Faith", "Spiritual Weapon", "Prayer of Healing"]
+
+
+@pytest.fixture
+def cleric3(srd, cleric1):
+    c2 = level_up(srd, cleric1, prepared=CLERIC_5)
+    return level_up(srd, c2, subclass="Life Domain", prepared=CLERIC_6)

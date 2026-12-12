@@ -110,6 +110,7 @@ class Encounter(ClassFeatures):
         self.timed_effects: list[dict] = []
         self.rage_added: dict[str, frozenset[str]] = {}   # resistances each Rage added (removed when it ends)
         self.inspiration: dict[str, tuple[str, str]] = {}  # holder -> (Bard id, Bardic Inspiration die)
+        self.turned: dict[str, str] = {}  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
         self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
@@ -145,6 +146,7 @@ class Encounter(ClassFeatures):
             raging = self.combatants[raging_id]
             if raging.dead or "incapacitated" in raging.conditions:
                 notes += self.end_rage(raging_id, f"{raging.name} is Incapacitated.")
+        notes += self._turn_undead_lapses()
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -492,6 +494,9 @@ class Encounter(ClassFeatures):
         """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
         c = self._get(target_id)
         rage_notes: list[str] = []
+        if target_id in self.turned and report.taken > 0:  # damage breaks Turn Undead
+            rage_notes += self._free_turned(target_id)
+        rage_notes += self._turn_undead_lapses()
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
             rage_notes = self.end_rage(target_id, "")
         conc = self.concentration.get(target_id)
@@ -500,7 +505,7 @@ class Encounter(ClassFeatures):
         if c.dead or "incapacitated" in c.conditions:
             return rage_notes + self.end_concentration(target_id, f"{c.name} can't keep concentrating.")
         if report.taken - report.absorbed_by_temp <= 0:
-            return []
+            return rage_notes
         dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))
         save = combatant_save(c, "con", dc, self.rng)
         shown = "automatic failure" if save.auto_fail else str(save.total)
