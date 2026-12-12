@@ -44,6 +44,7 @@ class TurnState:
     disengaged: bool = False
     dodging: bool = False
     attacks_made: int = 0
+    moved: bool = False  # set by movement (Plan 3); Steady Aim needs it False
 
 
 @dataclass
@@ -129,6 +130,7 @@ class Encounter(ClassFeatures):
         return notes
 
     def end_turn(self) -> str:
+        self.combatants[self.current].effects.discard("steady-aim")
         self._slot_spent.clear()
         self._once_per_turn.clear()
         self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
@@ -169,12 +171,16 @@ class Encounter(ClassFeatures):
         return None
 
     # --- actions -------------------------------------------------------
-    def dash(self) -> None:
-        self.use("action")
+    def dash(self, bonus: bool = False) -> None:
+        if bonus:
+            self._cunning_action()
+        self.use("bonus_action" if bonus else "action")
         self.turns[self.current].movement += effective_speed(self.actor, self.actor.speed)
 
-    def disengage(self) -> None:
-        self.use("action")
+    def disengage(self, bonus: bool = False) -> None:
+        if bonus:
+            self._cunning_action()
+        self.use("bonus_action" if bonus else "action")
         self.turns[self.current].disengaged = True
 
     def dodge(self) -> None:
@@ -187,16 +193,18 @@ class Encounter(ClassFeatures):
         self.help_marks[target_id] = self.current
 
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
-               ranged: bool, two_handed: bool = False, reckless: bool = False) -> CombatAttack:
+               ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
+               attacker_id: str | None = None, reaction: bool = False) -> CombatAttack:
+        """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`."""
         target = self._get(target_id)
-        attacker = self.actor
+        attacker = self._get(attacker_id or self.current)
         if attacker.kind == "character":  # check the name before spending the Action
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
         if reckless:
             self._check_reckless(attacker)
-        self.use("action")
+        self.use("reaction" if reaction else "action", attacker.id)
         self.turns[attacker.id].attacks_made += 1
         if reckless:
             attacker.effects.add("reckless")
@@ -211,7 +219,7 @@ class Encounter(ClassFeatures):
                       "help_from": help_from, "target_dodging": self.turns[target_id].dodging}
         if attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
-                                    two_handed=two_handed)
+                                    two_handed=two_handed, ally_adjacent=ally_adjacent)
             result = character_attack(srd, attacker, target, weapon_or_action, two_handed=two_handed, mods=mods,
                                       **kwargs)
         else:
@@ -219,8 +227,10 @@ class Encounter(ClassFeatures):
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
             remove_condition(attacker, "invisible")
             del self.hide_totals[attacker.id]
-        if any(label == "Frenzy" for label, _, _ in result.extra):
-            self._once_per_turn.add((attacker.id, "frenzy"))
+        attacker.effects.discard("steady-aim")  # Advantage on the next attack only
+        for label, key in (("Frenzy", "frenzy"), ("Sneak Attack", "sneak-attack")):
+            if any(x == label for x, _, _ in result.extra):
+                self._once_per_turn.add((attacker.id, key))
         if result.damage is not None:
             result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage)))
         return result
@@ -244,10 +254,12 @@ class Encounter(ClassFeatures):
         total = d20.total + bonus
         return CheckResult("check", ability, skill, dc, d20, bonus, total, total >= dc, tuple(parts))
 
-    def hide(self, srd: Srd, *, concealed: bool) -> CheckResult:
+    def hide(self, srd: Srd, *, concealed: bool, bonus: bool = False) -> CheckResult:
         if not concealed:
             raise ActionError("You need cover or heavy obscurement to hide.")
-        self.use("action")
+        if bonus:
+            self._cunning_action()
+        self.use("bonus_action" if bonus else "action")
         c = self.actor
         result = self._skill_check(srd, c, "dex", "stealth", HIDE_DC)
         if result.success:

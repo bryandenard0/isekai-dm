@@ -39,7 +39,7 @@ def test_resistance_halves_damage(srd, barbarian3):
 
 
 def test_no_spells_and_concentration_ends(srd, barbarian3):
-    enc, goro, _ = fight(srd, barbarian3, [])
+    enc, _goro, _ = fight(srd, barbarian3, [])
     enc.concentration["Goro"] = Concentration("Goro", "bless", "Bless")
     notes = enc.rage(srd)
     assert "Goro" not in enc.concentration and any("Bless ends" in n for n in notes)
@@ -110,7 +110,7 @@ def test_rage_refused_in_heavy_armor_and_for_fighter(srd, barbarian3, fighter3):
 
 
 def test_rage_twice_refused(srd, barbarian3):
-    enc, goro, _ = fight(srd, barbarian3, [])
+    enc, _goro, _ = fight(srd, barbarian3, [])
     enc.rage(srd)
     enc.turns["Goro"].bonus_action = True
     with pytest.raises(ActionError, match="already"):

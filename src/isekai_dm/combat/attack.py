@@ -47,6 +47,8 @@ class AttackMods:
     flat_damage: tuple[tuple[str, int], ...] = ()
     add_ability_to_damage: bool = True
     notes: tuple[str, ...] = ()
+    sneak_dice: str | None = None  # Sneak Attack dice, if the weapon and the turn allow it
+    ally_adjacent: bool = False    # an ally (not Incapacitated) is within 5 feet of the target
 
 
 def with_mods(ctx: RollContext, mods: AttackMods) -> RollContext:
@@ -132,10 +134,14 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
         raise ActionError(f"{attacker.name} has no character sheet; use a monster action.")
     mods = mods or AttackMods()
     ctx = with_mods(attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs), mods)
+    extra_damage = mods.extra_damage
+    if mods.sneak_dice and (ctx.mode is RollMode.ADVANTAGE
+                            or (mods.ally_adjacent and ctx.mode is not RollMode.DISADVANTAGE)):
+        extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice))
     res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac, rng=rng, mode=ctx.mode,
                         two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
                         auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
-                        add_ability_to_damage=mods.add_ability_to_damage, extra_damage=mods.extra_damage,
+                        add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
                         flat_damage=mods.flat_damage)
     damage = None
     if res.hit:

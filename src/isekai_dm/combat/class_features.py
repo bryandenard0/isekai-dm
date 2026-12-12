@@ -28,7 +28,7 @@ def _is_melee(record: dict) -> bool:
 
 
 def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *,
-                     ranged: bool, two_handed: bool) -> AttackMods:
+                     ranged: bool, two_handed: bool, ally_adjacent: bool = False) -> AttackMods:
     """Everything an attacker's features change about one weapon attack."""
     f = attacker.features
     ch = attacker.character
@@ -43,6 +43,13 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     strength = ch is not None and _attack_ability(ch, record) == "str"
     if "champion-improved-critical" in f:
         crit_on = 19
+    if "steady-aim" in attacker.effects:
+        advantage.append(f"Advantage: {attacker.name}'s Steady Aim.")
+    sneak_dice = None
+    if ("rogue-sneak-attack" in f and ("finesse" in props or not _is_melee(record))
+            and (attacker.id, "sneak-attack") not in enc._once_per_turn):
+        sa = class_specific(srd, ch).get("sneak_attack", {})
+        sneak_dice = f"{sa.get('dice_count', 1)}d{sa.get('dice_value', 6)}"
     if "reckless" in attacker.effects and strength:
         advantage.append(f"Advantage: {attacker.name} attacks recklessly.")
     if "rage" in attacker.effects and strength:
@@ -57,7 +64,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
             and ("two-handed" in props or ("versatile" in props and two_handed))):
         great_weapon = True
     return AttackMods(extra_parts=tuple(extra_parts), crit_on=crit_on, great_weapon=great_weapon,
-                      advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage))
+                      advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage),
+                      sneak_dice=sneak_dice, ally_adjacent=ally_adjacent)
 
 
 class ClassFeatures:
@@ -145,3 +153,23 @@ class ClassFeatures:
         c.resistances = c.resistances - added
         c.effects.discard("rage")
         return ([reason] if reason else []) + [f"{c.name}'s Rage ends."]
+
+    # Rogue --------------------------------------------------------------
+    def _cunning_action(self: Encounter) -> None:
+        c = self._get(self.current)
+        if "rogue-cunning-action" not in c.features:
+            raise ActionError(f"{c.name} doesn't have Cunning Action, so this takes an Action.")
+
+    def steady_aim(self: Encounter) -> str:
+        c = self._feature_user("rogue-steady-aim", "Steady Aim")
+        if self.turns[c.id].moved:
+            raise ActionError(f"{c.name} has already moved this turn, so can't take Steady Aim.")
+        self.use("bonus_action")
+        self.turns[c.id].movement = 0
+        c.effects.add("steady-aim")
+        return f"🎯 {c.name} takes Steady Aim."
+
+    def fast_hands(self: Encounter, srd: Srd, dc: int):
+        c = self._feature_user("thief-fast-hands", "Fast Hands")
+        self.use("bonus_action")
+        return self._skill_check(srd, c, "dex", "sleight-of-hand", dc)

@@ -84,7 +84,7 @@ def test_dodge_lasts_until_next_turn(srd, kaito):
 def test_help_grants_advantage_once(srd, kaito, mira):
     k, g = pair(srd, kaito)
     m = from_character(srd, mira)
-    enc = Encounter([m, k, g], FixedRng([18, 14, 2, 10, 12, 3]))             # Mira 19, Kaito 17, goblin 4
+    enc = Encounter([m, k, g], FixedRng([18, 14, 2, 10, 12, 3, 4]))          # Mira 19, Kaito 17, goblin 4; Sneak 1d6=4
     enc.start_turn()
     enc.help_attack("goblin-1")
     enc.end_turn()
