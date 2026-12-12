@@ -1,8 +1,10 @@
 """What a character's class gives them: features by level, class choices and limited-use resources."""
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
+from isekai_dm.combat import ActionError
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.reskins import resolve_weapon
@@ -143,3 +145,71 @@ def choose_class_options(srd: Srd, ch: Character, *, expertise=(), weapon_master
     """The level-1 class choices, made at character creation. Raises CreationError."""
     return apply_choices(srd, ch, 1, expertise=expertise, weapon_masteries=weapon_masteries,
                          fighting_style=fighting_style)
+
+
+# --- Limited-use resources -------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ResourceRule:
+    key: str
+    name: str
+    class_index: str
+    min_level: int
+    maximum: Callable[[dict, Character], int]  # (class_specific, character) -> max
+    short_rest: str  # "one" | "all" | "none"
+
+
+RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
+    ResourceRule("rage", "Rage", "barbarian", 1, lambda cs, ch: cs.get("rage_count", 0), "one"),
+    ResourceRule("second-wind", "Second Wind", "fighter", 1, lambda cs, ch: cs.get("second_wind_uses", 0), "one"),
+    ResourceRule("action-surge", "Action Surge", "fighter", 2, lambda cs, ch: 1, "all"),
+    ResourceRule("focus", "Focus Points", "monk", 2, lambda cs, ch: cs.get("focus_points", 0), "all"),
+    ResourceRule("uncanny-metabolism", "Uncanny Metabolism", "monk", 2, lambda cs, ch: 1, "none"),
+    ResourceRule("lay-on-hands", "Lay on Hands", "paladin", 1, lambda cs, ch: 5 * ch.level, "none"),
+    ResourceRule("paladins-smite", "Paladin's Smite", "paladin", 2, lambda cs, ch: 1, "none"),
+    ResourceRule("channel-divinity", "Channel Divinity", "paladin", 3,
+                 lambda cs, ch: cs.get("channel_divinity_charges", 0), "one"),
+    ResourceRule("favored-enemy", "Favored Enemy", "ranger", 1, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
+)}
+
+
+def max_uses(srd: Srd, ch: Character) -> dict[str, int]:
+    cs = class_specific(srd, ch)
+    out = {}
+    for rule in RESOURCES.values():
+        if rule.class_index == ch.class_index and ch.level >= rule.min_level:
+            out[rule.key] = rule.maximum(cs, ch)
+    return out
+
+
+def uses_left(srd: Srd, ch: Character) -> dict[str, int]:
+    return {k: max(0, m - ch.resources_spent.get(k, 0)) for k, m in max_uses(srd, ch).items()}
+
+
+def spend(srd: Srd, ch: Character, key: str, amount: int = 1) -> Character:
+    rule = RESOURCES.get(key)
+    left = uses_left(srd, ch)
+    if rule is None or key not in left:
+        name = rule.name if rule else key
+        raise ActionError(f"{ch.name} doesn't have {name}.")
+    if amount <= 0:
+        raise ActionError(f"Spend at least 1 from {rule.name}.")
+    if left[key] < amount:
+        raise ActionError(f"{ch.name} has only {left[key]} {rule.name} left.")
+    spent = dict(ch.resources_spent)
+    spent[key] = spent.get(key, 0) + amount
+    return replace(ch, resources_spent=spent)
+
+
+def short_rest_resources(srd: Srd, ch: Character) -> tuple[dict[str, int], list[str]]:
+    """What a Short Rest gives back: the new resources_spent and a note per resource restored."""
+    spent = dict(ch.resources_spent)
+    notes = []
+    for key, used in ch.resources_spent.items():
+        rule = RESOURCES.get(key)
+        if rule is None or used <= 0 or rule.short_rest == "none":
+            continue
+        back = used if rule.short_rest == "all" else 1
+        spent[key] = used - back
+        notes.append(f"{rule.name}: {back} {'use' if back == 1 else 'uses'} restored.")
+    return {k: v for k, v in spent.items() if v}, notes

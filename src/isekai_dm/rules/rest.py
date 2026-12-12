@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import Rng
+from isekai_dm.rules.features import short_rest_resources
 from isekai_dm.srd import Srd
 
 
@@ -41,7 +42,9 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng) -> RestResult:
     if ch.class_index == "warlock" and slots:
         slots = {}
         notes += ("Pact Magic spell slots restored.",)
-    new = replace(ch, current_hp=hp, hit_dice_spent=spent, slots_expended=slots)
+    resources, restored = short_rest_resources(srd, ch)
+    notes += tuple(restored)
+    new = replace(ch, current_hp=hp, hit_dice_spent=spent, slots_expended=slots, resources_spent=resources)
     return RestResult(new, hp - ch.current_hp, tuple(rolls), notes)
 
 
@@ -49,10 +52,12 @@ def long_rest(ch: Character) -> RestResult:
     """All HP and spent Hit Point Dice back, one Exhaustion level removed, Temporary HP end."""
     _alive(ch)
     new = replace(ch, current_hp=ch.max_hp, temp_hp=0, hit_dice_spent=0, exhaustion=max(0, ch.exhaustion - 1),
-                  slots_expended={})
+                  slots_expended={}, resources_spent={})
     notes = ("Hit points and Hit Point Dice fully restored.",)
     if ch.slots_expended:
         notes += ("Spell slots restored.",)
+    if any(ch.resources_spent.values()):
+        notes += ("Class features restored.",)
     if ch.exhaustion:
         notes += (f"Exhaustion drops to level {new.exhaustion}.",)
     return RestResult(new, ch.max_hp - ch.current_hp, (), notes)

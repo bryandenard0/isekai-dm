@@ -4,36 +4,9 @@ from isekai_dm.combat.combatant import from_character, from_monster
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.rules.dice import FixedRng
 from isekai_dm.rules.errors import CreationError
-from isekai_dm.rules.features import choose_class_options, feature_indexes
+from isekai_dm.rules.features import feature_indexes
 from isekai_dm.rules.levelup import level_up, level_up_summary
-from isekai_dm.rules.spellcasting import always_prepared, choose_spells
-
-
-@pytest.fixture
-def fighter1(srd, mira):
-    return choose_class_options(srd, mira, fighting_style="Defense", weapon_masteries=["Katana", "greatsword", "longbow"])
-
-
-@pytest.fixture
-def rogue1(srd, kaito):
-    return choose_class_options(srd, kaito, expertise=["Stealth", "Perception"], weapon_masteries=["Kunai", "shortbow"])
-
-
-@pytest.fixture
-def barbarian1(srd, goro):
-    return choose_class_options(srd, goro, weapon_masteries=["Nodachi", "Handaxe"])
-
-
-@pytest.fixture
-def ranger1(srd, fen):
-    r = choose_class_options(srd, fen, weapon_masteries=["Yumi", "shortsword"])
-    return choose_spells(srd, r, cantrips=[], prepared=["Cure Wounds", "Ensnaring Strike"])
-
-
-@pytest.fixture
-def paladin1(srd, aria):
-    p = choose_class_options(srd, aria, weapon_masteries=["Katana", "javelin"])
-    return choose_spells(srd, p, cantrips=[], prepared=["Bless", "Cure Wounds"])
+from isekai_dm.rules.spellcasting import always_prepared
 
 
 def test_fighter_hp_by_level(srd, fighter1):

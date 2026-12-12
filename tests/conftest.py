@@ -1,6 +1,9 @@
 import pytest
 
 from isekai_dm.rules.character import build_character
+from isekai_dm.rules.features import choose_class_options
+from isekai_dm.rules.levelup import level_up
+from isekai_dm.rules.spellcasting import choose_spells
 from isekai_dm.srd import load_srd
 
 
@@ -86,3 +89,51 @@ def lin(srd):
         scores={"str": 10, "dex": 15, "con": 13, "int": 8, "wis": 14, "cha": 12},
         background_increase={"con": 1, "wis": 2}, class_skills=["Acrobatics", "Stealth"],
     )
+
+
+@pytest.fixture
+def fighter1(srd, mira):
+    return choose_class_options(srd, mira, fighting_style="Defense", weapon_masteries=["Katana", "greatsword", "longbow"])
+
+
+@pytest.fixture
+def rogue1(srd, kaito):
+    return choose_class_options(srd, kaito, expertise=["Stealth", "Perception"], weapon_masteries=["Kunai", "shortbow"])
+
+
+@pytest.fixture
+def barbarian1(srd, goro):
+    return choose_class_options(srd, goro, weapon_masteries=["Nodachi", "Handaxe"])
+
+
+@pytest.fixture
+def ranger1(srd, fen):
+    r = choose_class_options(srd, fen, weapon_masteries=["Yumi", "shortsword"])
+    return choose_spells(srd, r, cantrips=[], prepared=["Cure Wounds", "Ensnaring Strike"])
+
+
+@pytest.fixture
+def paladin1(srd, aria):
+    p = choose_class_options(srd, aria, weapon_masteries=["Katana", "javelin"])
+    return choose_spells(srd, p, cantrips=[], prepared=["Bless", "Cure Wounds"])
+
+
+@pytest.fixture
+def fighter3(srd, fighter1):
+    return level_up(srd, level_up(srd, fighter1), subclass="Champion")
+
+
+@pytest.fixture
+def rogue3(srd, rogue1):
+    return level_up(srd, level_up(srd, rogue1), subclass="Thief")
+
+
+@pytest.fixture
+def barbarian3(srd, barbarian1):
+    return level_up(srd, level_up(srd, barbarian1), subclass="Path of the Berserker", skill="Nature")
+
+
+@pytest.fixture
+def paladin3(srd, paladin1):
+    p2 = level_up(srd, paladin1, fighting_style="Defense", prepared=["Bless", "Cure Wounds", "Heroism"])
+    return level_up(srd, p2, subclass="Oath of Devotion", prepared=["Bless", "Cure Wounds", "Heroism", "Command"])
