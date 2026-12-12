@@ -47,3 +47,42 @@ def sora(srd):
         background_increase={"wis": 2, "cha": 1}, class_skills=["Medicine", "Persuasion"],
         armor="chain-shirt", shield=True,
     )
+
+
+@pytest.fixture
+def goro(srd):
+    return build_character(
+        srd, name="Goro", class_name="Barbarian", species_name="Orc", background_name="Soldier",
+        scores={"str": 15, "dex": 13, "con": 14, "int": 8, "wis": 12, "cha": 10},
+        background_increase={"str": 2, "con": 1}, class_skills=["Perception", "Survival"],
+        weapons=("Nodachi", "Handaxe"),
+    )
+
+
+@pytest.fixture
+def aria(srd):
+    return build_character(
+        srd, name="Aria", class_name="Paladin", species_name="Human", background_name="Acolyte",
+        scores={"str": 15, "dex": 10, "con": 13, "int": 8, "wis": 12, "cha": 14},
+        background_increase={"wis": 1, "cha": 2}, class_skills=["Athletics", "Persuasion"],
+        armor="chain-mail", shield=True, weapons=("Katana",),
+    )
+
+
+@pytest.fixture
+def fen(srd):
+    return build_character(
+        srd, name="Fen", class_name="Ranger", species_name="Elf", background_name="Sage",
+        scores={"str": 12, "dex": 15, "con": 13, "int": 10, "wis": 14, "cha": 8},
+        background_increase={"con": 1, "wis": 2}, class_skills=["Perception", "Stealth", "Survival"],
+        armor="leather-armor", weapons=("Yumi",),
+    )
+
+
+@pytest.fixture
+def lin(srd):
+    return build_character(
+        srd, name="Lin", class_name="Monk", species_name="Human", background_name="Sage",
+        scores={"str": 10, "dex": 15, "con": 13, "int": 8, "wis": 14, "cha": 12},
+        background_increase={"con": 1, "wis": 2}, class_skills=["Acrobatics", "Stealth"],
+    )
