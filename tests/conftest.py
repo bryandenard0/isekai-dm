@@ -203,3 +203,12 @@ CLERIC_6 = ["Cure Wounds", "Guiding Bolt", "Healing Word", "Shield of Faith", "S
 def cleric3(srd, cleric1):
     c2 = level_up(srd, cleric1, prepared=CLERIC_5)
     return level_up(srd, c2, subclass="Life Domain", prepared=CLERIC_6)
+
+
+@pytest.fixture
+def wizard3(srd, wizard1):
+    w2 = level_up(srd, wizard1, expertise=["Investigation"], spellbook_add=["Chromatic Orb", "Thunderwave"],
+                  prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep", "Thunderwave"])
+    return level_up(srd, w2, subclass="Evoker", spellbook_add=["Misty Step", "Hold Person"],
+                    savant=["Scorching Ray", "Shatter"],
+                    prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep", "Thunderwave", "Scorching Ray"])

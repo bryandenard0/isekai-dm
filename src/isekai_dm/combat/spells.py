@@ -42,6 +42,8 @@ class SpellResult:
 
 
 DISCIPLE_OF_LIFE = "life-disciple-of-life"
+POTENT_CANTRIP = "evoker-potent-cantrip"
+POTENT_NOTE = "Potent Cantrip: half damage."
 
 
 def _caster_mod(srd: Srd, caster: Combatant) -> int:
@@ -66,6 +68,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     shared: RollResult | None = None
     dc: int | None = None
     damage_type = p.damage_type or ""
+    potent = p.level == 0 and POTENT_CANTRIP in caster.features  # Evoker: half damage on a miss or a save
 
     if p.kind == "attack":
         bonus = spell_attack_bonus(srd, ch) + d20_penalty(caster)
@@ -77,10 +80,15 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
             critical = hit and (d20.natural == 20 or ctx.auto_crit)
             report = None
+            reasons = ctx.reasons
             if hit:
                 dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
                 report = apply_hit(target, [(max(0, dmg.total), damage_type)], critical=critical, nonlethal=nonlethal)
-            outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), ctx.reasons, d20, bonus,
+            elif potent and p.dice:
+                dmg = _damage_roll(srd, caster, p, slot, rng)
+                report = apply_hit(target, [(max(0, dmg.total) // 2, damage_type)], nonlethal=nonlethal)
+                reasons = (*reasons, POTENT_NOTE)
+            outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20, bonus,
                                           target.ac))
     elif p.kind == "save":
         dc = spell_save_dc(srd, ch)
@@ -92,6 +100,9 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             amount = 0
             if shared is not None:
                 amount = shared.total if not save.success else (shared.total // 2 if p.half_on_success else 0)
+                if save.success and potent and not p.half_on_success:
+                    amount = shared.total // 2
+                    target_notes.append(POTENT_NOTE)
             if amount > 0:
                 report = apply_hit(target, [(amount, damage_type)], nonlethal=nonlethal)
             if not save.success and not target.dead:
