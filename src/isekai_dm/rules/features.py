@@ -221,3 +221,21 @@ def check_advantage_reasons(srd: Srd, ch: Character, ability: str, skill: str | 
     if skill and srd.skill(skill)["index"] == "athletics" and has_feature(srd, ch, "champion-remarkable-athlete"):
         reasons.append(f"Advantage: {ch.name}'s Remarkable Athlete.")
     return reasons
+
+
+def tactical_mind(srd: Srd, ch: Character, failed, rng) -> tuple:
+    """Fighter's Tactical Mind: after a failed ability check, add 1d10; the Second Wind use is spent
+    only if the check then succeeds. Returns (new CheckResult, character)."""
+    from isekai_dm.rules.dice import DiceExpr, roll
+
+    if not has_feature(srd, ch, "fighter-tactical-mind"):
+        raise ActionError(f"{ch.name} doesn't have Tactical Mind.")
+    if failed.kind != "check" or failed.success:
+        raise ActionError("Tactical Mind only turns a failed ability check around.")
+    if uses_left(srd, ch).get("second-wind", 0) < 1:
+        raise ActionError(f"{ch.name} has no Second Wind left.")
+    bonus = roll(DiceExpr(1, 10), rng).total
+    total = failed.total + bonus
+    result = replace(failed, bonus=failed.bonus + bonus, total=total, success=total >= failed.dc,
+                     parts=failed.parts + (("Tactical Mind", bonus),))
+    return result, (spend(srd, ch, "second-wind") if result.success else ch)

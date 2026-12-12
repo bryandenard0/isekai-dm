@@ -1,7 +1,7 @@
 """Resolve ability checks, saving throws and weapon attacks, keeping a breakdown for teaching tips."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
@@ -39,6 +39,7 @@ class AttackResult:
     damage_roll: RollResult | None
     damage_type: str
     parts: tuple[tuple[str, int], ...]
+    extra: tuple[tuple[str, int, str], ...] = ()  # (label, damage, damage type) added on a hit
 
 
 def _d20(rng: Rng, mode: RollMode) -> RollResult:
@@ -97,9 +98,20 @@ def _is_proficient(ch: Character, record: dict) -> bool:
     return bool(by_category & ch.weapon_proficiencies) or f"{record['index']}s" in ch.weapon_proficiencies
 
 
+def _great_weapon(r: RollResult) -> RollResult:
+    """Great Weapon Fighting: a 1 or 2 on a damage die counts as a 3."""
+    kept = tuple(max(v, 3) for v in r.kept)
+    return replace(r, kept=kept, total=sum(kept) + r.modifier)
+
+
 def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: Rng,
                   mode: RollMode = RollMode.NORMAL, two_handed: bool = False,
-                  extra_parts: tuple[tuple[str, int], ...] = (), auto_crit: bool = False) -> AttackResult:
+                  extra_parts: tuple[tuple[str, int], ...] = (), auto_crit: bool = False, crit_on: int = 20,
+                  great_weapon: bool = False, add_ability_to_damage: bool = True,
+                  extra_damage: tuple[tuple[str, str], ...] = (),
+                  flat_damage: tuple[tuple[str, int], ...] = ()) -> AttackResult:
+    """One weapon attack. `extra_damage` (label, dice) and `flat_damage` (label, n) are added on a hit,
+    with the weapon's damage type; extra dice double on a Critical Hit."""
     ref = resolve_weapon(srd, weapon)
     record = srd.equipment(ref.rules_index)
     ability = _attack_ability(ch, record)
@@ -111,22 +123,32 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     attack_bonus = sum(v for _, v in parts)
 
     d20 = _d20(rng, mode)
-    hit = d20.natural == 20 or (d20.natural != 1 and d20.total + attack_bonus >= target_ac)
-    critical = hit and (d20.natural == 20 or auto_crit)
+    natural = d20.natural
+    hit = natural >= crit_on or (natural != 1 and d20.total + attack_bonus >= target_ac)
+    critical = hit and (natural >= crit_on or auto_crit)
 
     damage_info = record["damage"]
     if two_handed and record.get("two_handed_damage"):
         damage_info = record["two_handed_damage"]
+    damage_type = damage_info["damage_type"]["index"]
+    damage_mod = ability_mod if add_ability_to_damage else min(0, ability_mod)
     damage_roll = None
     damage = 0
+    extra: list[tuple[str, int, str]] = []
     if hit:
         dice_text = str(damage_info["damage_dice"]).strip()
         if dice_text.isdigit():  # flat damage (Blowgun: 1); a critical has no dice to double
-            damage = max(0, int(dice_text) + ability_mod)
+            damage = max(0, int(dice_text) + damage_mod)
         else:
             base = parse(dice_text)
-            expr = DiceExpr(base.count, base.sides, base.modifier + ability_mod)
+            expr = DiceExpr(base.count, base.sides, base.modifier + damage_mod)
             damage_roll = roll(expr, rng, extra_dice=base.count if critical else 0)
+            if great_weapon:
+                damage_roll = _great_weapon(damage_roll)
             damage = max(0, damage_roll.total)
+        for label, dice in extra_damage:
+            e = parse(dice)
+            extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, damage_type))
+        extra.extend((label, n, damage_type) for label, n in flat_damage)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
-                        damage_info["damage_type"]["index"], tuple(parts))
+                        damage_type, tuple(parts), tuple(extra))

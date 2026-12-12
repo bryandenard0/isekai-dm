@@ -11,6 +11,7 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
+from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
 from isekai_dm.combat.hp import DamageReport, death_save
@@ -59,7 +60,7 @@ CONCENTRATION_DC_MIN = 10
 CONCENTRATION_DC_MAX = 30
 
 
-class Encounter:
+class Encounter(ClassFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False):
@@ -84,6 +85,7 @@ class Encounter:
         self.hide_totals = {}
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
+        self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
         self.concentration: dict[str, Concentration] = {}
         self.end_turn_notes: list[str] = []
         self.timed_effects: list[dict] = []  # conditions lasting "until the end of your next turn"
@@ -102,6 +104,7 @@ class Encounter:
     def start_turn(self) -> list[str]:
         c = self.actor
         self._slot_spent.clear()
+        self._once_per_turn.clear()
         self.turns[c.id] = TurnState(movement=effective_speed(c, c.speed))
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
@@ -119,6 +122,7 @@ class Encounter:
 
     def end_turn(self) -> str:
         self._slot_spent.clear()
+        self._once_per_turn.clear()
         self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
         for _ in range(len(self.order)):
             self._index += 1
@@ -170,7 +174,7 @@ class Encounter:
         self.help_marks[target_id] = self.current
 
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
-               ranged: bool) -> CombatAttack:
+               ranged: bool, two_handed: bool = False) -> CombatAttack:
         target = self._get(target_id)
         attacker = self.actor
         if attacker.kind == "character":  # check the name before spending the Action
@@ -186,7 +190,10 @@ class Encounter:
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
                       "help_from": help_from, "target_dodging": self.turns[target_id].dodging}
         if attacker.kind == "character":
-            result = character_attack(srd, attacker, target, weapon_or_action, **kwargs)
+            mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
+                                    two_handed=two_handed)
+            result = character_attack(srd, attacker, target, weapon_or_action, two_handed=two_handed, mods=mods,
+                                      **kwargs)
         else:
             result = monster_attack(srd, attacker, target, weapon_or_action, **kwargs)
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding

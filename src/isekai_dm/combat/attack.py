@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import RollContext, attack_context, d20_penalty
-from isekai_dm.combat.hp import DamageReport, apply_damage, apply_hit
-from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, parse, roll
+from isekai_dm.combat.hp import DamageReport, apply_hit
+from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, combine_modes, parse, roll
 from isekai_dm.rules.resolve import weapon_attack
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
@@ -30,6 +30,31 @@ class CombatAttack:
     context: RollContext
     riders: tuple[str, ...]
     notes: tuple[str, ...] = ()
+    extra: tuple[tuple[str, int, str], ...] = ()  # (label, damage, type) from features, e.g. Sneak Attack
+    weapon_index: str | None = None
+    ability_mod: int = 0
+
+
+@dataclass(frozen=True)
+class AttackMods:
+    """What class features change about one attack. Built by combat.class_features.attack_modifiers."""
+    extra_parts: tuple[tuple[str, int], ...] = ()
+    crit_on: int = 20
+    great_weapon: bool = False
+    advantage: tuple[str, ...] = ()
+    disadvantage: tuple[str, ...] = ()
+    extra_damage: tuple[tuple[str, str], ...] = ()
+    flat_damage: tuple[tuple[str, int], ...] = ()
+    add_ability_to_damage: bool = True
+    notes: tuple[str, ...] = ()
+
+
+def with_mods(ctx: RollContext, mods: AttackMods) -> RollContext:
+    """Fold feature Advantage/Disadvantage into a condition-based roll context."""
+    reasons = ctx.reasons + mods.advantage + mods.disadvantage
+    adv = any(r.startswith("Advantage") for r in reasons)
+    dis = any(r.startswith("Disadvantage") for r in reasons)
+    return RollContext(combine_modes(adv, dis), reasons, ctx.auto_fail, ctx.auto_crit)
 
 
 def require_can_act(c: Combatant) -> None:
@@ -100,18 +125,25 @@ def _select_damage(act: dict, attacker: Combatant, target: Combatant, mode: Roll
 
 
 def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *, within_5ft: bool,
-                     ranged: bool, rng: Rng, nonlethal: bool = False, **context_kwargs) -> CombatAttack:
+                     ranged: bool, rng: Rng, nonlethal: bool = False, two_handed: bool = False,
+                     mods: AttackMods | None = None, **context_kwargs) -> CombatAttack:
     require_can_act(attacker)
     if attacker.character is None:
         raise ActionError(f"{attacker.name} has no character sheet; use a monster action.")
-    ctx = attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs)
+    mods = mods or AttackMods()
+    ctx = with_mods(attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs), mods)
     res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac, rng=rng, mode=ctx.mode,
-                        extra_parts=_exhaustion_parts(attacker), auto_crit=ctx.auto_crit)
+                        two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
+                        auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
+                        add_ability_to_damage=mods.add_ability_to_damage, extra_damage=mods.extra_damage,
+                        flat_damage=mods.flat_damage)
     damage = None
     if res.hit:
-        damage = apply_damage(target, res.damage, res.damage_type, critical=res.critical, nonlethal=nonlethal)
+        parts = [(res.damage, res.damage_type)] + [(n, kind) for _, n, kind in res.extra]
+        damage = apply_hit(target, parts, critical=res.critical, nonlethal=nonlethal)
     return CombatAttack(attacker.id, target.id, res.weapon.display_name, res.roll, res.attack_bonus, res.hit,
-                        res.critical, damage, ctx, ())
+                        res.critical, damage, ctx, (), mods.notes, res.extra, res.weapon.rules_index,
+                        res.parts[0][1])
 
 
 def _monster_action(srd: Srd, attacker: Combatant, action: str) -> dict:
