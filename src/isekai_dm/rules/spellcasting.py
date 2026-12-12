@@ -5,7 +5,8 @@ from dataclasses import replace
 
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
-from isekai_dm.srd import Srd
+from isekai_dm.rules.errors import CreationError
+from isekai_dm.srd import Srd, SrdLookupError
 
 PACT_CLASSES = frozenset({"warlock"})
 
@@ -66,3 +67,131 @@ def expend_slot(srd: Srd, ch: Character, level: int) -> Character:
     spent = dict(ch.slots_expended)
     spent[level] = spent.get(level, 0) + 1
     return replace(ch, slots_expended=spent)
+
+
+# --- Choosing and changing spells -------------------------------------------------------------
+
+WIZARD_STARTING_SPELLBOOK = 6
+WIZARD_SPELLS_PER_LEVEL = 2
+_SWAP_RULES = {  # class -> {occasion: how many prepared spells may be replaced (None = any number)}
+    "cleric": {"long_rest": None, "level_up": None},
+    "druid": {"long_rest": None, "level_up": None},
+    "wizard": {"long_rest": None, "level_up": None},
+    "paladin": {"long_rest": 1, "level_up": 1},
+    "ranger": {"long_rest": 1, "level_up": 1},
+    "bard": {"level_up": 1},
+    "sorcerer": {"level_up": 1},
+    "warlock": {"level_up": 1},
+}
+OCCASIONS = ("long_rest", "level_up")
+
+
+def class_spells(srd: Srd, class_index: str, max_level: int) -> list[dict]:
+    """Spells on the class's list with spell level 0..max_level, in data order."""
+    index = srd.cls(class_index)["index"]
+    return [s for s in srd.spells()
+            if s["level"] <= max_level and any(c["index"] == index for c in s["classes"])]
+
+
+def max_spell_level(srd: Srd, ch: Character) -> int:
+    """The highest spell slot level the character has; 0 if none."""
+    return max(max_slots(srd, ch), default=0)
+
+
+def _lookup(srd: Srd, names: list[str], error: type[Exception]) -> list[dict]:
+    records = []
+    for name in names:
+        try:
+            records.append(srd.spell(name))
+        except SrdLookupError as e:
+            raise error(str(e)) from e
+    seen: set[str] = set()
+    for r in records:
+        if r["index"] in seen:
+            raise error(f"{r['name']} is listed twice.")
+        seen.add(r["index"])
+    return records
+
+
+def _check_spells(srd: Srd, ch: Character, records: list[dict], *, cantrip: bool,
+                  error: type[Exception]) -> None:
+    class_name = srd.cls(ch.class_index)["name"]
+    top = max_spell_level(srd, ch)
+    for r in records:
+        if not any(c["index"] == ch.class_index for c in r["classes"]):
+            raise error(f"{r['name']} isn't a {class_name} spell.")
+        if cantrip and r["level"] != 0:
+            raise error(f"{r['name']} is a level {r['level']} spell, not a cantrip.")
+        if not cantrip and r["level"] == 0:
+            raise error(f"{r['name']} is a cantrip; choose it as a cantrip, not a prepared spell.")
+        if not cantrip and r["level"] > top:
+            raise error(f"{r['name']} is a level {r['level']} spell; at level {ch.level} a {class_name} "
+                        f"can prepare spells up to level {top}.")
+
+
+def _require_caster(srd: Srd, ch: Character, error: type[Exception]) -> dict:
+    if casting_ability(srd, ch) is None:
+        raise error(f"{ch.name} can't cast spells as a {srd.cls(ch.class_index)['name']}.")
+    return spellcasting_level(srd, ch)
+
+
+def choose_spells(srd: Srd, ch: Character, *, cantrips: list[str], prepared: list[str],
+                  spellbook: list[str] | None = None) -> Character:
+    """Pick cantrips, prepared spells and (Wizards only) the spellbook. Raises CreationError."""
+    row = _require_caster(srd, ch, CreationError)
+    class_name = srd.cls(ch.class_index)["name"]
+    cantrip_records = _lookup(srd, cantrips, CreationError)
+    prepared_records = _lookup(srd, prepared, CreationError)
+    _check_spells(srd, ch, cantrip_records, cantrip=True, error=CreationError)
+    _check_spells(srd, ch, prepared_records, cantrip=False, error=CreationError)
+    want_cantrips, want_prepared = row.get("cantrips_known", 0), row.get("prepared_spells", 0)
+    if len(cantrip_records) != want_cantrips:
+        raise CreationError(f"A level {ch.level} {class_name} knows {want_cantrips} cantrips; "
+                            f"you picked {len(cantrip_records)}.")
+    if len(prepared_records) != want_prepared:
+        raise CreationError(f"A level {ch.level} {class_name} prepares {want_prepared} spells; "
+                            f"you picked {len(prepared_records)}.")
+    book: tuple[str, ...] = ()
+    if ch.class_index == "wizard":
+        want_book = WIZARD_STARTING_SPELLBOOK + WIZARD_SPELLS_PER_LEVEL * (ch.level - 1)
+        book_records = _lookup(srd, spellbook or [], CreationError)
+        _check_spells(srd, ch, book_records, cantrip=False, error=CreationError)
+        if len(book_records) != want_book:
+            raise CreationError(f"A level {ch.level} Wizard's spellbook holds {want_book} spells; "
+                                f"you listed {len(book_records)}.")
+        book = tuple(r["index"] for r in book_records)
+        outside = [r["name"] for r in prepared_records if r["index"] not in book]
+        if outside:
+            raise CreationError(f"A Wizard prepares spells from their spellbook; {', '.join(outside)} isn't in it.")
+    elif spellbook:
+        raise CreationError(f"Only Wizards keep a spellbook; a {class_name} doesn't.")
+    return replace(ch, cantrips=tuple(r["index"] for r in cantrip_records),
+                   prepared_spells=tuple(r["index"] for r in prepared_records), spellbook=book)
+
+
+def change_prepared(srd: Srd, ch: Character, prepared: list[str], *, occasion: str) -> Character:
+    """Replace the prepared-spell list after a Long Rest or on gaining a level, within the class's swap limit."""
+    if occasion not in OCCASIONS:
+        raise SpellError(f"Unknown occasion '{occasion}'; use one of: {', '.join(OCCASIONS)}.")
+    row = _require_caster(srd, ch, SpellError)
+    class_name = srd.cls(ch.class_index)["name"]
+    rules = _SWAP_RULES.get(ch.class_index, {})
+    if occasion not in rules:
+        when = " or ".join("after a Long Rest" if o == "long_rest" else "when you gain a level" for o in rules)
+        raise SpellError(f"A {class_name} changes prepared spells only {when}.")
+    records = _lookup(srd, prepared, SpellError)
+    _check_spells(srd, ch, records, cantrip=False, error=SpellError)
+    want = row.get("prepared_spells", 0)
+    if len(records) != want:
+        raise SpellError(f"A level {ch.level} {class_name} prepares {want} spells; you listed {len(records)}.")
+    if ch.class_index == "wizard":
+        outside = [r["name"] for r in records if r["index"] not in ch.spellbook]
+        if outside:
+            raise SpellError(f"A Wizard prepares spells from their spellbook; {', '.join(outside)} isn't in it.")
+    new = [r["index"] for r in records]
+    added = [s for s in new if s not in ch.prepared_spells]
+    swaps = len(added) - max(0, len(new) - len(ch.prepared_spells))
+    limit = rules[occasion]
+    if limit is not None and swaps > limit:
+        raise SpellError(f"A {class_name} can replace only one spell at a time; you replaced {swaps}.")
+    return replace(ch, prepared_spells=tuple(new))
