@@ -1,7 +1,7 @@
 """An encounter: initiative, the turn order, the action economy and the core actions."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import (
@@ -11,9 +11,9 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
-from isekai_dm.combat.combatant import Combatant
+from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
-from isekai_dm.combat.hp import death_save
+from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
@@ -35,6 +35,21 @@ class TurnState:
     movement: int = 0
     disengaged: bool = False
     dodging: bool = False
+
+
+@dataclass
+class Concentration:
+    caster_id: str
+    spell: str                                   # spell index
+    name: str                                    # spell name, for messages
+    effects: list[tuple[str, str]] = field(default_factory=list)  # (target_id, condition) the spell imposed
+    save_ability: str | None = None              # for targets that repeat the save each turn
+    dc: int | None = None
+    repeat_save: bool = False
+
+
+CONCENTRATION_DC_MIN = 10
+CONCENTRATION_DC_MAX = 30
 
 
 class Encounter:
@@ -61,6 +76,8 @@ class Encounter:
         self.hide_totals = {}
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
+        self.concentration: dict[str, Concentration] = {}
+        self.end_turn_notes: list[str] = []
 
     # --- helpers -------------------------------------------------------
     def _get(self, combatant_id: str) -> Combatant:
@@ -81,6 +98,10 @@ class Encounter:
             if helper == c.id:
                 del self.help_marks[target_id]
         notes: list[str] = []
+        for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
+            caster = self.combatants[caster_id]
+            if caster.dead or "incapacitated" in caster.conditions:
+                notes += self.end_concentration(caster_id, f"{caster.name} can't keep concentrating.")
         if c.kind == "character" and c.hp == 0 and not (c.dead or c.stable or c.protected):
             r = death_save(c, self.rng)
             outcome = "success" if r.success else "failure"
@@ -89,6 +110,7 @@ class Encounter:
 
     def end_turn(self) -> str:
         self._slot_spent.clear()
+        self.end_turn_notes = self._repeat_saves(self.current)
         for _ in range(len(self.order)):
             self._index += 1
             if self._index >= len(self.order):
@@ -161,6 +183,8 @@ class Encounter:
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
             remove_condition(attacker, "invisible")
             del self.hide_totals[attacker.id]
+        if result.damage is not None:
+            result = replace(result, notes=tuple(self.after_damage(target.id, result.damage)))
         return result
 
     def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
@@ -248,10 +272,78 @@ class Encounter:
         if slot:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
-        outcomes, shared, notes, dc = resolve_spell(
+        notes: list[str] = []
+        ended = None
+        if p.concentration and caster.id in self.concentration:  # starting another ends the first
+            ended = self.concentration[caster.id].spell
+            notes += self.end_concentration(caster.id, f"{caster.name} starts concentrating on {p.name}.")
+        outcomes, shared, spell_notes, dc = resolve_spell(
             srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
             dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal)
+        notes += spell_notes
         if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
             remove_condition(caster, "invisible")  # an attack roll or a Verbal component gives you away
             del self.hide_totals[caster.id]
-        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, p.concentration, None, tuple(notes), dc)
+        started = p.concentration and caster.conscious
+        if started:
+            self.concentration[caster.id] = Concentration(
+                caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
+                p.save_ability, dc, p.repeat_save)
+            notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
+        for o in outcomes:
+            if o.damage is not None:
+                notes += self.after_damage(o.target_id, o.damage)
+        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc)
+
+    def end_concentration(self, caster_id: str, reason: str = "") -> list[str]:
+        """End a concentration spell and the conditions it imposed."""
+        conc = self.concentration.pop(caster_id, None)
+        if conc is None:
+            return []
+        for target_id, cond in conc.effects:
+            target = self.combatants.get(target_id)
+            if target is not None and cond in target.conditions:
+                remove_condition(target, cond)
+        caster = self.combatants[caster_id]
+        notes = [reason] if reason else []
+        return [*notes, f"🔮 {caster.name}'s concentration breaks: {conc.name} ends."]
+
+    def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
+        """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
+        c = self._get(target_id)
+        conc = self.concentration.get(target_id)
+        if conc is None:
+            return []
+        if c.dead or "incapacitated" in c.conditions:
+            return self.end_concentration(target_id, f"{c.name} can't keep concentrating.")
+        if report.taken - report.absorbed_by_temp <= 0:
+            return []
+        dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))
+        save = combatant_save(c, "con", dc, self.rng)
+        shown = "automatic failure" if save.auto_fail else str(save.total)
+        notes = [f"{c.name} makes a Constitution save to keep concentrating on {conc.name}: {shown} vs DC {dc}."]
+        if not save.success:
+            notes += self.end_concentration(target_id)
+        return notes
+
+    def _repeat_saves(self, combatant_id: str) -> list[str]:
+        """At the end of its turn, a creature held by a repeat-save spell saves again; success frees it."""
+        c = self.combatants[combatant_id]
+        notes: list[str] = []
+        for conc in self.concentration.values():
+            if not conc.repeat_save or conc.dc is None or c.dead:
+                continue
+            for target_id, cond in list(conc.effects):
+                if target_id != combatant_id or cond not in c.conditions:
+                    continue
+                save = combatant_save(c, conc.save_ability, conc.dc, self.rng)
+                shown = "automatic failure" if save.auto_fail else str(save.total)
+                if save.success:
+                    remove_condition(c, cond)
+                    conc.effects.remove((target_id, cond))
+                    notes.append(f"{c.name} repeats the save against {conc.name}: {shown} vs DC {conc.dc}. "
+                                 f"Success: no longer {cond.title()}.")
+                else:
+                    notes.append(f"{c.name} repeats the save against {conc.name}: {shown} vs DC {conc.dc}. "
+                                 f"Still {cond.title()}.")
+        return notes
