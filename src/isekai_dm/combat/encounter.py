@@ -14,11 +14,14 @@ from isekai_dm.combat.attack import (
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
 from isekai_dm.combat.hp import death_save
+from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
+from isekai_dm.rules.spellcasting import SpellError, expend_slot, is_pact_caster, max_slots, slots_left
 from isekai_dm.srd import Srd
+from isekai_dm.srd.spell_profiles import spell_profile
 
 HIDE_DC = 15
 _KIND_WORDS = {"action": "action", "bonus_action": "bonus action", "reaction": "reaction"}
@@ -57,6 +60,7 @@ class Encounter:
         self.turns = {i: TurnState() for i in self.order}
         self.hide_totals = {}
         self.help_marks = {}
+        self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
 
     # --- helpers -------------------------------------------------------
     def _get(self, combatant_id: str) -> Combatant:
@@ -71,6 +75,7 @@ class Encounter:
     # --- turn flow -----------------------------------------------------
     def start_turn(self) -> list[str]:
         c = self.actor
+        self._slot_spent.clear()
         self.turns[c.id] = TurnState(movement=effective_speed(c, c.speed))
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
@@ -83,6 +88,7 @@ class Encounter:
         return notes
 
     def end_turn(self) -> str:
+        self._slot_spent.clear()
         for _ in range(len(self.order)):
             self._index += 1
             if self._index >= len(self.order):
@@ -196,3 +202,56 @@ class Encounter:
             remove_condition(hidden, "invisible")
             del self.hide_totals[hidden_id]
         return result
+
+    # --- spells --------------------------------------------------------
+    def cast(self, srd: Srd, spell: str, *, targets: list[str], slot_level: int | None = None,
+             within_5ft: bool = False, caster_id: str | None = None) -> SpellResult:
+        """Cast a prepared spell or known cantrip. Every check runs before anything is spent."""
+        caster = self._get(caster_id or self.current)
+        ch = caster.character
+        if caster.kind != "character" or ch is None:
+            raise SpellError(f"{caster.name} has no spellcasting sheet; monster spells are actions.")
+        p = spell_profile(srd, spell)
+        if p.level == 0:
+            if p.index not in ch.cantrips:
+                raise SpellError(f"{p.name} is not one of {ch.name}'s cantrips.")
+            if slot_level not in (None, 0):
+                raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")
+            slot = 0
+        else:
+            if p.index not in ch.prepared_spells:
+                raise SpellError(f"{p.name} is not prepared. Prepared: "
+                                 f"{', '.join(srd.spell(s)['name'] for s in ch.prepared_spells) or 'none'}.")
+            if slot_level is None:
+                slot = max(max_slots(srd, ch), default=p.level) if is_pact_caster(ch) else p.level
+            else:
+                slot = slot_level
+            if slot < p.level:
+                raise SpellError(f"{p.name} is a level {p.level} spell; it can't use a level {slot} slot.")
+            left = slots_left(srd, ch)
+            if slot not in left:
+                raise SpellError(f"{ch.name} has no level {slot} spell slots.")
+            if left[slot] == 0:
+                raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
+            if caster.id in self._slot_spent:
+                raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
+        if p.casting == "long":
+            raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
+        if p.kind in ("attack", "save", "heal", "auto_damage"):
+            if not targets:
+                raise SpellError(f"{p.name} needs a target.")
+            if p.kind == "attack" and p.projectiles == 1 and len(targets) > 1:
+                raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
+        resolved = [self._get(t) for t in targets]
+        kind = p.casting
+        self.use(kind, caster.id)  # raises before anything is spent if the action is gone
+        if slot:
+            caster.character = ch = expend_slot(srd, ch, slot)
+            self._slot_spent.add(caster.id)
+        outcomes, shared, notes, dc = resolve_spell(
+            srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
+            dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal)
+        if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
+            remove_condition(caster, "invisible")  # an attack roll or a Verbal component gives you away
+            del self.hide_totals[caster.id]
+        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, p.concentration, None, tuple(notes), dc)

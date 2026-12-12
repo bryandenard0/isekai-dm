@@ -4,9 +4,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
-from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier
+from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier, normalize_ability
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.derived import armor_class, initiative_bonus, save_bonus
+from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, roll
 from isekai_dm.srd import Srd
 
 
@@ -96,3 +97,28 @@ def sync_to_character(c: Combatant) -> Character:
     if c.character is None:
         raise ValueError(f"{c.name} is not a player character.")
     return replace(c.character, current_hp=c.hp, temp_hp=c.temp_hp, exhaustion=c.exhaustion, dead=c.dead)
+
+
+@dataclass(frozen=True)
+class SaveResult:
+    combatant_id: str
+    ability: str
+    dc: int
+    roll: RollResult | None
+    total: int
+    success: bool
+    auto_fail: bool
+    reasons: tuple[str, ...]
+
+
+def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False) -> SaveResult:
+    """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty."""
+    from isekai_dm.combat.conditions import d20_penalty, save_context  # conditions imports this module
+
+    ability = normalize_ability(ability)
+    ctx = save_context(c, ability, dodging=dodging)
+    if ctx.auto_fail:
+        return SaveResult(c.id, ability, dc, None, 0, False, True, ctx.reasons)
+    d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
+    total = d20.total + c.save_bonuses[ability] + d20_penalty(c)
+    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, ctx.reasons)

@@ -1,0 +1,114 @@
+"""Casting a spell in a fight: spell attacks, saving throws, healing and automatic damage."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
+from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
+from isekai_dm.combat.hp import DamageReport, apply_hit, heal
+from isekai_dm.rules.abilities import modifier
+from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
+from isekai_dm.rules.spellcasting import casting_ability, spell_attack_bonus, spell_save_dc
+from isekai_dm.srd import Srd
+from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, projectile_count
+
+
+@dataclass(frozen=True)
+class TargetOutcome:
+    target_id: str
+    hit: bool | None
+    critical: bool
+    save: SaveResult | None
+    damage: DamageReport | None
+    healed: int
+    conditions: tuple[str, ...]
+    notes: tuple[str, ...]
+    attack_roll: RollResult | None = None
+    attack_bonus: int = 0
+
+
+@dataclass(frozen=True)
+class SpellResult:
+    caster_id: str
+    spell: SpellProfile
+    slot_level: int  # 0 for cantrips
+    outcomes: tuple[TargetOutcome, ...]
+    damage_roll: RollResult | None
+    concentration_started: bool
+    concentration_ended: str | None  # index of a concentration spell this casting replaced
+    notes: tuple[str, ...]
+    dc: int | None = None
+
+
+def _caster_mod(srd: Srd, caster: Combatant) -> int:
+    return modifier(caster.character.ability_scores[casting_ability(srd, caster.character)])
+
+
+def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: Rng, *, critical: bool = False) -> RollResult:
+    expr = parse(damage_dice(p, slot_level=slot, character_level=caster.character.level))
+    if p.add_mod:
+        expr = DiceExpr(expr.count, expr.sides, expr.modifier + _caster_mod(srd, caster))
+    return roll(expr, rng, extra_dice=expr.count if critical else 0)
+
+
+def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Combatant], *, slot: int, rng: Rng,
+                  within_5ft: bool = False, dodging: dict[str, bool] | None = None,
+                  nonlethal: bool = False) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+    """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
+    dodging = dodging or {}
+    ch = caster.character
+    outcomes: list[TargetOutcome] = []
+    notes: list[str] = []
+    shared: RollResult | None = None
+    dc: int | None = None
+    damage_type = p.damage_type or ""
+
+    if p.kind == "attack":
+        bonus = spell_attack_bonus(srd, ch) + d20_penalty(caster)
+        for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
+            target = targets[i % len(targets)]
+            ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
+                                 target_dodging=dodging.get(target.id, False))
+            d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
+            hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+            critical = hit and (d20.natural == 20 or ctx.auto_crit)
+            report = None
+            if hit:
+                dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
+                report = apply_hit(target, [(max(0, dmg.total), damage_type)], critical=critical, nonlethal=nonlethal)
+            outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), ctx.reasons, d20, bonus))
+    elif p.kind == "save":
+        dc = spell_save_dc(srd, ch)
+        if p.dice:
+            shared = _damage_roll(srd, caster, p, slot, rng)
+        for target in targets:
+            save = combatant_save(target, p.save_ability, dc, rng, dodging=dodging.get(target.id, False))
+            report, added, target_notes = None, [], list(save.reasons)
+            amount = 0
+            if shared is not None:
+                amount = shared.total if not save.success else (shared.total // 2 if p.half_on_success else 0)
+            if amount > 0:
+                report = apply_hit(target, [(amount, damage_type)], nonlethal=nonlethal)
+            if not save.success and not target.dead:
+                for cond in p.conditions_on_fail:
+                    ok, message = add_condition(target, cond)
+                    target_notes.append(message)
+                    if ok:
+                        added.append(cond)
+            outcomes.append(TargetOutcome(target.id, None, False, save, report, 0, tuple(added), tuple(target_notes)))
+    elif p.kind == "heal":
+        shared = _damage_roll(srd, caster, p, slot, rng)
+        for target in targets:
+            if target.dead:
+                outcomes.append(TargetOutcome(target.id, None, False, None, None, 0, (), (f"{target.name} is dead.",)))
+                continue
+            outcomes.append(TargetOutcome(target.id, None, False, None, None, heal(target, shared.total), (), ()))
+    elif p.kind == "auto_damage":
+        for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
+            target = targets[i % len(targets)]
+            dmg = _damage_roll(srd, caster, p, slot, rng)
+            report = apply_hit(target, [(max(0, dmg.total), damage_type)], nonlethal=nonlethal)
+            outcomes.append(TargetOutcome(target.id, True, False, None, report, 0, (), ()))
+    else:  # utility and rider spells: the DM narrates from the rules text
+        notes.append(p.rules_text)
+    return outcomes, shared, notes, dc
