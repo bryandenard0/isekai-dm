@@ -17,7 +17,7 @@ from isekai_dm.present.explain import explain_attack, explain_save
 from isekai_dm.present.spell_explain import explain_spell, render_slots
 from isekai_dm.present.status import render_status
 from isekai_dm.rules.character import build_character
-from isekai_dm.rules.features import choose_class_options
+from isekai_dm.rules.features import choose_class_options, uses_left
 from isekai_dm.rules.levelup import level_up, level_up_summary
 from isekai_dm.rules.resolve import saving_throw, weapon_attack
 from isekai_dm.rules.spellcasting import choose_spells, slots_left
@@ -211,6 +211,152 @@ def _martial_party(srd):
     return party
 
 
+def _mystic_party(srd):
+    lin = build_character(
+        srd, name="Lin", class_name="Monk", species_name="Human", background_name="Sage",
+        scores={"str": 10, "dex": 15, "con": 13, "int": 8, "wis": 14, "cha": 12},
+        background_increase={"con": 1, "wis": 2}, class_skills=["Acrobatics", "Stealth"],
+    )
+    aria = build_character(
+        srd, name="Aria", class_name="Paladin", species_name="Human", background_name="Acolyte",
+        scores={"str": 15, "dex": 10, "con": 13, "int": 8, "wis": 12, "cha": 14},
+        background_increase={"wis": 1, "cha": 2}, class_skills=["Athletics", "Persuasion"],
+        armor="chain-mail", shield=True, weapons=("Katana",),
+    )
+    fen = build_character(
+        srd, name="Fen", class_name="Ranger", species_name="Elf", background_name="Sage",
+        scores={"str": 12, "dex": 15, "con": 13, "int": 10, "wis": 14, "cha": 8},
+        background_increase={"con": 1, "wis": 2}, class_skills=["Perception", "Stealth", "Survival"],
+        armor="leather-armor", weapons=("Yumi",),
+    )
+    aria = choose_spells(srd, choose_class_options(srd, aria, weapon_masteries=["Katana", "javelin"]),
+                         cantrips=[], prepared=["Bless", "Cure Wounds"])
+    fen = choose_spells(srd, choose_class_options(srd, fen, weapon_masteries=["Yumi", "shortsword"]),
+                        cantrips=[], prepared=["Cure Wounds", "Ensnaring Strike"])
+    steps = {
+        "Lin": [{}, {"subclass": "Warrior of the Open Hand"}],
+        "Aria": [{"fighting_style": "Defense", "prepared": ["Bless", "Cure Wounds", "Heroism"]},
+                 {"subclass": "Oath of Devotion", "prepared": ["Bless", "Cure Wounds", "Heroism", "Command"]}],
+        "Fen": [{"fighting_style": "Archery", "expertise": ["Stealth"],
+                 "prepared": ["Cure Wounds", "Ensnaring Strike", "Goodberry"]},
+                {"subclass": "Hunter", "hunters_prey": "colossus-slayer",
+                 "prepared": ["Cure Wounds", "Ensnaring Strike", "Goodberry", "Longstrider"]}],
+    }
+    party = []
+    for ch in (lin, aria, fen):
+        for choices in steps[ch.name]:
+            before, ch = ch, level_up(srd, ch, **choices)
+            for line in level_up_summary(srd, before, ch):
+                print(f"⬆️ {ch.name}: {line}")
+        party.append(ch)
+    return party
+
+
+def _classes_mystic(seed: int) -> None:
+    srd = load_srd()
+    rng = random.Random(seed)
+    print("📜 Lin, Aria and Fen train for the tournament and reach level 3.")
+    party = [from_character(srd, ch, protected=True) for ch in _mystic_party(srd)]
+    foes = [from_monster(srd, "goblin-warrior", combatant_id="goblin-1"),
+            from_monster(srd, "goblin-warrior", combatant_id="goblin-2"),
+            from_monster(srd, "zombie", combatant_id="zombie"),
+            from_monster(srd, "skeleton", combatant_id="skeleton")]
+    names = {c.id: c.name for c in party} | {"goblin-1": "Goblin 1", "goblin-2": "Goblin 2",
+                                             "zombie": "Zombie", "skeleton": "Skeleton"}
+    enc = Encounter(party + foes, rng)
+    print("\n⚔️ Goblins and the restless dead rise from the old shrine! Roll for Initiative.")
+    print(explain_initiative(enc, names))
+
+    def up(side):
+        return [c for c in enc.combatants.values() if c.side == side and c.conscious]
+
+    def show(a, target):
+        print(explain_attack_line(a, names, target.ac))
+        if a.damage:
+            print(explain_damage(a.damage, names[target.id], kind=target.kind))
+
+    def strike(attacker, target, weapon, ranged=False, **kwargs):
+        a = enc.attack(srd, target.id, weapon, within_5ft=not ranged, ranged=ranged, **kwargs)
+        print(f"{names[attacker.id]} attacks {names[target.id]} with {a.name}.")
+        show(a, target)
+        return a
+
+    while enc.round <= 8 and not enc.is_over():
+        actor = enc.actor
+        for note in enc.start_turn():
+            print(note)
+        if not actor.conscious:
+            enc.end_turn()
+            continue
+        print(f"\nRound {enc.round} · {names[actor.id]}'s turn.")
+        enemies, allies = up("enemy"), up("party")
+        if actor.id == "Lin":
+            target = enemies[0]
+            strike(actor, target, "Unarmed Strike")
+            if target.conscious or up("enemy"):
+                target = target if target.conscious else up("enemy")[0]
+                if uses_left(srd, actor.character).get("focus", 0):
+                    print(f"Lin uses Flurry of Blows (Topple) on {names[target.id]}.")
+                    for r in enc.flurry_of_blows(srd, [target.id], technique="topple"):
+                        show(r, target)
+                else:
+                    show(enc.bonus_unarmed_strike(srd, target.id), target)
+        elif actor.id == "Aria":
+            hurt = [c for c in allies if c.hp < c.max_hp // 2]
+            if enc.round == 1:
+                print(enc.divine_sense(srd))
+            elif hurt and uses_left(srd, actor.character).get("lay-on-hands", 0):
+                need = min(hurt[0].max_hp - hurt[0].hp, uses_left(srd, actor.character)["lay-on-hands"])
+                print(enc.lay_on_hands(srd, hurt[0].id, need))
+            undead = [c for c in enemies if c.monster_index in ("zombie", "skeleton")]
+            target = (undead or enemies)[0]
+            sacred = enc.round == 2 and uses_left(srd, actor.character).get("channel-divinity", 0) > 0
+            a = strike(actor, target, "Katana", sacred_weapon=sacred)
+            if a.hit and target.conscious and enc.turns["Aria"].bonus_action and target in undead:
+                if uses_left(srd, actor.character).get("paladins-smite", 0):
+                    print(enc.smite(srd, free=True))
+                elif slots_left(srd, actor.character).get(1, 0):
+                    print(enc.smite(srd))
+        elif actor.id == "Fen":
+            if "Fen" not in enc.marks and enc.round == 1:
+                r = enc.cast(srd, "Hunter's Mark", targets=[enemies[0].id], free=True)
+                print(f"🎯 Fen casts Hunter's Mark on {names[enemies[0].id]}.")
+                for note in r.notes:
+                    if not note.startswith(srd.spell("hunters-mark")["description"][:20]):
+                        print(note)
+            marked = enc.combatants.get(enc.marks.get("Fen", ""))
+            if marked is not None and not marked.conscious and enc.turns["Fen"].bonus_action and enemies:
+                print(enc.move_mark(srd, up("enemy")[0].id))
+                marked = up("enemy")[0]
+            target = marked if marked is not None and marked.conscious else up("enemy")[0]
+            strike(actor, target, "Yumi", ranged=True)
+        else:
+            lin = enc.combatants["Lin"]
+            if actor.monster_index in ("zombie", "skeleton") and enc.combatants["Aria"].conscious:
+                target, action = enc.combatants["Aria"], "Slam" if actor.monster_index == "zombie" else "Shortsword"
+                strike(actor, target, action)
+            elif lin.conscious:
+                can_deflect = enc.turns["Lin"].reaction and "incapacitated" not in lin.conditions
+                others = [c for c in up("enemy") if c.id != actor.id]
+                redirect = (others[0] if others else actor).id
+                action = "Scimitar"
+                strike(actor, lin, action, deflect=can_deflect, redirect_to=redirect if can_deflect else None)
+            else:
+                strike(actor, allies[0], "Scimitar" if actor.monster_index == "goblin-warrior" else "Slam")
+        enc.end_turn()
+        for note in enc.end_turn_notes:
+            print(note)
+        if not up("enemy"):
+            break
+    winner = enc.is_over()
+    print("\n🏆 The party wins!" if winner == "party" else
+          "\n💤 The party is knocked out." if winner == "enemy" else "\n⏳ The fight goes on...")
+
+
+PARTY_1_SEED = 4
+PARTY_2_SEED = 1
+
+
 def _classes(seed: int) -> None:
     srd = load_srd()
     rng = random.Random(seed)
@@ -285,7 +431,9 @@ def main(argv: list[str] | None = None) -> int:
     spells = sub.add_parser("spells", help="Mira, Rin (Wizard) and Sora (Cleric) fight three goblins with spells.")
     spells.add_argument("--seed", type=int, default=8, help="Random seed, for a repeatable fight.")
     classes = sub.add_parser("classes", help="Goro, Mira and Kaito level up to 3 and use their class features.")
-    classes.add_argument("--seed", type=int, default=4, help="Random seed, for a repeatable fight.")
+    classes.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable fight.")
+    classes.add_argument("--party", type=int, choices=(1, 2), default=1,
+                         help="1: Goro, Mira and Kaito (default). 2: Lin, Aria and Fen.")
     args = parser.parse_args(argv)
     if args.command == "demo":
         _demo(args.seed)
@@ -294,7 +442,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "spells":
         _spells(args.seed)
     elif args.command == "classes":
-        _classes(args.seed)
+        if args.party == 2:
+            _classes_mystic(PARTY_2_SEED if args.seed is None else args.seed)
+        else:
+            _classes(PARTY_1_SEED if args.seed is None else args.seed)
     return 0
 
 
