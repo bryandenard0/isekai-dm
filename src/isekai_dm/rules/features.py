@@ -213,3 +213,11 @@ def short_rest_resources(srd: Srd, ch: Character) -> tuple[dict[str, int], list[
         spent[key] = used - back
         notes.append(f"{rule.name}: {back} {'use' if back == 1 else 'uses'} restored.")
     return {k: v for k, v in spent.items() if v}, notes
+
+
+def check_advantage_reasons(srd: Srd, ch: Character, ability: str, skill: str | None) -> list[str]:
+    """Why a feature gives this character Advantage on an ability check (empty: none)."""
+    reasons = []
+    if skill and srd.skill(skill)["index"] == "athletics" and has_feature(srd, ch, "champion-remarkable-athlete"):
+        reasons.append(f"Advantage: {ch.name}'s Remarkable Athlete.")
+    return reasons

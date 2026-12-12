@@ -9,6 +9,8 @@ from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, parse, rol
 from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
 from isekai_dm.srd import Srd
 
+EXPERTISE = "Expertise"
+
 PROFICIENCY = "Proficiency"
 
 
@@ -68,6 +70,8 @@ def ability_check(srd: Srd, ch: Character, ability: str, *, dc: int, rng: Rng, s
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
     if skill_index and skill_index in ch.skill_proficiencies:
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+        if skill_index in ch.expertise:
+            parts.append((EXPERTISE, proficiency_bonus(ch.level)))
     parts.extend(extra_parts)
     return _resolve("check", ability, skill_index, dc, parts, rng, mode)
 

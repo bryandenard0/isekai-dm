@@ -71,7 +71,8 @@ class Encounter:
         for c in combatants:  # Initiative is a Dexterity check
             disadvantage = (c.id in self.surprised or "incapacitated" in c.conditions
                             or check_context(c).mode is RollMode.DISADVANTAGE)
-            mode = combine_modes("invisible" in c.conditions, disadvantage)
+            advantage = "invisible" in c.conditions or "champion-remarkable-athlete" in c.features
+            mode = combine_modes(advantage, disadvantage)
             self.initiative[c.id] = roll(DiceExpr(1, 20), rng, mode).total + c.initiative_bonus + d20_penalty(c)
         self.order = sorted(self.initiative, key=lambda i: (
             -self.initiative[i], -self.combatants[i].initiative_bonus,

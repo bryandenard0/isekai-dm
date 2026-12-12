@@ -139,6 +139,8 @@ def save_context(c: Combatant, ability: str, *, dodging: bool = False) -> RollCo
                     auto_fail=True)
     if ability == "dex" and "restrained" in c.conditions:
         dis.append(f"Disadvantage: {c.name} is Restrained.")
+    if ability == "dex" and "barbarian-danger-sense" in c.features and "incapacitated" not in c.conditions:
+        adv.append(f"Advantage: {c.name}'s Danger Sense.")
     if ability == "dex" and dodging and "incapacitated" not in c.conditions and effective_speed(c, c.speed) > 0:
         adv.append(f"Advantage: {c.name} is Dodging.")
     return _context(adv, dis)
