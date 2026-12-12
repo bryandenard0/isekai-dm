@@ -88,6 +88,7 @@ class Encounter(ClassFeatures):
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
+        self._had_turn: set[str] = set()  # combatants whose turn has started at least once
         self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
         self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
         self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
@@ -110,6 +111,8 @@ class Encounter(ClassFeatures):
     # --- turn flow -----------------------------------------------------
     def start_turn(self) -> list[str]:
         c = self.actor
+        self._had_turn.add(c.id)
+        c.effects.discard("addled")  # Addle lasts until the start of the creature's next turn
         self._slot_spent.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
@@ -219,6 +222,8 @@ class Encounter(ClassFeatures):
             _monster_action(srd, attacker, weapon_or_action)
         if reckless:
             self._check_reckless(attacker)
+        if reaction and "addled" in attacker.effects:
+            raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
         self.use("reaction" if reaction else "action", attacker.id)
         self.turns[attacker.id].attacks_made += 1
         if reckless:
