@@ -43,6 +43,7 @@ class TurnState:
     movement: int = 0
     disengaged: bool = False
     dodging: bool = False
+    attacks_made: int = 0
 
 
 @dataclass
@@ -88,7 +89,9 @@ class Encounter(ClassFeatures):
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
         self.concentration: dict[str, Concentration] = {}
         self.end_turn_notes: list[str] = []
-        self.timed_effects: list[dict] = []  # conditions lasting "until the end of your next turn"
+        self.timed_effects: list[dict] = []
+        self.rage_added: dict[str, frozenset[str]] = {}   # resistances each Rage added (removed when it ends)
+        self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
     def _get(self, combatant_id: str) -> Combatant:
@@ -110,6 +113,11 @@ class Encounter(ClassFeatures):
             if helper == c.id:
                 del self.help_marks[target_id]
         notes: list[str] = []
+        c.effects.discard("reckless")  # Reckless Attack lasts until the start of your next turn
+        for raging_id in list(self.rage_added):
+            raging = self.combatants[raging_id]
+            if raging.dead or "incapacitated" in raging.conditions:
+                notes += self.end_rage(raging_id, f"{raging.name} is Incapacitated.")
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -124,6 +132,11 @@ class Encounter(ClassFeatures):
         self._slot_spent.clear()
         self._once_per_turn.clear()
         self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
+        if self.current in self.rage_added:
+            if self.rage_kept.get(self.current):
+                self.rage_kept[self.current] = False
+            else:
+                self.end_turn_notes += self.end_rage(self.current, "")
         for _ in range(len(self.order)):
             self._index += 1
             if self._index >= len(self.order):
@@ -174,14 +187,21 @@ class Encounter(ClassFeatures):
         self.help_marks[target_id] = self.current
 
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
-               ranged: bool, two_handed: bool = False) -> CombatAttack:
+               ranged: bool, two_handed: bool = False, reckless: bool = False) -> CombatAttack:
         target = self._get(target_id)
         attacker = self.actor
         if attacker.kind == "character":  # check the name before spending the Action
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
+        if reckless:
+            self._check_reckless(attacker)
         self.use("action")
+        self.turns[attacker.id].attacks_made += 1
+        if reckless:
+            attacker.effects.add("reckless")
+        if attacker.id in self.rage_added and target.side != attacker.side:
+            self.rage_kept[attacker.id] = True  # an attack roll against an enemy extends the Rage
         helper = self.help_marks.get(target_id)
         help_from = None
         if helper and helper != attacker.id and self.combatants[helper].side == attacker.side:
@@ -199,12 +219,14 @@ class Encounter(ClassFeatures):
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
             remove_condition(attacker, "invisible")
             del self.hide_totals[attacker.id]
+        if any(label == "Frenzy" for label, _, _ in result.extra):
+            self._once_per_turn.add((attacker.id, "frenzy"))
         if result.damage is not None:
-            result = replace(result, notes=tuple(self.after_damage(target.id, result.damage)))
+            result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage)))
         return result
 
     def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
-        mode = check_context(c).mode
+        mode = check_context(c, ability).mode
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if c.character is not None:
@@ -251,6 +273,8 @@ class Encounter(ClassFeatures):
         ch = caster.character
         if caster.kind != "character" or ch is None:
             raise SpellError(f"{caster.name} has no spellcasting sheet; monster spells are actions.")
+        if "rage" in caster.effects:
+            raise SpellError("You can't cast spells while raging.")
         p = spell_profile(srd, spell)
         if p.level == 0:
             if p.index not in ch.cantrips:
@@ -341,11 +365,14 @@ class Encounter(ClassFeatures):
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
         c = self._get(target_id)
+        rage_notes: list[str] = []
+        if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
+            rage_notes = self.end_rage(target_id, "")
         conc = self.concentration.get(target_id)
         if conc is None:
-            return []
+            return rage_notes
         if c.dead or "incapacitated" in c.conditions:
-            return self.end_concentration(target_id, f"{c.name} can't keep concentrating.")
+            return rage_notes + self.end_concentration(target_id, f"{c.name} can't keep concentrating.")
         if report.taken - report.absorbed_by_temp <= 0:
             return []
         dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))

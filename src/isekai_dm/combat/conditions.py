@@ -112,6 +112,8 @@ def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, 
             adv.append(f"Advantage: {t} is {cond.title()}.")
     if "invisible" in target.conditions:
         dis.append(f"Disadvantage: {t} is Invisible.")
+    if "reckless" in target.effects:
+        adv.append(f"Advantage: {t} is attacking recklessly.")
     if "prone" in target.conditions:
         if within_5ft:
             adv.append(f"Advantage: {t} is Prone and {a} is within 5 feet.")
@@ -139,6 +141,8 @@ def save_context(c: Combatant, ability: str, *, dodging: bool = False) -> RollCo
                     auto_fail=True)
     if ability == "dex" and "restrained" in c.conditions:
         dis.append(f"Disadvantage: {c.name} is Restrained.")
+    if ability == "str" and "rage" in c.effects:
+        adv.append(f"Advantage: {c.name} is raging.")
     if ability == "dex" and "barbarian-danger-sense" in c.features and "incapacitated" not in c.conditions:
         adv.append(f"Advantage: {c.name}'s Danger Sense.")
     if ability == "dex" and dodging and "incapacitated" not in c.conditions and effective_speed(c, c.speed) > 0:
@@ -146,6 +150,7 @@ def save_context(c: Combatant, ability: str, *, dodging: bool = False) -> RollCo
     return _context(adv, dis)
 
 
-def check_context(c: Combatant) -> RollContext:
+def check_context(c: Combatant, ability: str | None = None) -> RollContext:
     dis = [f"Disadvantage: {c.name} is {cond.title()}." for cond in ("frightened", "poisoned") if cond in c.conditions]
-    return _context([], dis)
+    adv = [f"Advantage: {c.name} is raging."] if ability == "str" and "rage" in c.effects else []
+    return _context(adv, dis)

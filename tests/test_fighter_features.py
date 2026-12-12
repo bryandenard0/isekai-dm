@@ -38,7 +38,7 @@ def test_second_wind_not_for_rogues(srd, rogue3):
 
 
 def test_action_surge_once_per_turn(srd, fighter3):
-    enc, mira, _ = fight(srd, fighter3, [2, 2])
+    enc, _mira, _ = fight(srd, fighter3, [2, 2])
     enc.attack(srd, "goblin-1", "Katana", within_5ft=True, ranged=False)
     assert enc.action_surge(srd) == "⚡ Mira surges and takes another action!"
     enc.attack(srd, "goblin-1", "Katana", within_5ft=True, ranged=False)

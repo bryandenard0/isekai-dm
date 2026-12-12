@@ -8,8 +8,9 @@ from isekai_dm.combat.attack import AttackMods
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.hp import heal
 from isekai_dm.rules.dice import DiceExpr, roll
-from isekai_dm.rules.features import RESOURCES, spend, uses_left
+from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
 from isekai_dm.rules.reskins import resolve_weapon
+from isekai_dm.rules.resolve import _attack_ability
 from isekai_dm.srd import Srd
 
 if TYPE_CHECKING:
@@ -36,14 +37,27 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     extra_parts: list[tuple[str, int]] = []
     crit_on = 20
     great_weapon = False
+    advantage: list[str] = []
+    extra_damage: list[tuple[str, str]] = []
+    flat_damage: list[tuple[str, int]] = []
+    strength = ch is not None and _attack_ability(ch, record) == "str"
     if "champion-improved-critical" in f:
         crit_on = 19
+    if "reckless" in attacker.effects and strength:
+        advantage.append(f"Advantage: {attacker.name} attacks recklessly.")
+    if "rage" in attacker.effects and strength:
+        bonus = class_specific(srd, ch).get("rage_damage_bonus", 0)
+        flat_damage.append(("Rage", bonus))
+        if ("berserker-frenzy" in f and "reckless" in attacker.effects
+                and (attacker.id, "frenzy") not in enc._once_per_turn):
+            extra_damage.append(("Frenzy", f"{bonus}d6"))
     if ch is not None and ch.fighting_style == "archery" and not _is_melee(record):
         extra_parts.append(("Archery", 2))
     if (ch is not None and ch.fighting_style == "great-weapon-fighting" and _is_melee(record)
             and ("two-handed" in props or ("versatile" in props and two_handed))):
         great_weapon = True
-    return AttackMods(extra_parts=tuple(extra_parts), crit_on=crit_on, great_weapon=great_weapon)
+    return AttackMods(extra_parts=tuple(extra_parts), crit_on=crit_on, great_weapon=great_weapon,
+                      advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage))
 
 
 class ClassFeatures:
@@ -85,3 +99,49 @@ class ClassFeatures:
         self._once_per_turn.add((c.id, "action-surge"))
         self.turns[c.id].action = True
         return f"⚡ {c.name} surges and takes another action!"
+
+    # Barbarian ----------------------------------------------------------
+    def _check_reckless(self: Encounter, attacker: Combatant) -> None:
+        if "barbarian-reckless-attack" not in attacker.features:
+            raise ActionError(f"{attacker.name} doesn't have Reckless Attack.")
+        if attacker.id != self.current or self.turns[attacker.id].attacks_made:
+            raise ActionError("Reckless Attack is decided on your first attack roll of the turn.")
+
+    def rage(self: Encounter, srd: Srd) -> list[str]:
+        c = self._feature_user("barbarian-rage", "Rage")
+        if c.id in self.rage_added:
+            raise ActionError(f"{c.name} is already raging.")
+        armor = c.character.armor
+        if armor and "heavy-armor" in {x["index"] for x in srd.equipment(armor).get("equipment_categories", [])}:
+            raise ActionError(f"{c.name} can't Rage in Heavy armor.")
+        self._need_uses(srd, c, "rage")
+        self.use("bonus_action")
+        c.character = spend(srd, c.character, "rage")
+        added = frozenset({"bludgeoning", "piercing", "slashing"}) - c.resistances
+        c.resistances = c.resistances | added
+        self.rage_added[c.id] = added
+        self.rage_kept[c.id] = True
+        c.effects.add("rage")
+        left = uses_left(srd, c.character)["rage"]
+        notes = [f"🔥 {c.name} enters a Rage! ({left} left)"]
+        if c.id in self.concentration:  # a raging Barbarian can't maintain Concentration
+            notes += self.end_concentration(c.id, f"{c.name} can't concentrate while raging.")
+        return notes
+
+    def extend_rage(self: Encounter, srd: Srd) -> str:
+        c = self._get(self.current)
+        if c.id not in self.rage_added:
+            raise ActionError(f"{c.name} isn't raging.")
+        self.use("bonus_action")
+        self.rage_kept[c.id] = True
+        return f"{c.name} keeps the Rage burning."
+
+    def end_rage(self: Encounter, combatant_id: str, reason: str = "") -> list[str]:
+        c = self.combatants[combatant_id]
+        added = self.rage_added.pop(combatant_id, None)
+        self.rage_kept.pop(combatant_id, None)
+        if added is None:
+            return []
+        c.resistances = c.resistances - added
+        c.effects.discard("rage")
+        return ([reason] if reason else []) + [f"{c.name}'s Rage ends."]
