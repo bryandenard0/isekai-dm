@@ -9,6 +9,7 @@ from isekai_dm.combat.attack import AttackMods, CombatAttack, require_can_act
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.hp import apply_hit, heal
+from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
 from isekai_dm.rules.abilities import proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
@@ -70,10 +71,11 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         great_weapon = True
     return AttackMods(extra_parts=tuple(extra_parts), crit_on=crit_on, great_weapon=great_weapon,
                       advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage),
-                      sneak_dice=sneak_dice, ally_adjacent=ally_adjacent)
+                      sneak_dice=sneak_dice, ally_adjacent=ally_adjacent,
+                      martial_arts=martial_arts_dice(srd, attacker, record["index"]))
 
 
-class ClassFeatures:
+class ClassFeatures(MonkFeatures):
     """Per-class actions, mixed into Encounter."""
 
     # helpers ------------------------------------------------------------

@@ -137,3 +137,8 @@ def barbarian3(srd, barbarian1):
 def paladin3(srd, paladin1):
     p2 = level_up(srd, paladin1, fighting_style="Defense", prepared=["Bless", "Cure Wounds", "Heroism"])
     return level_up(srd, p2, subclass="Oath of Devotion", prepared=["Bless", "Cure Wounds", "Heroism", "Command"])
+
+
+@pytest.fixture
+def lin3(srd, lin):
+    return level_up(srd, level_up(srd, lin), subclass="Warrior of the Open Hand")
