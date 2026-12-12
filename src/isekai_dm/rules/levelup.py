@@ -7,7 +7,13 @@ from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.features import apply_choices, choices_at, feature_indexes
-from isekai_dm.rules.spellcasting import SpellError, casting_ability, change_prepared
+from isekai_dm.rules.spellcasting import (
+    WIZARD_SPELLS_PER_LEVEL,
+    SpellError,
+    casting_ability,
+    change_prepared,
+    max_spell_level,
+)
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
 MAX_LEVEL_NOW = 3
@@ -47,7 +53,8 @@ def _primal_skill(srd: Srd, ch: Character, name: str) -> str:
 
 def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_style: str | None = None,
              expertise=(), skill: str | None = None, hunters_prey: str | None = None,
-             prepared: list[str] | None = None) -> Character:
+             prepared: list[str] | None = None, cantrips: list[str] | None = None,
+             spellbook_add: list[str] | None = None, bonus_skills=(), savant=()) -> Character:
     """The character at the next level. Raises CreationError and leaves `ch` unchanged on any problem."""
     if ch.level >= MAX_LEVEL_NOW:
         raise CreationError("Levels above 3 arrive with a later update.")
@@ -80,19 +87,98 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
         raise CreationError(f"A level {level} {class_name} doesn't choose a Hunter's Prey option.")
 
     new = apply_choices(srd, new, level, expertise=expertise, fighting_style=fighting_style)
-
-    if casting_ability(srd, new) is not None:
-        if prepared is None and ch.class_index in PREPARES_ON_LEVEL_UP:
-            raise CreationError(f"At level {level} a {class_name} prepares a new list of spells; "
-                                "pass `prepared` with the full list.")
-        if prepared is not None:
-            try:
-                new = change_prepared(srd, new, prepared, occasion="level_up")
-            except SpellError as e:
-                raise CreationError(str(e)) from e
-    elif prepared is not None:
-        raise CreationError(f"A {class_name} doesn't prepare spells.")
+    new = _lore_skills(srd, new, list(bonus_skills))
+    new = _spell_growth(srd, ch, new, prepared=prepared, cantrips=cantrips, spellbook_add=spellbook_add,
+                        savant=list(savant))
     return new
+
+
+def _lore_skills(srd: Srd, ch: Character, names: list[str]) -> Character:
+    """College of Lore's Bonus Proficiencies: three new skills at Bard level 3."""
+    lore = ch.class_index == "bard" and ch.subclass == "college-of-lore" and ch.level == 3
+    if not lore:
+        if names:
+            raise CreationError("Only a level 3 College of Lore Bard picks bonus skills.")
+        return ch
+    if len(names) != 3:
+        raise CreationError(f"The College of Lore gives proficiency in 3 skills; you picked {len(names)}.")
+    picked: set[str] = set()
+    for name in names:
+        try:
+            skill = srd.skill(name)
+        except SrdLookupError as e:
+            raise CreationError(str(e)) from e
+        if skill["index"] in ch.skill_proficiencies or skill["index"] in picked:
+            raise CreationError(f"{ch.name} is already proficient in {skill['name']}; pick another skill.")
+        picked.add(skill["index"])
+    return replace(ch, skill_proficiencies=ch.skill_proficiencies | picked)
+
+
+def _wizard_spells(srd: Srd, ch: Character, names: list[str], *, label: str) -> list[str]:
+    top = max_spell_level(srd, ch)
+    out: list[str] = []
+    for name in names:
+        try:
+            record = srd.spell(name)
+        except SrdLookupError as e:
+            raise CreationError(str(e)) from e
+        if not any(c["index"] == "wizard" for c in record["classes"]):
+            raise CreationError(f"{record['name']} isn't a Wizard spell, so it can't go in the {label}.")
+        if record["level"] < 1 or record["level"] > top:
+            raise CreationError(f"{record['name']} is level {record['level']}; a level {ch.level} Wizard's "
+                                f"{label} takes spells of level 1 to {top}.")
+        if record["index"] in ch.spellbook or record["index"] in out:
+            raise CreationError(f"{record['name']} is already in the spellbook.")
+        out.append(record["index"])
+    return out
+
+
+def _spell_growth(srd: Srd, before: Character, ch: Character, *, prepared, cantrips, spellbook_add,
+                  savant) -> Character:
+    """Spells on level-up: the prepared list (and cantrips) when they grow, a Wizard's two new spellbook
+    spells, and an Evoker's two free Evocation spells."""
+    class_name = srd.cls(ch.class_index)["name"]
+    if casting_ability(srd, ch) is None:
+        if prepared is not None or cantrips is not None or spellbook_add or savant:
+            raise CreationError(f"A {class_name} doesn't prepare spells.")
+        return ch
+    old_row = srd.level(before.class_index, before.level).get("spellcasting") or {}
+    new_row = srd.level(ch.class_index, ch.level).get("spellcasting") or {}
+    if ch.class_index == "wizard":
+        if len(spellbook_add or []) != WIZARD_SPELLS_PER_LEVEL:
+            raise CreationError(f"A Wizard adds {WIZARD_SPELLS_PER_LEVEL} spells to the spellbook each level; "
+                                f"you added {len(spellbook_add or [])}.")
+        book = list(ch.spellbook) + _wizard_spells(srd, ch, list(spellbook_add), label="spellbook")
+        ch = replace(ch, spellbook=tuple(book))
+        if ch.subclass == "evoker" and ch.level == 3:
+            if len(savant) != 2:
+                raise CreationError("Evocation Savant adds 2 Evocation spells to the spellbook; "
+                                    f"you named {len(savant)}.")
+            for name in savant:
+                record = srd.spell(name)
+                if record["school"]["index"] != "evocation" or record["level"] > 2:
+                    raise CreationError(f"Evocation Savant takes Evocation spells of level 1 or 2; "
+                                        f"{record['name']} isn't one.")
+            ch = replace(ch, spellbook=ch.spellbook + tuple(_wizard_spells(srd, ch, savant, label="spellbook")))
+        elif savant:
+            raise CreationError("Only a level 3 Evoker picks Evocation Savant spells.")
+    elif spellbook_add or savant:
+        raise CreationError("Only Wizards keep a spellbook.")
+    grows = new_row.get("prepared_spells", 0) > old_row.get("prepared_spells", 0)
+    if prepared is None and (grows or ch.class_index in PREPARES_ON_LEVEL_UP):
+        raise CreationError(f"At level {ch.level} a {class_name} prepares a new list of spells; "
+                            "pass `prepared` with the full list.")
+    if new_row.get("cantrips_known", 0) > old_row.get("cantrips_known", 0):
+        # Cantrips grow at levels 4 and 10, which arrive with a later update (levels above 3 are blocked).
+        raise CreationError(f"At level {ch.level} a {class_name} learns a new cantrip; that comes with a later update.")
+    if cantrips is not None:
+        raise CreationError(f"A level {ch.level} {class_name} doesn't learn a new cantrip.")
+    try:
+        if prepared is not None:
+            ch = change_prepared(srd, ch, prepared, occasion="level_up")
+    except SpellError as e:
+        raise CreationError(str(e)) from e
+    return ch
 
 
 def _feature_names(srd: Srd, indexes) -> list[str]:

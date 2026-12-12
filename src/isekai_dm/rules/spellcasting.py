@@ -146,6 +146,8 @@ def choose_spells(srd: Srd, ch: Character, *, cantrips: list[str], prepared: lis
     _check_spells(srd, ch, cantrip_records, cantrip=True, error=CreationError)
     _check_spells(srd, ch, prepared_records, cantrip=False, error=CreationError)
     want_cantrips, want_prepared = row.get("cantrips_known", 0), row.get("prepared_spells", 0)
+    if ch.order in EXTRA_CANTRIP_ORDERS:
+        want_cantrips += 1
     if len(cantrip_records) != want_cantrips:
         raise CreationError(f"A level {ch.level} {class_name} knows {want_cantrips} cantrips; "
                             f"you picked {len(cantrip_records)}.")
@@ -214,7 +216,12 @@ _ALWAYS_PREPARED = (  # (class, subclass or None, from level, spell index)
     ("paladin", None, 2, "divine-smite"),                # Paladin's Smite
     ("paladin", "oath-of-devotion", 3, "protection-from-evil-and-good"),
     ("paladin", "oath-of-devotion", 3, "shield-of-faith"),
+    ("cleric", "life-domain", 3, "aid"),
+    ("cleric", "life-domain", 3, "bless"),
+    ("cleric", "life-domain", 3, "cure-wounds"),
+    ("cleric", "life-domain", 3, "lesser-restoration"),
 )
+EXTRA_CANTRIP_ORDERS = ("thaumaturge", "magician")
 
 
 def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:

@@ -150,3 +150,35 @@ def ranger3(srd, ranger1):
                   prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry"])
     return level_up(srd, r2, subclass="Hunter", hunters_prey="colossus-slayer",
                     prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry", "Longstrider"])
+
+
+@pytest.fixture
+def mei(srd):
+    return build_character(
+        srd, name="Mei", class_name="Bard", species_name="Human", background_name="Acolyte",
+        scores={"str": 8, "dex": 14, "con": 13, "int": 10, "wis": 12, "cha": 15},
+        background_increase={"cha": 2, "wis": 1}, class_skills=["Performance", "Persuasion", "Deception"],
+        armor="leather-armor", weapons=("Kunai",),
+    )
+
+
+@pytest.fixture
+def mei1(srd, mei):
+    return choose_spells(srd, mei, cantrips=["Vicious Mockery", "Light"],
+                         prepared=["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray"])
+
+
+@pytest.fixture
+def cleric1(srd, sora):
+    c = choose_class_options(srd, sora, order="Protector")
+    return choose_spells(srd, c, cantrips=["Sacred Flame", "Guidance", "Spare the Dying"],
+                         prepared=["Bless", "Cure Wounds", "Guiding Bolt", "Healing Word"])
+
+
+WIZ_BOOK = ["Magic Missile", "Burning Hands", "Shield", "Sleep", "Detect Magic", "Mage Armor"]
+
+
+@pytest.fixture
+def wizard1(srd, rin):
+    return choose_spells(srd, rin, cantrips=["Fire Bolt", "Light", "Mage Hand"],
+                         prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep"], spellbook=WIZ_BOOK)

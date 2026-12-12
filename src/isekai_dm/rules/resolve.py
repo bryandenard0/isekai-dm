@@ -10,6 +10,23 @@ from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
 from isekai_dm.srd import Srd
 
 EXPERTISE = "Expertise"
+JACK_OF_ALL_TRADES = "Jack of All Trades"
+THAUMATURGE_SKILLS = ("arcana", "religion")
+
+
+def _check_feature_parts(ch: Character, ability: str, skill_index: str | None) -> list[tuple[str, int]]:
+    """Proficiency, Expertise, Jack of All Trades (Bard 2+) and Thaumaturge parts of an ability check."""
+    parts: list[tuple[str, int]] = []
+    pb = proficiency_bonus(ch.level)
+    if skill_index and skill_index in ch.skill_proficiencies:
+        parts.append((PROFICIENCY, pb))
+        if skill_index in ch.expertise:
+            parts.append((EXPERTISE, pb))
+    elif skill_index and ch.class_index == "bard" and ch.level >= 2:
+        parts.append((JACK_OF_ALL_TRADES, pb // 2))
+    if ch.order == "thaumaturge" and ability == "int" and skill_index in THAUMATURGE_SKILLS:
+        parts.append(("Thaumaturge", max(1, modifier(ch.ability_scores["wis"]))))
+    return parts
 
 PROFICIENCY = "Proficiency"
 
@@ -69,10 +86,7 @@ def ability_check(srd: Srd, ch: Character, ability: str, *, dc: int, rng: Rng, s
     ability = normalize_ability(ability)
     skill_index = srd.skill(skill)["index"] if skill else None
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
-    if skill_index and skill_index in ch.skill_proficiencies:
-        parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
-        if skill_index in ch.expertise:
-            parts.append((EXPERTISE, proficiency_bonus(ch.level)))
+    parts.extend(_check_feature_parts(ch, ability, skill_index))
     parts.extend(extra_parts)
     return _resolve("check", ability, skill_index, dc, parts, rng, mode)
 
