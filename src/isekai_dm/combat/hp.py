@@ -87,7 +87,11 @@ def apply_hit(c: Combatant, parts: list[tuple[int, str]], *, critical: bool = Fa
         notes.append("No damage.")
         return report()
 
-    taken_by_type = [(_adjust(c, max(0, amount), kind, notes), kind.strip().lower()) for amount, kind in parts]
+    by_type: dict[str, int] = {}  # one total per damage type, then Resistance/Vulnerability once per type
+    for amount, kind in parts:
+        key = kind.strip().lower()
+        by_type[key] = by_type.get(key, 0) + max(0, amount)
+    taken_by_type = [(_adjust(c, amount, kind, notes), kind) for kind, amount in by_type.items()]
     taken = sum(t for t, _ in taken_by_type)
     kinds = " and ".join(dict.fromkeys(k for t, k in taken_by_type if t > 0)) or types
     absorbed = min(c.temp_hp, taken)

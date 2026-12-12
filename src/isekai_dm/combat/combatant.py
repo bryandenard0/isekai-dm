@@ -6,8 +6,9 @@ from dataclasses import dataclass, field, replace
 
 from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier, normalize_ability
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.derived import armor_class, initiative_bonus, save_bonus
+from isekai_dm.rules.derived import armor_class, initiative_bonus, save_bonus, speed
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, roll
+from isekai_dm.rules.features import feature_indexes
 from isekai_dm.srd import Srd
 
 
@@ -40,6 +41,8 @@ class Combatant:
     protected: bool = False
     character: Character | None = None
     monster_index: str | None = None
+    features: frozenset[str] = frozenset()   # class and subclass feature indexes
+    effects: set[str] = field(default_factory=set)  # running feature effects: "rage", "reckless", ...
 
     @property
     def conscious(self) -> bool:
@@ -53,11 +56,12 @@ class Combatant:
 def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: bool = False) -> Combatant:
     return Combatant(
         id=ch.name, name=ch.name, side=side, kind="character",
-        ac=armor_class(srd, ch), max_hp=ch.max_hp, hp=ch.current_hp, temp_hp=ch.temp_hp, speed=ch.speed,
+        ac=armor_class(srd, ch), max_hp=ch.max_hp, hp=ch.current_hp, temp_hp=ch.temp_hp, speed=speed(srd, ch),
         ability_scores=dict(ch.ability_scores),
         save_bonuses={a: save_bonus(ch, a) for a in ABILITIES},
         initiative_bonus=initiative_bonus(ch),
         exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
+        features=feature_indexes(srd, ch),
     )
 
 

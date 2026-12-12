@@ -206,3 +206,17 @@ def cast_ritual(srd: Srd, ch: Character, spell: str) -> SpellProfile:
     if not p.ritual:
         raise SpellError(f"{p.name} is not a ritual; it needs a spell slot.")
     return p
+
+
+# Spells a class or subclass always has prepared; they don't count against the prepared limit.
+_ALWAYS_PREPARED = (  # (class, subclass or None, from level, spell index)
+    ("ranger", None, 1, "hunters-mark"),                 # Favored Enemy
+    ("paladin", None, 2, "divine-smite"),                # Paladin's Smite
+    ("paladin", "oath-of-devotion", 3, "protection-from-evil-and-good"),
+    ("paladin", "oath-of-devotion", 3, "shield-of-faith"),
+)
+
+
+def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:
+    return tuple(spell for cls, sub, level, spell in _ALWAYS_PREPARED
+                 if ch.class_index == cls and ch.level >= level and (sub is None or ch.subclass == sub))

@@ -11,6 +11,7 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
+from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
 from isekai_dm.combat.hp import DamageReport, death_save
@@ -19,7 +20,14 @@ from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
-from isekai_dm.rules.spellcasting import SpellError, expend_slot, is_pact_caster, max_slots, slots_left
+from isekai_dm.rules.spellcasting import (
+    SpellError,
+    always_prepared,
+    expend_slot,
+    is_pact_caster,
+    max_slots,
+    slots_left,
+)
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
 
@@ -35,6 +43,8 @@ class TurnState:
     movement: int = 0
     disengaged: bool = False
     dodging: bool = False
+    attacks_made: int = 0
+    moved: bool = False  # set by movement (Plan 3); Steady Aim needs it False
 
 
 @dataclass
@@ -52,7 +62,7 @@ CONCENTRATION_DC_MIN = 10
 CONCENTRATION_DC_MAX = 30
 
 
-class Encounter:
+class Encounter(ClassFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False):
@@ -64,7 +74,8 @@ class Encounter:
         for c in combatants:  # Initiative is a Dexterity check
             disadvantage = (c.id in self.surprised or "incapacitated" in c.conditions
                             or check_context(c).mode is RollMode.DISADVANTAGE)
-            mode = combine_modes("invisible" in c.conditions, disadvantage)
+            advantage = "invisible" in c.conditions or "champion-remarkable-athlete" in c.features
+            mode = combine_modes(advantage, disadvantage)
             self.initiative[c.id] = roll(DiceExpr(1, 20), rng, mode).total + c.initiative_bonus + d20_penalty(c)
         self.order = sorted(self.initiative, key=lambda i: (
             -self.initiative[i], -self.combatants[i].initiative_bonus,
@@ -76,9 +87,15 @@ class Encounter:
         self.hide_totals = {}
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
+        self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
+        self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
+        self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
+        self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
         self.concentration: dict[str, Concentration] = {}
         self.end_turn_notes: list[str] = []
-        self.timed_effects: list[dict] = []  # conditions lasting "until the end of your next turn"
+        self.timed_effects: list[dict] = []
+        self.rage_added: dict[str, frozenset[str]] = {}   # resistances each Rage added (removed when it ends)
+        self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
     def _get(self, combatant_id: str) -> Combatant:
@@ -94,11 +111,22 @@ class Encounter:
     def start_turn(self) -> list[str]:
         c = self.actor
         self._slot_spent.clear()
+        self._once_per_turn.clear()
+        self._turn_attacks.clear()
+        for sapped_id, sapper in list(self.saps.items()):  # Sap lasts until the start of the sapper's next turn
+            if sapper == c.id:
+                self.combatants[sapped_id].effects.discard("sapped")
+                del self.saps[sapped_id]
         self.turns[c.id] = TurnState(movement=effective_speed(c, c.speed))
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
                 del self.help_marks[target_id]
         notes: list[str] = []
+        c.effects.discard("reckless")  # Reckless Attack lasts until the start of your next turn
+        for raging_id in list(self.rage_added):
+            raging = self.combatants[raging_id]
+            if raging.dead or "incapacitated" in raging.conditions:
+                notes += self.end_rage(raging_id, f"{raging.name} is Incapacitated.")
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -110,8 +138,22 @@ class Encounter:
         return notes
 
     def end_turn(self) -> str:
+        self.combatants[self.current].effects.discard("steady-aim")
+        for key, armed in list(self.vexes.items()):  # Vex lasts until the end of the attacker's next turn
+            if key[0] == self.current:
+                if armed:
+                    del self.vexes[key]
+                else:
+                    self.vexes[key] = True
         self._slot_spent.clear()
+        self._once_per_turn.clear()
+        self._turn_attacks.clear()
         self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
+        if self.current in self.rage_added:
+            if self.rage_kept.get(self.current):
+                self.rage_kept[self.current] = False
+            else:
+                self.end_turn_notes += self.end_rage(self.current, "")
         for _ in range(len(self.order)):
             self._index += 1
             if self._index >= len(self.order):
@@ -144,12 +186,16 @@ class Encounter:
         return None
 
     # --- actions -------------------------------------------------------
-    def dash(self) -> None:
-        self.use("action")
+    def dash(self, bonus: bool = False) -> None:
+        if bonus:
+            self._cunning_action()
+        self.use("bonus_action" if bonus else "action")
         self.turns[self.current].movement += effective_speed(self.actor, self.actor.speed)
 
-    def disengage(self) -> None:
-        self.use("action")
+    def disengage(self, bonus: bool = False) -> None:
+        if bonus:
+            self._cunning_action()
+        self.use("bonus_action" if bonus else "action")
         self.turns[self.current].disengaged = True
 
     def dodge(self) -> None:
@@ -162,34 +208,67 @@ class Encounter:
         self.help_marks[target_id] = self.current
 
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
-               ranged: bool) -> CombatAttack:
+               ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
+               attacker_id: str | None = None, reaction: bool = False) -> CombatAttack:
+        """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`."""
         target = self._get(target_id)
-        attacker = self.actor
+        attacker = self._get(attacker_id or self.current)
         if attacker.kind == "character":  # check the name before spending the Action
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
-        self.use("action")
-        helper = self.help_marks.get(target_id)
+        if reckless:
+            self._check_reckless(attacker)
+        self.use("reaction" if reaction else "action", attacker.id)
+        self.turns[attacker.id].attacks_made += 1
+        if reckless:
+            attacker.effects.add("reckless")
+        return self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft, ranged=ranged,
+                                    two_handed=two_handed, ally_adjacent=ally_adjacent, attack_action=not reaction)
+
+    def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
+                        within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
+                        add_ability_to_damage: bool = True, attack_action: bool = True) -> CombatAttack:
+        """Roll one attack whose action cost is already paid, then run everything that follows it."""
+        if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
+            self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
+        helper = self.help_marks.get(target.id)
         help_from = None
         if helper and helper != attacker.id and self.combatants[helper].side == attacker.side:
             help_from = self.combatants[helper].name
-            del self.help_marks[target_id]
+            del self.help_marks[target.id]
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
-                      "help_from": help_from, "target_dodging": self.turns[target_id].dodging}
+                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging}
         if attacker.kind == "character":
-            result = character_attack(srd, attacker, target, weapon_or_action, **kwargs)
+            mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
+                                    two_handed=two_handed, ally_adjacent=ally_adjacent)
+            if not add_ability_to_damage:
+                mods = replace(mods, add_ability_to_damage=False)
+            result = character_attack(srd, attacker, target, weapon_or_action, two_handed=two_handed, mods=mods,
+                                      **kwargs)
         else:
             result = monster_attack(srd, attacker, target, weapon_or_action, **kwargs)
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
             remove_condition(attacker, "invisible")
             del self.hide_totals[attacker.id]
+        attacker.effects.discard("steady-aim")  # Advantage on the next attack only
+        if "sapped" in attacker.effects:        # Sap: only the next attack roll has Disadvantage
+            attacker.effects.discard("sapped")
+            self.saps.pop(attacker.id, None)
+        self.vexes.pop((attacker.id, target.id), None)
+        for label, key in (("Frenzy", "frenzy"), ("Sneak Attack", "sneak-attack")):
+            if any(x == label for x, _, _ in result.extra):
+                self._once_per_turn.add((attacker.id, key))
+        if attacker.kind == "character":
+            result = self._weapon_mastery(srd, attacker, target, result)
+            if attack_action:
+                self._turn_attacks.setdefault(attacker.id, []).append((target.id, result.weapon_index, result.hit))
         if result.damage is not None:
-            result = replace(result, notes=tuple(self.after_damage(target.id, result.damage)))
+            result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage)))
         return result
 
     def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
-        mode = check_context(c).mode
+        mode = check_context(c, ability).mode
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if c.character is not None:
@@ -207,10 +286,12 @@ class Encounter:
         total = d20.total + bonus
         return CheckResult("check", ability, skill, dc, d20, bonus, total, total >= dc, tuple(parts))
 
-    def hide(self, srd: Srd, *, concealed: bool) -> CheckResult:
+    def hide(self, srd: Srd, *, concealed: bool, bonus: bool = False) -> CheckResult:
         if not concealed:
             raise ActionError("You need cover or heavy obscurement to hide.")
-        self.use("action")
+        if bonus:
+            self._cunning_action()
+        self.use("bonus_action" if bonus else "action")
         c = self.actor
         result = self._skill_check(srd, c, "dex", "stealth", HIDE_DC)
         if result.success:
@@ -236,6 +317,8 @@ class Encounter:
         ch = caster.character
         if caster.kind != "character" or ch is None:
             raise SpellError(f"{caster.name} has no spellcasting sheet; monster spells are actions.")
+        if "rage" in caster.effects:
+            raise SpellError("You can't cast spells while raging.")
         p = spell_profile(srd, spell)
         if p.level == 0:
             if p.index not in ch.cantrips:
@@ -244,7 +327,7 @@ class Encounter:
                 raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")
             slot = 0
         else:
-            if p.index not in ch.prepared_spells:
+            if p.index not in ch.prepared_spells and p.index not in always_prepared(srd, ch):
                 raise SpellError(f"{p.name} is not prepared. Prepared: "
                                  f"{', '.join(srd.spell(s)['name'] for s in ch.prepared_spells) or 'none'}.")
             if slot_level is None:
@@ -326,11 +409,14 @@ class Encounter:
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
         c = self._get(target_id)
+        rage_notes: list[str] = []
+        if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
+            rage_notes = self.end_rage(target_id, "")
         conc = self.concentration.get(target_id)
         if conc is None:
-            return []
+            return rage_notes
         if c.dead or "incapacitated" in c.conditions:
-            return self.end_concentration(target_id, f"{c.name} can't keep concentrating.")
+            return rage_notes + self.end_concentration(target_id, f"{c.name} can't keep concentrating.")
         if report.taken - report.absorbed_by_temp <= 0:
             return []
         dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))

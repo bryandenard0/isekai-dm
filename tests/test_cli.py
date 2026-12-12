@@ -34,3 +34,11 @@ def test_spells_demo_is_reproducible(capsys):
     main(["spells", "--seed", "2"])
     assert capsys.readouterr().out == first
     assert "✨" in first and "Slots left" in first
+
+
+def test_classes_demo_is_reproducible(capsys):
+    main(["classes", "--seed", "4"])
+    first = capsys.readouterr().out
+    main(["classes", "--seed", "4"])
+    assert capsys.readouterr().out == first
+    assert "🔥" in first and "Level 3 Barbarian" in first
