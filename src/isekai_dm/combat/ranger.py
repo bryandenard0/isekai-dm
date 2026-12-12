@@ -4,9 +4,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.attack import require_can_act
+from isekai_dm.combat.attack import CombatAttack, require_can_act
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd import Srd
 
@@ -52,3 +53,28 @@ class RangerFeatures:
         self.use("bonus_action")
         notes = [f"🎯 {c.name} moves Hunter's Mark to {target.name}."] + self._place_mark(srd, c, target)
         return "\n".join(notes)
+
+    def horde_breaker(self: Encounter, srd: Srd, target_id: str, weapon: str) -> CombatAttack:
+        """Horde Breaker: once on your turn, attack a different creature with the same weapon (no action)."""
+        c = self._get(self.current)
+        ch = c.character
+        if ch is None or ch.hunters_prey != "horde-breaker" or "hunter-hunters-prey" not in c.features:
+            raise ActionError(f"{c.name} doesn't have Horde Breaker.")
+        self._once(c, "horde-breaker", "Horde Breaker")
+        index = resolve_weapon(srd, weapon).rules_index
+        earlier = self._turn_attacks.get(c.id, [])
+        if not earlier:
+            raise ActionError("Horde Breaker needs an attack with a weapon this turn first.")
+        if index not in {w for _, w, _ in earlier}:
+            raise ActionError("Horde Breaker attacks with the same weapon as your earlier attack.")
+        if target_id in {t for t, _, _ in earlier}:
+            raise ActionError("Horde Breaker targets a creature you haven't attacked this turn.")
+        target = self._get(target_id)
+        require_can_act(c)
+        self._once_per_turn.add((c.id, "horde-breaker"))
+        record = srd.equipment(index)
+        ranged = not any(x["index"] == "melee-weapons" for x in record.get("equipment_categories", []))
+        result = self._resolve_attack(srd, c, target, weapon, within_5ft=not ranged, ranged=ranged,
+                                      attack_action=False)
+        self._turn_attacks.setdefault(c.id, []).append((target.id, result.weapon_index, result.hit))
+        return result

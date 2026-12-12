@@ -67,6 +67,10 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         normal = record["damage"]["damage_type"]["index"]
         if better_damage_type(target, normal) == "radiant":
             damage_type = "radiant"
+    if (ch is not None and ch.hunters_prey == "colossus-slayer" and "hunter-hunters-prey" in f
+            and record["index"] != "unarmed-strike" and target.hp < target.max_hp
+            and (attacker.id, "colossus-slayer") not in enc._once_per_turn):
+        extra_damage.append(("Colossus Slayer", "1d8", None))
     if enc.marks.get(attacker.id) == target.id:
         extra_damage.append(("Hunter's Mark", "1d6", "force"))
     if (attacker.id, target.id) in enc.vexes:

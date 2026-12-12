@@ -278,7 +278,8 @@ class Encounter(ClassFeatures):
             attacker.effects.discard("sapped")
             self.saps.pop(attacker.id, None)
         self.vexes.pop((attacker.id, target.id), None)
-        for label, key in (("Frenzy", "frenzy"), ("Sneak Attack", "sneak-attack")):
+        for label, key in (("Frenzy", "frenzy"), ("Sneak Attack", "sneak-attack"),
+                           ("Colossus Slayer", "colossus-slayer")):
             if any(x == label for x, _, _ in result.extra):
                 self._once_per_turn.add((attacker.id, key))
         if attacker.kind == "character":
