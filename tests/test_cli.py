@@ -42,3 +42,12 @@ def test_classes_demo_is_reproducible(capsys):
     main(["classes", "--seed", "4"])
     assert capsys.readouterr().out == first
     assert "🔥" in first and "Level 3 Barbarian" in first
+
+
+def test_party_2_demo_is_reproducible(capsys):
+    main(["classes", "--party", "2"])
+    first = capsys.readouterr().out
+    main(["classes", "--party", "2"])
+    assert capsys.readouterr().out == first
+    for shown in ("Level 3 Monk", "Flurry of Blows", "🛡️", "✨ Aria smites", "Hunter's Mark", "👁️", "party wins"):
+        assert shown in first

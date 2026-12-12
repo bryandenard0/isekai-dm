@@ -94,8 +94,18 @@ def _attack_ability(ch: Character, record: dict) -> str:
 
 
 def _is_proficient(ch: Character, record: dict) -> bool:
+    if record["index"] == "unarmed-strike":
+        return True
     by_category = _categories(record) & {"simple-weapons", "martial-weapons"}
     return bool(by_category & ch.weapon_proficiencies) or f"{record['index']}s" in ch.weapon_proficiencies
+
+
+def _average(dice_text: str) -> float:
+    text = dice_text.strip()
+    if text.isdigit():
+        return float(text)
+    d = parse(text)
+    return d.count * (d.sides + 1) / 2 + d.modifier
 
 
 def _great_weapon(r: RollResult) -> RollResult:
@@ -108,13 +118,16 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   mode: RollMode = RollMode.NORMAL, two_handed: bool = False,
                   extra_parts: tuple[tuple[str, int], ...] = (), auto_crit: bool = False, crit_on: int = 20,
                   great_weapon: bool = False, add_ability_to_damage: bool = True,
-                  extra_damage: tuple[tuple[str, str], ...] = (),
-                  flat_damage: tuple[tuple[str, int], ...] = ()) -> AttackResult:
-    """One weapon attack. `extra_damage` (label, dice) and `flat_damage` (label, n) are added on a hit,
-    with the weapon's damage type; extra dice double on a Critical Hit."""
+                  extra_damage: tuple[tuple[str, str, str | None], ...] = (),
+                  flat_damage: tuple[tuple[str, int], ...] = (),
+                  martial_arts: str | None = None, damage_type: str | None = None) -> AttackResult:
+    """One weapon attack. `extra_damage` (label, dice, type or None for the weapon's type) and `flat_damage`
+    (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit."""
     ref = resolve_weapon(srd, weapon)
     record = srd.equipment(ref.rules_index)
     ability = _attack_ability(ch, record)
+    if martial_arts:  # Dexterous Attacks: Dexterity instead of Strength
+        ability = max(("str", "dex"), key=lambda a: ch.ability_scores[a])
     ability_mod = modifier(ch.ability_scores[ability])
     parts = [(ABILITY_NAMES[ability], ability_mod)]
     if _is_proficient(ch, record):
@@ -130,7 +143,9 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     damage_info = record["damage"]
     if two_handed and record.get("two_handed_damage"):
         damage_info = record["two_handed_damage"]
-    damage_type = damage_info["damage_type"]["index"]
+    damage_type = damage_type or damage_info["damage_type"]["index"]
+    if martial_arts and _average(martial_arts) > _average(str(damage_info["damage_dice"])):
+        damage_info = {**damage_info, "damage_dice": martial_arts}
     damage_mod = ability_mod if add_ability_to_damage else min(0, ability_mod)
     damage_roll = None
     damage = 0
@@ -146,9 +161,9 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
             if great_weapon:
                 damage_roll = _great_weapon(damage_roll)
             damage = max(0, damage_roll.total)
-        for label, dice in extra_damage:
+        for label, dice, kind in extra_damage:
             e = parse(dice)
-            extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, damage_type))
+            extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, kind or damage_type))
         extra.extend((label, n, damage_type) for label, n in flat_damage)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
                         damage_type, tuple(parts), tuple(extra))

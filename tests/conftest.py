@@ -137,3 +137,16 @@ def barbarian3(srd, barbarian1):
 def paladin3(srd, paladin1):
     p2 = level_up(srd, paladin1, fighting_style="Defense", prepared=["Bless", "Cure Wounds", "Heroism"])
     return level_up(srd, p2, subclass="Oath of Devotion", prepared=["Bless", "Cure Wounds", "Heroism", "Command"])
+
+
+@pytest.fixture
+def lin3(srd, lin):
+    return level_up(srd, level_up(srd, lin), subclass="Warrior of the Open Hand")
+
+
+@pytest.fixture
+def ranger3(srd, ranger1):
+    r2 = level_up(srd, ranger1, fighting_style="Archery", expertise=["Stealth"],
+                  prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry"])
+    return level_up(srd, r2, subclass="Hunter", hunters_prey="colossus-slayer",
+                    prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry", "Longstrider"])

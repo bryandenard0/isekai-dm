@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
@@ -43,11 +44,13 @@ class AttackMods:
     great_weapon: bool = False
     advantage: tuple[str, ...] = ()
     disadvantage: tuple[str, ...] = ()
-    extra_damage: tuple[tuple[str, str], ...] = ()
+    extra_damage: tuple[tuple[str, str, str | None], ...] = ()  # (label, dice, type; None = the weapon's)
     flat_damage: tuple[tuple[str, int], ...] = ()
     add_ability_to_damage: bool = True
     notes: tuple[str, ...] = ()
     sneak_dice: str | None = None  # Sneak Attack dice, if the weapon and the turn allow it
+    martial_arts: str | None = None  # Monk Martial Arts die, when Martial Arts applies to this attack
+    damage_type: str | None = None   # replaces the weapon's damage type (Sacred Weapon's Radiant)
     ally_adjacent: bool = False    # an ally (not Incapacitated) is within 5 feet of the target
 
 
@@ -128,7 +131,8 @@ def _select_damage(act: dict, attacker: Combatant, target: Combatant, mode: Roll
 
 def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *, within_5ft: bool,
                      ranged: bool, rng: Rng, nonlethal: bool = False, two_handed: bool = False,
-                     mods: AttackMods | None = None, **context_kwargs) -> CombatAttack:
+                     mods: AttackMods | None = None, damage_hook: DamageHook | None = None,
+                     **context_kwargs) -> CombatAttack:
     require_can_act(attacker)
     if attacker.character is None:
         raise ActionError(f"{attacker.name} has no character sheet; use a monster action.")
@@ -137,18 +141,23 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
     extra_damage = mods.extra_damage
     if mods.sneak_dice and (ctx.mode is RollMode.ADVANTAGE
                             or (mods.ally_adjacent and ctx.mode is not RollMode.DISADVANTAGE)):
-        extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice))
+        extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice, None))
     res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac, rng=rng, mode=ctx.mode,
                         two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
                         auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
                         add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
-                        flat_damage=mods.flat_damage)
+                        flat_damage=mods.flat_damage, martial_arts=mods.martial_arts,
+                        damage_type=mods.damage_type)
     damage = None
+    hook_notes: list[str] = []
     if res.hit:
         parts = [(res.damage, res.damage_type)] + [(n, kind) for _, n, kind in res.extra]
+        if damage_hook is not None:
+            parts, hook_notes = damage_hook(parts)
         damage = apply_hit(target, parts, critical=res.critical, nonlethal=nonlethal)
     return CombatAttack(attacker.id, target.id, res.weapon.display_name, res.roll, res.attack_bonus, res.hit,
-                        res.critical, damage, ctx, (), mods.notes, res.extra, res.weapon.rules_index,
+                        res.critical, damage, ctx, (), mods.notes + tuple(hook_notes), res.extra,
+                        res.weapon.rules_index,
                         res.parts[0][1])
 
 
@@ -165,8 +174,12 @@ def _monster_action(srd: Srd, attacker: Combatant, action: str) -> dict:
     raise SrdLookupError(f"{attacker.name} has no attack called '{action}'. Its attacks: {', '.join(names)}.{hint}")
 
 
+DamageHook = Callable[[list[tuple[int, str]]], tuple[list[tuple[int, str]], list[str]]]
+
+
 def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str, *, within_5ft: bool,
-                   ranged: bool, rng: Rng, nonlethal: bool = False, **context_kwargs) -> CombatAttack:
+                   ranged: bool, rng: Rng, nonlethal: bool = False, damage_hook: DamageHook | None = None,
+                   **context_kwargs) -> CombatAttack:
     require_can_act(attacker)
     act = _monster_action(srd, attacker, action)
     ctx = attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs)
@@ -176,6 +189,7 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
     critical = hit and (d20.natural == 20 or ctx.auto_crit)
     damage = None
     extra_riders: list[str] = []
+    hook_notes: list[str] = []
     if hit:
         chosen, extra_riders = _select_damage(act, attacker, target, ctx.mode)
         parts = []
@@ -183,6 +197,9 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
             base = parse(str(entry["damage_dice"]))
             dmg = roll(base, rng, extra_dice=base.count if critical else 0)
             parts.append((max(0, dmg.total), entry["damage_type"]["index"]))
+        if damage_hook is not None:
+            parts, hook_notes = damage_hook(parts)
         damage = apply_hit(target, parts, critical=critical, nonlethal=nonlethal)
     riders = tuple(m.group(1).strip() for m in _RIDER.finditer(act["desc"])) + tuple(extra_riders) if hit else ()
-    return CombatAttack(attacker.id, target.id, act["name"], d20, bonus, hit, critical, damage, ctx, riders)
+    return CombatAttack(attacker.id, target.id, act["name"], d20, bonus, hit, critical, damage, ctx, riders,
+                        tuple(hook_notes))

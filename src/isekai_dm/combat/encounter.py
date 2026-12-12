@@ -18,6 +18,7 @@ from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
+from isekai_dm.rules.features import spend
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
 from isekai_dm.rules.spellcasting import (
@@ -88,6 +89,10 @@ class Encounter(ClassFeatures):
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
+        self._had_turn: set[str] = set()  # combatants whose turn has started at least once
+        self._melee_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical)
+        self.sacred_weapons: dict[str, str] = {}  # Paladin -> weapon index imbued by Sacred Weapon
+        self.marks: dict[str, str] = {}           # Hunter's Mark caster -> marked creature
         self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
         self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
         self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
@@ -110,9 +115,12 @@ class Encounter(ClassFeatures):
     # --- turn flow -----------------------------------------------------
     def start_turn(self) -> list[str]:
         c = self.actor
+        self._had_turn.add(c.id)
+        c.effects.discard("addled")  # Addle lasts until the start of the creature's next turn
         self._slot_spent.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
+        self._melee_hits.clear()
         for sapped_id, sapper in list(self.saps.items()):  # Sap lasts until the start of the sapper's next turn
             if sapper == c.id:
                 self.combatants[sapped_id].effects.discard("sapped")
@@ -148,6 +156,7 @@ class Encounter(ClassFeatures):
         self._slot_spent.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
+        self._melee_hits.clear()
         self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
@@ -209,8 +218,10 @@ class Encounter(ClassFeatures):
 
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
                ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
-               attacker_id: str | None = None, reaction: bool = False) -> CombatAttack:
-        """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`."""
+               attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
+               redirect_to: str | None = None, sacred_weapon: bool = False) -> CombatAttack:
+        """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
+        `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
         if attacker.kind == "character":  # check the name before spending the Action
@@ -219,16 +230,27 @@ class Encounter(ClassFeatures):
             _monster_action(srd, attacker, weapon_or_action)
         if reckless:
             self._check_reckless(attacker)
+        if sacred_weapon:
+            self._sacred_weapon_ready(srd, attacker, weapon_or_action, ranged=ranged, reaction=reaction)
+        hook = None
+        if deflect:
+            hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
+        if reaction and "addled" in attacker.effects:
+            raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
         self.use("reaction" if reaction else "action", attacker.id)
         self.turns[attacker.id].attacks_made += 1
         if reckless:
             attacker.effects.add("reckless")
-        return self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft, ranged=ranged,
-                                    two_handed=two_handed, ally_adjacent=ally_adjacent, attack_action=not reaction)
+        sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
+        result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
+                                      ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
+                                      attack_action=not reaction, damage_hook=hook)
+        return replace(result, notes=(sacred_note, *result.notes)) if sacred_note else result
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
-                        add_ability_to_damage: bool = True, attack_action: bool = True) -> CombatAttack:
+                        add_ability_to_damage: bool = True, attack_action: bool = True,
+                        damage_hook=None) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
@@ -238,7 +260,7 @@ class Encounter(ClassFeatures):
             help_from = self.combatants[helper].name
             del self.help_marks[target.id]
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
-                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging}
+                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook}
         if attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
@@ -256,11 +278,14 @@ class Encounter(ClassFeatures):
             attacker.effects.discard("sapped")
             self.saps.pop(attacker.id, None)
         self.vexes.pop((attacker.id, target.id), None)
-        for label, key in (("Frenzy", "frenzy"), ("Sneak Attack", "sneak-attack")):
+        for label, key in (("Frenzy", "frenzy"), ("Sneak Attack", "sneak-attack"),
+                           ("Colossus Slayer", "colossus-slayer")):
             if any(x == label for x, _, _ in result.extra):
                 self._once_per_turn.add((attacker.id, key))
         if attacker.kind == "character":
             result = self._weapon_mastery(srd, attacker, target, result)
+            if result.hit and not ranged:
+                self._melee_hits[attacker.id] = (target.id, result.critical)
             if attack_action:
                 self._turn_attacks.setdefault(attacker.id, []).append((target.id, result.weapon_index, result.hit))
         if result.damage is not None:
@@ -311,8 +336,9 @@ class Encounter(ClassFeatures):
 
     # --- spells --------------------------------------------------------
     def cast(self, srd: Srd, spell: str, *, targets: list[str], slot_level: int | None = None,
-             within_5ft: bool = False, caster_id: str | None = None) -> SpellResult:
-        """Cast a prepared spell or known cantrip. Every check runs before anything is spent."""
+             within_5ft: bool = False, caster_id: str | None = None, free: bool = False) -> SpellResult:
+        """Cast a prepared spell or known cantrip. Every check runs before anything is spent.
+        `free`: a Ranger's Hunter's Mark through Favored Enemy, with no spell slot."""
         caster = self._get(caster_id or self.current)
         ch = caster.character
         if caster.kind != "character" or ch is None:
@@ -320,6 +346,8 @@ class Encounter(ClassFeatures):
         if "rage" in caster.effects:
             raise SpellError("You can't cast spells while raging.")
         p = spell_profile(srd, spell)
+        if free:
+            self._free_cast_ready(srd, caster, p)
         if p.level == 0:
             if p.index not in ch.cantrips:
                 raise SpellError(f"{p.name} is not one of {ch.name}'s cantrips.")
@@ -331,18 +359,29 @@ class Encounter(ClassFeatures):
                 raise SpellError(f"{p.name} is not prepared. Prepared: "
                                  f"{', '.join(srd.spell(s)['name'] for s in ch.prepared_spells) or 'none'}.")
             if slot_level is None:
-                slot = max(max_slots(srd, ch), default=p.level) if is_pact_caster(ch) else p.level
+                slot = max(max_slots(srd, ch), default=p.level) if is_pact_caster(ch) and not free else p.level
             else:
                 slot = slot_level
-            if slot < p.level:
+            if free:
+                pass  # no slot: Favored Enemy pays for it
+            elif slot < p.level:
                 raise SpellError(f"{p.name} is a level {p.level} spell; it can't use a level {slot} slot.")
-            left = slots_left(srd, ch)
-            if slot not in left:
-                raise SpellError(f"{ch.name} has no level {slot} spell slots.")
-            if left[slot] == 0:
-                raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
-            if caster.id in self._slot_spent:
-                raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
+            else:
+                left = slots_left(srd, ch)
+                if slot not in left:
+                    raise SpellError(f"{ch.name} has no level {slot} spell slots.")
+                if left[slot] == 0:
+                    raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
+                if caster.id in self._slot_spent:
+                    raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
+        if p.index == "divine-smite":
+            raise SpellError("Divine Smite lands right after a melee hit: use smite() instead of cast().")
+        if p.index == "hunters-mark":
+            if len(targets) != 1:
+                raise SpellError("Hunter's Mark marks one creature; name exactly one.")
+            marked = self._get(targets[0])
+            if marked.dead or marked.hp == 0:
+                raise SpellError(f"{marked.name} is already down; mark another creature.")
         if p.casting == "long":
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):
@@ -363,7 +402,9 @@ class Encounter(ClassFeatures):
         resolved = [self._get(t) for t in targets]
         kind = p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
-        if slot:
+        if free:
+            caster.character = ch = spend(srd, ch, "favored-enemy")
+        elif slot:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
         notes: list[str] = []
@@ -384,6 +425,8 @@ class Encounter(ClassFeatures):
                 caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
                 p.save_ability, dc, p.repeat_save)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
+            if p.index == "hunters-mark" and resolved:
+                notes += self._place_mark(srd, caster, resolved[0])
         if p.ends_next_turn and not p.concentration:
             self.timed_effects += [{"caster": caster.id, "target": o.target_id, "condition": cond,
                                     "armed": caster.id != self.current, "spell": p.name}
@@ -398,6 +441,8 @@ class Encounter(ClassFeatures):
         conc = self.concentration.pop(caster_id, None)
         if conc is None:
             return []
+        if conc.spell == "hunters-mark":
+            self.marks.pop(caster_id, None)
         for target_id, cond in conc.effects:
             target = self.combatants.get(target_id)
             if target is not None and cond in target.conditions:

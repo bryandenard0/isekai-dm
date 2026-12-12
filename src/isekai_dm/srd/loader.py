@@ -24,6 +24,19 @@ def normalize(name: str) -> str:
     return re.sub(r"[\s_]+", "-", name.strip().lower())
 
 
+# Everyone can make an Unarmed Strike (SRD 5.2.1 Rules Glossary): 1 + Strength modifier bludgeoning damage.
+# It isn't equipment, but as a record it flows through the same attack code as weapons.
+UNARMED_STRIKE = {
+    "index": "unarmed-strike",
+    "name": "Unarmed Strike",
+    "equipment_categories": [{"index": "weapons", "name": "Weapons"},
+                             {"index": "melee-weapons", "name": "Melee Weapons"}],
+    "damage": {"damage_dice": "1", "damage_type": {"index": "bludgeoning", "name": "Bludgeoning"}},
+    "properties": [],
+    "range": {"normal": 5},
+}
+
+
 class _Table:
     def __init__(self, kind: str, records: list[dict]):
         self.kind = kind
@@ -51,7 +64,7 @@ class Srd:
         def table(kind: str, filename: str) -> _Table:
             return _Table(kind, read(filename))
 
-        equipment = apply_equipment_errata(read("Equipment"))
+        equipment = apply_equipment_errata(read("Equipment")) + [UNARMED_STRIKE]
         self._classes = _Table("class", apply_class_errata(read("Classes"), equipment))
         self._species = table("species", "Species")
         self._backgrounds = table("background", "Backgrounds")
