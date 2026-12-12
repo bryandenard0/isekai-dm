@@ -11,7 +11,7 @@ from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
 from isekai_dm.combat.paladin import PaladinFeatures
-from isekai_dm.rules.abilities import proficiency_bonus
+from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
 from isekai_dm.rules.reskins import resolve_weapon
@@ -22,6 +22,18 @@ if TYPE_CHECKING:
     from isekai_dm.combat.encounter import Encounter
 
 __all__ = ["AttackMods", "ClassFeatures", "attack_modifiers"]
+
+
+def _damage_factor(target: Combatant, kind: str) -> float:
+    if kind in target.immunities:
+        return 0.0
+    factor = 0.5 if kind in target.resistances else 1.0
+    return factor * (2 if kind in target.vulnerabilities else 1)
+
+
+def better_damage_type(target: Combatant, normal: str) -> str:
+    """Sacred Weapon: Radiant when it would hurt this target more than the weapon's own type."""
+    return "radiant" if _damage_factor(target, "radiant") > _damage_factor(target, normal) else normal
 
 
 def _props(record: dict) -> set[str]:
@@ -48,6 +60,12 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     strength = ch is not None and _attack_ability(ch, record) == "str"
     if "champion-improved-critical" in f:
         crit_on = 19
+    damage_type = None
+    if ch is not None and enc.sacred_weapons.get(attacker.id) == record["index"]:
+        extra_parts.append(("Sacred Weapon", max(1, modifier(ch.ability_scores["cha"]))))
+        normal = record["damage"]["damage_type"]["index"]
+        if better_damage_type(target, normal) == "radiant":
+            damage_type = "radiant"
     if (attacker.id, target.id) in enc.vexes:
         advantage.append(f"Advantage: Vex on {target.name}.")
     if "steady-aim" in attacker.effects:
@@ -73,7 +91,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     return AttackMods(extra_parts=tuple(extra_parts), crit_on=crit_on, great_weapon=great_weapon,
                       advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage),
                       sneak_dice=sneak_dice, ally_adjacent=ally_adjacent,
-                      martial_arts=martial_arts_dice(srd, attacker, record["index"]))
+                      martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
 
 
 class ClassFeatures(MonkFeatures, PaladinFeatures):

@@ -9,6 +9,7 @@ from isekai_dm.combat.conditions import remove_condition
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import spend, uses_left
+from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, expend_slot, slots_left
 from isekai_dm.srd import Srd
 
@@ -103,3 +104,17 @@ class PaladinFeatures:
         if not found:
             return f"👁️ {c.name} senses no Celestials, Fiends or Undead nearby."
         return f"👁️ {c.name} senses: {', '.join(found)}."
+
+    def _sacred_weapon_ready(self: Encounter, srd: Srd, c, weapon: str, *, ranged: bool, reaction: bool) -> None:
+        if "devotion-sacred-weapon" not in c.features or c.character is None:
+            raise ActionError(f"{c.name} doesn't have Sacred Weapon.")
+        record = srd.equipment(resolve_weapon(srd, weapon).rules_index)
+        melee = any(x["index"] == "melee-weapons" for x in record.get("equipment_categories", []))
+        if not melee or ranged or reaction or record["index"] == "unarmed-strike":
+            raise ActionError("Sacred Weapon imbues a Melee weapon you're attacking with using the Attack action.")
+        self._need_uses(srd, c, "channel-divinity")
+
+    def _start_sacred_weapon(self: Encounter, srd: Srd, c, weapon: str) -> str:
+        c.character = spend(srd, c.character, "channel-divinity")
+        self.sacred_weapons[c.id] = resolve_weapon(srd, weapon).rules_index
+        return f"✨ {c.name}'s {weapon} glows with sacred light."

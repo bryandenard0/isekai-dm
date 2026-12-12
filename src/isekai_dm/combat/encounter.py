@@ -90,6 +90,7 @@ class Encounter(ClassFeatures):
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
         self._had_turn: set[str] = set()  # combatants whose turn has started at least once
         self._melee_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical)
+        self.sacred_weapons: dict[str, str] = {}  # Paladin -> weapon index imbued by Sacred Weapon
         self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
         self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
         self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
@@ -216,7 +217,7 @@ class Encounter(ClassFeatures):
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
                ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
-               redirect_to: str | None = None) -> CombatAttack:
+               redirect_to: str | None = None, sacred_weapon: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
@@ -227,6 +228,8 @@ class Encounter(ClassFeatures):
             _monster_action(srd, attacker, weapon_or_action)
         if reckless:
             self._check_reckless(attacker)
+        if sacred_weapon:
+            self._sacred_weapon_ready(srd, attacker, weapon_or_action, ranged=ranged, reaction=reaction)
         hook = None
         if deflect:
             hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
@@ -236,9 +239,11 @@ class Encounter(ClassFeatures):
         self.turns[attacker.id].attacks_made += 1
         if reckless:
             attacker.effects.add("reckless")
-        return self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft, ranged=ranged,
-                                    two_handed=two_handed, ally_adjacent=ally_adjacent, attack_action=not reaction,
-                                    damage_hook=hook)
+        sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
+        result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
+                                      ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
+                                      attack_action=not reaction, damage_hook=hook)
+        return replace(result, notes=(sacred_note, *result.notes)) if sacred_note else result
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,

@@ -50,6 +50,7 @@ class AttackMods:
     notes: tuple[str, ...] = ()
     sneak_dice: str | None = None  # Sneak Attack dice, if the weapon and the turn allow it
     martial_arts: str | None = None  # Monk Martial Arts die, when Martial Arts applies to this attack
+    damage_type: str | None = None   # replaces the weapon's damage type (Sacred Weapon's Radiant)
     ally_adjacent: bool = False    # an ally (not Incapacitated) is within 5 feet of the target
 
 
@@ -145,7 +146,8 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
                         two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
                         auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
                         add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
-                        flat_damage=mods.flat_damage, martial_arts=mods.martial_arts)
+                        flat_damage=mods.flat_damage, martial_arts=mods.martial_arts,
+                        damage_type=mods.damage_type)
     damage = None
     hook_notes: list[str] = []
     if res.hit:

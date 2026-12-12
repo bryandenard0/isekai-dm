@@ -120,7 +120,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   great_weapon: bool = False, add_ability_to_damage: bool = True,
                   extra_damage: tuple[tuple[str, str], ...] = (),
                   flat_damage: tuple[tuple[str, int], ...] = (),
-                  martial_arts: str | None = None) -> AttackResult:
+                  martial_arts: str | None = None, damage_type: str | None = None) -> AttackResult:
     """One weapon attack. `extra_damage` (label, dice) and `flat_damage` (label, n) are added on a hit,
     with the weapon's damage type; extra dice double on a Critical Hit."""
     ref = resolve_weapon(srd, weapon)
@@ -143,7 +143,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     damage_info = record["damage"]
     if two_handed and record.get("two_handed_damage"):
         damage_info = record["two_handed_damage"]
-    damage_type = damage_info["damage_type"]["index"]
+    damage_type = damage_type or damage_info["damage_type"]["index"]
     if martial_arts and _average(martial_arts) > _average(str(damage_info["damage_dice"])):
         damage_info = {**damage_info, "damage_dice": martial_arts}
     damage_mod = ability_mod if add_ability_to_damage else min(0, ability_mod)
