@@ -1,0 +1,193 @@
+"""What each SRD 5.2.1 spell does, in numbers the engine can roll.
+
+The vendored data gives damage dice for most damage spells but no saving throw or healing data, so the rest
+is read from each spell's rules text. Spells the text rules can't express are fixed in OVERRIDES, each with
+the rule it encodes.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+
+from isekai_dm.srd.loader import Srd
+
+ABILITY_INDEX = {"Strength": "str", "Dexterity": "dex", "Constitution": "con",
+                 "Intelligence": "int", "Wisdom": "wis", "Charisma": "cha"}
+CANTRIP_TIERS = (5, 11, 17)
+
+_DICE = r"\d+d\d+(?:\s*\+\s*\d+)?"
+_SAVE = re.compile(r"(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throw")
+_HEAL = re.compile(rf"regains? (?:a number of )?Hit Points equal to ({_DICE})( plus your spellcasting ability modifier)?")
+_DAMAGE = re.compile(rf"({_DICE}) ([A-Z][a-z]+ )?damage")
+_PER_SLOT = re.compile(r"(?:damage|healing) increases by (\d+d\d+) for (?:each|every) (?:spell )?slot level above")
+_DAMAGE_PLUS_MOD = re.compile(rf"takes ([A-Z][a-z]+) damage equal to ({_DICE}) plus your spellcasting ability modifier")
+_CANTRIP = re.compile(r"Cantrip Upgrade\. The damage increases by (\d+d\d+)")
+_CONDITION = re.compile(r"saving throw or ha(?:ve|s) the ([A-Z][a-z]+) condition")
+_REPEAT = re.compile(r"end of each of its turns[^.]*repeats the save")
+
+
+@dataclass(frozen=True)
+class SpellProfile:
+    index: str
+    name: str
+    level: int
+    casting: str                     # "action" | "bonus_action" | "reaction" | "long"
+    concentration: bool
+    ritual: bool
+    kind: str                        # "attack" | "save" | "heal" | "auto_damage" | "rider" | "utility"
+    #   rider: damage that lands on a later trigger (a weapon hit, a later action, entering an area), not on
+    #   casting; casting it spends the slot and returns the rules text for the DM.
+    attack: str | None               # "melee" | "ranged"
+    save_ability: str | None
+    dice: str | None                 # one projectile/target at the spell's own level, e.g. "3d6"
+    damage_type: str | None
+    add_mod: bool                    # spellcasting modifier added (Cure Wounds)
+    half_on_success: bool
+    per_slot: str | None             # dice added per slot level above `level`
+    cantrip_die: str | None          # die added at character levels 5, 11 and 17
+    conditions_on_fail: tuple[str, ...]
+    repeat_save: bool                # target repeats the save at the end of each of its turns
+    rules_text: str
+    projectiles: int = 1
+    per_slot_projectiles: int = 0
+    beams_at_upgrade: bool = False   # Eldritch Blast: one more beam at 5, 11 and 17 instead of more dice
+
+
+OVERRIDES: dict[str, dict] = {
+    # "You create three glowing darts... A dart deals 1d4 + 1 Force damage... one more dart for each slot level above 1."
+    "magic-missile": {"kind": "auto_damage", "dice": "1d4+1", "damage_type": "force", "projectiles": 3,
+                      "per_slot_projectiles": 1, "per_slot": None},
+    # "The spell creates two beams at level 5, three beams at level 11, and four beams at level 17."
+    "eldritch-blast": {"cantrip_die": None, "beams_at_upgrade": True},
+    # "You hurl three fiery rays... You create one additional ray for each spell slot level above 2."
+    # "As a Magic action, you can make a melee spell attack with the fiery blade" — the attack comes later.
+    "flame-blade": {"kind": "rider", "attack": None},
+    # Damage on later triggers, not on casting ("ends its turn within 5 feet", "enters the Emanation",
+    # "on each of your later turns", a summoned creature's or a granted action's attacks, a chosen curse).
+    "flaming-sphere": {"kind": "rider"},
+    "spirit-guardians": {"kind": "rider"},
+    "heat-metal": {"kind": "rider"},
+    "conjure-animals": {"kind": "rider"},
+    "phantasmal-force": {"kind": "rider"},
+    "bestow-curse": {"kind": "rider"},
+    "dragons-breath": {"kind": "rider"},
+    # The save decides Restrained; the fire damage only happens if the webs burn.
+    "web": {"dice": None, "damage_type": None},
+    # The save is for an unwilling target; the 1d4 is a weapon-damage change while the spell lasts.
+    "enlarge-reduce": {"dice": None, "damage_type": None},
+    # "If you hit, the target takes 1d10 Piercing damage... the ice then explodes... 2d6 Cold damage" and only
+    # the explosion grows with slot level; the explosion is left to the DM until areas exist (Plan 3).
+    "ice-knife": {"per_slot": None},
+    "scorching-ray": {"kind": "attack", "dice": "2d6", "damage_type": "fire", "projectiles": 3,
+                      "per_slot_projectiles": 1, "per_slot": None},
+}
+
+
+def _casting(casting_time: str) -> str:
+    if casting_time == "Action":
+        return "action"
+    if casting_time.startswith("Bonus Action"):
+        return "bonus_action"
+    if casting_time.startswith("Reaction"):
+        return "reaction"
+    return "long"
+
+
+def _compact(dice: str) -> str:
+    return re.sub(r"\s+", "", dice)
+
+
+def _parse(record: dict) -> SpellProfile:
+    description = record.get("description", "")
+    higher = record.get("higher_level") or ""
+    text = f"{description}\n{higher}".strip()
+    damage = record.get("damage") or {}
+    by_level = damage.get("damage_at_slot_level") or {}
+    dice = by_level.get(str(record["level"])) or (next(iter(by_level.values())) if by_level else None)
+    damage_type = damage["damage_type"]["index"] if damage.get("damage_type") else None
+    text_damage = _DAMAGE.search(description)
+    if dice is None and text_damage:
+        dice = _compact(text_damage.group(1))
+    if damage_type is None and text_damage and text_damage.group(2):
+        damage_type = text_damage.group(2).strip().lower()
+
+    add_mod = False
+    plus_mod = _DAMAGE_PLUS_MOD.search(description)
+    if dice is None and plus_mod:
+        dice, damage_type, add_mod = _compact(plus_mod.group(2)), plus_mod.group(1).lower(), True
+    save = _SAVE.search(description)
+    heal = _HEAL.search(description)
+    if record.get("attack_type"):
+        kind = "attack"
+    elif save:
+        kind = "save"
+    elif heal:
+        kind, dice, damage_type, add_mod = "heal", _compact(heal.group(1)), None, bool(heal.group(2))
+    else:
+        kind = "utility" if dice is None else "rider"
+    if "immediately after hitting" in record.get("casting_time", ""):
+        kind = "rider"  # smites: extra damage on the weapon hit that triggered the casting
+    if kind == "utility":
+        dice = damage_type = None
+
+    per_slot = _PER_SLOT.search(text)
+    cantrip = _CANTRIP.search(text)
+    return SpellProfile(
+        index=record["index"], name=record["name"], level=record["level"],
+        casting=_casting(record.get("casting_time", "Action")),
+        concentration=bool(record.get("concentration")), ritual=bool(record.get("ritual")),
+        kind=kind, attack=record.get("attack_type"),
+        save_ability=ABILITY_INDEX[save.group(1)] if save and kind == "save" else None,
+        dice=dice, damage_type=damage_type, add_mod=add_mod,
+        half_on_success=kind == "save" and "half as much damage" in description,
+        per_slot=per_slot.group(1) if per_slot and record["level"] > 0 else None,
+        cantrip_die=cantrip.group(1) if cantrip and record["level"] == 0 else None,
+        conditions_on_fail=tuple(c.lower() for c in _CONDITION.findall(description)) if kind == "save" else (),
+        repeat_save=kind == "save" and bool(_REPEAT.search(description)),
+        rules_text=text,
+    )
+
+
+_CACHE: dict[tuple[int, str], SpellProfile] = {}
+
+
+def spell_profile(srd: Srd, name: str) -> SpellProfile:
+    """The profile of a spell by name or index; unknown names raise SrdLookupError with suggestions."""
+    record = srd.spell(name)
+    key = (id(srd), record["index"])
+    if key not in _CACHE:
+        profile = _parse(record)
+        if record["index"] in OVERRIDES:
+            profile = replace(profile, **OVERRIDES[record["index"]])
+        _CACHE[key] = profile
+    return _CACHE[key]
+
+
+def _tier(character_level: int) -> int:
+    return sum(character_level >= t for t in CANTRIP_TIERS)
+
+
+def _add_dice(base: str, extra: str, times: int) -> str:
+    if times <= 0:
+        return base
+    m = re.fullmatch(r"(\d+)d(\d+)(.*)", base)
+    e = re.fullmatch(r"(\d+)d(\d+)", extra)
+    if not m or not e or m.group(2) != e.group(2):
+        raise ValueError(f"Can't add {extra} to {base}.")
+    return f"{int(m.group(1)) + int(e.group(1)) * times}d{m.group(2)}{m.group(3)}"
+
+
+def damage_dice(p: SpellProfile, *, slot_level: int, character_level: int) -> str | None:
+    """Final dice for one projectile or target after upcasting and the cantrip upgrade."""
+    if p.dice is None:
+        return None
+    if p.level == 0:
+        return _add_dice(p.dice, p.cantrip_die, _tier(character_level)) if p.cantrip_die else p.dice
+    return _add_dice(p.dice, p.per_slot, slot_level - p.level) if p.per_slot else p.dice
+
+
+def projectile_count(p: SpellProfile, *, slot_level: int, character_level: int) -> int:
+    """Darts, rays or beams: each one is its own attack or hit."""
+    if p.beams_at_upgrade:
+        return p.projectiles + _tier(character_level)
+    return p.projectiles + p.per_slot_projectiles * max(0, slot_level - p.level)
