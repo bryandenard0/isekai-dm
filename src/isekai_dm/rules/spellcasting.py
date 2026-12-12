@@ -7,6 +7,7 @@ from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.srd import Srd, SrdLookupError
+from isekai_dm.srd.spell_profiles import SpellProfile, spell_profile
 
 PACT_CLASSES = frozenset({"warlock"})
 
@@ -195,3 +196,13 @@ def change_prepared(srd: Srd, ch: Character, prepared: list[str], *, occasion: s
     if limit is not None and swaps > limit:
         raise SpellError(f"A {class_name} can replace only one spell at a time; you replaced {swaps}.")
     return replace(ch, prepared_spells=tuple(new))
+
+
+def cast_ritual(srd: Srd, ch: Character, spell: str) -> SpellProfile:
+    """Cast a prepared Ritual spell as a ritual: 10 minutes longer, no spell slot. Out of combat only."""
+    p = spell_profile(srd, spell)
+    if p.index not in ch.prepared_spells:
+        raise SpellError(f"{p.name} is not prepared, so it can't be cast as a ritual.")
+    if not p.ritual:
+        raise SpellError(f"{p.name} is not a ritual; it needs a spell slot.")
+    return p

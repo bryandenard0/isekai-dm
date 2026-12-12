@@ -25,6 +25,7 @@ class TargetOutcome:
     notes: tuple[str, ...]
     attack_roll: RollResult | None = None
     attack_bonus: int = 0
+    target_ac: int | None = None
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             if hit:
                 dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
                 report = apply_hit(target, [(max(0, dmg.total), damage_type)], critical=critical, nonlethal=nonlethal)
-            outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), ctx.reasons, d20, bonus))
+            outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), ctx.reasons, d20, bonus,
+                                          target.ac))
     elif p.kind == "save":
         dc = spell_save_dc(srd, ch)
         if p.dice:
