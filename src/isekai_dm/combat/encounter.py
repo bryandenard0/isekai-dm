@@ -89,6 +89,7 @@ class Encounter(ClassFeatures):
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
         self._had_turn: set[str] = set()  # combatants whose turn has started at least once
+        self._melee_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical)
         self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
         self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
         self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
@@ -116,6 +117,7 @@ class Encounter(ClassFeatures):
         self._slot_spent.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
+        self._melee_hits.clear()
         for sapped_id, sapper in list(self.saps.items()):  # Sap lasts until the start of the sapper's next turn
             if sapper == c.id:
                 self.combatants[sapped_id].effects.discard("sapped")
@@ -151,6 +153,7 @@ class Encounter(ClassFeatures):
         self._slot_spent.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
+        self._melee_hits.clear()
         self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
@@ -273,6 +276,8 @@ class Encounter(ClassFeatures):
                 self._once_per_turn.add((attacker.id, key))
         if attacker.kind == "character":
             result = self._weapon_mastery(srd, attacker, target, result)
+            if result.hit and not ranged:
+                self._melee_hits[attacker.id] = (target.id, result.critical)
             if attack_action:
                 self._turn_attacks.setdefault(attacker.id, []).append((target.id, result.weapon_index, result.hit))
         if result.damage is not None:
