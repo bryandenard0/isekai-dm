@@ -93,7 +93,7 @@ def test_typo_does_not_spend_action(srd, kaito):
 
 # --- 5. Attacking ends Hide ---------------------------------------------------------------------
 def test_attacking_reveals_a_hidden_attacker(srd, kaito):
-    enc = Encounter([from_character(srd, kaito), monster(srd, "goblin-warrior")], FixedRng([14, 10, 13, 15, 3, 2]))
+    enc = Encounter([from_character(srd, kaito), monster(srd, "goblin-warrior")], FixedRng([14, 10, 13, 15, 3, 2, 4]))  # + Sneak Attack 1d6
     enc.start_turn()
     enc.hide(srd, concealed=True)
     enc.turns["Kaito"].action = True                       # e.g. Cunning Action later; isolate the rule

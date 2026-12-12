@@ -7,11 +7,18 @@ from dataclasses import replace
 
 from isekai_dm.combat.combatant import from_character, from_monster
 from isekai_dm.combat.encounter import Encounter
-from isekai_dm.present.combat_explain import explain_context, explain_damage, explain_initiative
+from isekai_dm.present.combat_explain import (
+    explain_attack_line,
+    explain_context,
+    explain_damage,
+    explain_initiative,
+)
 from isekai_dm.present.explain import explain_attack, explain_save
 from isekai_dm.present.spell_explain import explain_spell, render_slots
 from isekai_dm.present.status import render_status
 from isekai_dm.rules.character import build_character
+from isekai_dm.rules.features import choose_class_options
+from isekai_dm.rules.levelup import level_up, level_up_summary
 from isekai_dm.rules.resolve import saving_throw, weapon_attack
 from isekai_dm.rules.spellcasting import choose_spells, slots_left
 from isekai_dm.srd import load_srd
@@ -169,6 +176,105 @@ def _spells(seed: int) -> None:
           "\n💤 The party is knocked out." if winner == "enemy" else "\n⏳ The fight goes on...")
 
 
+def _martial_party(srd):
+    goro = build_character(
+        srd, name="Goro", class_name="Barbarian", species_name="Orc", background_name="Soldier",
+        scores={"str": 15, "dex": 13, "con": 14, "int": 8, "wis": 12, "cha": 10},
+        background_increase={"str": 2, "con": 1}, class_skills=["Perception", "Survival"],
+        weapons=("Nodachi", "Handaxe"),
+    )
+    mira = build_character(
+        srd, name="Mira", class_name="Fighter", species_name="Dwarf", background_name="Soldier",
+        scores={"str": 15, "dex": 13, "con": 14, "int": 8, "wis": 12, "cha": 10},
+        background_increase={"str": 2, "con": 1}, class_skills=["Perception", "Survival"],
+        armor="chain-mail", shield=True, weapons=("Katana",),
+    )
+    kaito = build_character(
+        srd, name="Kaito", class_name="Rogue", species_name="Human", background_name="Criminal",
+        scores={"str": 10, "dex": 15, "con": 14, "int": 12, "wis": 13, "cha": 8},
+        background_increase={"dex": 1, "con": 1, "int": 1},
+        class_skills=["Acrobatics", "Deception", "Insight", "Perception"],
+        armor="leather-armor", weapons=("Kunai", "Shortsword"),
+    )
+    goro = choose_class_options(srd, goro, weapon_masteries=["Nodachi", "Handaxe"])
+    mira = choose_class_options(srd, mira, fighting_style="Defense", weapon_masteries=["Katana", "greatsword", "longbow"])
+    kaito = choose_class_options(srd, kaito, expertise=["Stealth", "Perception"], weapon_masteries=["Kunai", "shortbow"])
+    plans = {"Goro": {"subclass": "Path of the Berserker", "skill": "Nature"},
+             "Mira": {"subclass": "Champion"}, "Kaito": {"subclass": "Thief"}}
+    party = []
+    for ch in (goro, mira, kaito):
+        for level in (2, 3):
+            before, ch = ch, level_up(srd, ch, **(plans[ch.name] if level == 3 else {}))
+            for line in level_up_summary(srd, before, ch):
+                print(f"⬆️ {ch.name}: {line}")
+        party.append(ch)
+    return party
+
+
+def _classes(seed: int) -> None:
+    srd = load_srd()
+    rng = random.Random(seed)
+    print("📜 Goro, Mira and Kaito train for the tournament and reach level 3.")
+    party = [from_character(srd, ch, protected=True) for ch in _martial_party(srd)]
+    goblins = [from_monster(srd, "goblin-warrior", combatant_id=f"goblin-{i}") for i in (1, 2, 3, 4)]
+    names = {c.id: c.name for c in party} | {g.id: f"Goblin {g.id[-1]}" for g in goblins}
+    enc = Encounter(party + goblins, rng)
+    print("\n⚔️ Four goblin warriors charge out of the reeds! Roll for Initiative.")
+    print(explain_initiative(enc, names))
+
+    def strike(attacker_id, weapon, **kwargs):
+        foes = [c for c in enc.combatants.values() if c.side == "enemy" and c.conscious]
+        if not foes:
+            return
+        target = foes[0]
+        a = enc.attack(srd, target.id, weapon, within_5ft=True, ranged=False, **kwargs)
+        print(f"{names[attacker_id]} attacks {names[target.id]} with {a.name}.")
+        print(explain_attack_line(a, names, target.ac))
+        if a.damage:
+            print(explain_damage(a.damage, names[target.id], kind=target.kind))
+
+    while enc.round <= 8 and not enc.is_over():
+        actor = enc.actor
+        for note in enc.start_turn():
+            print(note)
+        if not actor.conscious:
+            enc.end_turn()
+            continue
+        print(f"\nRound {enc.round} · {names[actor.id]}'s turn.")
+        allies_up = any(c.conscious for c in party if c.id != actor.id)
+        if actor.id == "Goro":
+            if "rage" not in actor.effects and not enc.rage_added.get("Goro"):
+                for line in enc.rage(srd):
+                    print(line)
+            strike("Goro", "Nodachi", reckless=True)
+        elif actor.id == "Mira":
+            if actor.hp < actor.max_hp // 2 and enc.turns["Mira"].bonus_action:
+                from isekai_dm.rules.features import uses_left
+                if uses_left(srd, actor.character).get("second-wind"):
+                    print(enc.second_wind(srd))
+            strike("Mira", "Katana")
+            if enc.round == 1 and not enc.is_over():
+                print(enc.action_surge(srd))
+                strike("Mira", "Katana")
+        elif actor.id == "Kaito":
+            print(enc.steady_aim())
+            strike("Kaito", "Kunai", ally_adjacent=allies_up)
+        else:
+            up = [c for c in party if c.conscious]
+            target = up[int(actor.id[-1]) % len(up)]
+            a = enc.attack(srd, target.id, "Scimitar", within_5ft=True, ranged=False)
+            print(f"{names[actor.id]} attacks {names[target.id]} with Scimitar.")
+            print(explain_attack_line(a, names, target.ac))
+            if a.damage:
+                print(explain_damage(a.damage, names[target.id], kind=target.kind))
+        enc.end_turn()
+        for note in enc.end_turn_notes:
+            print(note)
+    winner = enc.is_over()
+    print("\n🏆 The party wins!" if winner == "party" else
+          "\n💤 The party is knocked out." if winner == "enemy" else "\n⏳ The fight goes on...")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="isekai-dm", description="Isekai DM rules core.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -178,6 +284,8 @@ def main(argv: list[str] | None = None) -> int:
     fight.add_argument("--seed", type=int, default=3, help="Random seed, for a repeatable fight.")
     spells = sub.add_parser("spells", help="Mira, Rin (Wizard) and Sora (Cleric) fight three goblins with spells.")
     spells.add_argument("--seed", type=int, default=8, help="Random seed, for a repeatable fight.")
+    classes = sub.add_parser("classes", help="Goro, Mira and Kaito level up to 3 and use their class features.")
+    classes.add_argument("--seed", type=int, default=4, help="Random seed, for a repeatable fight.")
     args = parser.parse_args(argv)
     if args.command == "demo":
         _demo(args.seed)
@@ -185,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
         _fight(args.seed)
     elif args.command == "spells":
         _spells(args.seed)
+    elif args.command == "classes":
+        _classes(args.seed)
     return 0
 
 

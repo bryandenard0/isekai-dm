@@ -60,6 +60,9 @@ class Srd:
         self._levels = table("class level", "Levels")
         self._monsters = table("monster", "Monsters")
         self._spells = table("spell", "Spells")
+        self._subclasses = table("subclass", "Subclasses")
+        self._features = table("feature", "Features")
+        self._feats = table("feat", "Feats")
 
     def cls(self, name: str) -> dict:
         return self._classes.get(name)
@@ -90,6 +93,21 @@ class Srd:
 
     def spells(self) -> list[dict]:
         return list(self._spells.records)
+
+    def levels(self) -> list[dict]:
+        return list(self._levels.records)
+
+    def subclass(self, name: str) -> dict:
+        return self._subclasses.get(name)
+
+    def subclasses(self) -> list[dict]:
+        return list(self._subclasses.records)
+
+    def feature(self, name: str) -> dict:
+        return self._features.get(name)
+
+    def feat(self, name: str) -> dict:
+        return self._feats.get(name)
 
     def level(self, class_index: str, level: int) -> dict:
         return self._levels.get(f"{self.cls(class_index)['index']}-{level}")

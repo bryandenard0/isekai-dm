@@ -55,3 +55,15 @@ def explain_death_save(r: DeathSaveResult, name: str) -> str:
 
 def explain_initiative(enc, names: dict[str, str]) -> str:
     return "\n".join(f"{i}. {names.get(cid, cid)} ({enc.initiative[cid]})" for i, cid in enumerate(enc.order, 1))
+
+
+def explain_attack_line(a, names: dict[str, str], target_ac: int) -> str:
+    """'→ 15 + 5 = 20 vs AC 15. Hit!', then a line per extra damage from features, then the notes."""
+    lines = [f"📘 {reason}" for reason in a.context.reasons]
+    sign = "+" if a.attack_bonus >= 0 else "-"
+    verdict = "Critical hit!" if a.critical else ("Hit!" if a.hit else "Miss.")
+    lines.append(f"→ {a.roll.total} {sign} {abs(a.attack_bonus)} = {a.roll.total + a.attack_bonus} "
+                 f"vs AC {target_ac}. {verdict}")
+    lines += [f"   + {label}: {amount} {kind}" for label, amount, kind in a.extra]
+    lines += list(a.notes)
+    return "\n".join(lines)

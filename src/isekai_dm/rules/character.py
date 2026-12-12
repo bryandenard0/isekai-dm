@@ -11,6 +11,7 @@ from isekai_dm.srd import Srd, SrdLookupError
 _SKILL_PREFIX = "skill-"
 _SAVE_PREFIX = "saving-throw-"
 _SPELL_LISTS = ("cantrips", "prepared_spells", "spellbook")
+_SETS = ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies", "expertise")
 
 
 @dataclass
@@ -39,12 +40,18 @@ class Character:
     prepared_spells: tuple[str, ...] = ()
     spellbook: tuple[str, ...] = ()
     slots_expended: dict[int, int] = field(default_factory=dict)
+    subclass: str | None = None
+    fighting_style: str | None = None
+    expertise: frozenset[str] = frozenset()
+    weapon_masteries: tuple[str, ...] = ()
+    hunters_prey: str | None = None
+    resources_spent: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        for key in ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies"):
+        for key in _SETS:
             d[key] = sorted(d[key])
-        for key in ("weapons", *_SPELL_LISTS):
+        for key in ("weapons", "weapon_masteries", *_SPELL_LISTS):
             d[key] = list(d[key])
         d["slots_expended"] = {str(k): v for k, v in d["slots_expended"].items()}
         return d
@@ -52,9 +59,11 @@ class Character:
     @classmethod
     def from_dict(cls, d: dict) -> Character:
         d = dict(d)
-        for key in ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies"):
-            d[key] = frozenset(d[key])
+        for key in _SETS:
+            d[key] = frozenset(d.get(key, ()))
         d["weapons"] = tuple(d["weapons"])
+        d["weapon_masteries"] = tuple(d.get("weapon_masteries", ()))
+        d["resources_spent"] = dict(d.get("resources_spent", {}))
         for key in _SPELL_LISTS:
             d[key] = tuple(d.get(key, ()))
         d["slots_expended"] = {int(k): v for k, v in d.get("slots_expended", {}).items()}

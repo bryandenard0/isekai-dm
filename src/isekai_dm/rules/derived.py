@@ -10,6 +10,10 @@ def armor_class(srd: Srd, ch: Character) -> int:
     dex = modifier(ch.ability_scores["dex"])
     if ch.armor is None:
         ac = 10 + dex
+        if ch.class_index == "barbarian":  # Unarmored Defense; a Shield still adds
+            ac = max(ac, 10 + dex + modifier(ch.ability_scores["con"]))
+        elif ch.class_index == "monk" and not ch.shield:  # Unarmored Defense, no Shield
+            ac = max(ac, 10 + dex + modifier(ch.ability_scores["wis"]))
     else:
         rule = srd.equipment(ch.armor)["armor_class"]
         if rule.get("dex_bonus"):
@@ -19,6 +23,8 @@ def armor_class(srd: Srd, ch: Character) -> int:
             ac = rule["base"]
     if ch.shield:
         ac += srd.equipment("shield")["armor_class"]["base"]
+    if ch.fighting_style == "defense" and ch.armor is not None:
+        ac += 1
     return ac
 
 
@@ -35,7 +41,17 @@ def skill_bonus(srd: Srd, ch: Character, skill: str) -> int:
     bonus = modifier(ch.ability_scores[record["ability_score"]["index"]])
     if record["index"] in ch.skill_proficiencies:
         bonus += proficiency_bonus(ch.level)
+        if record["index"] in ch.expertise:
+            bonus += proficiency_bonus(ch.level)
     return bonus
+
+
+def speed(srd: Srd, ch: Character) -> int:
+    """Walking speed, with the Monk's Unarmored Movement (no armor and no Shield)."""
+    base = ch.speed
+    if ch.class_index == "monk" and ch.armor is None and not ch.shield:
+        base += (srd.level(ch.class_index, ch.level).get("class_specific") or {}).get("unarmored_movement_bonus", 0)
+    return base
 
 
 def passive_perception(srd: Srd, ch: Character) -> int:
