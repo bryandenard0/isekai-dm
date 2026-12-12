@@ -230,8 +230,8 @@ class Encounter(ClassFeatures):
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
                         add_ability_to_damage: bool = True, attack_action: bool = True) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
-        if attacker.id in self.rage_added and target.side != attacker.side:
-            self.rage_kept[attacker.id] = True  # an attack roll against an enemy extends the Rage
+        if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
+            self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
         helper = self.help_marks.get(target.id)
         help_from = None
         if helper and helper != attacker.id and self.combatants[helper].side == attacker.side:

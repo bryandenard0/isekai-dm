@@ -95,20 +95,26 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     return new
 
 
-def level_up_summary(srd: Srd, before: Character, after: Character) -> list[str]:
-    """Plain lines for a level-up: HP gained and the new features."""
-    class_name = srd.cls(after.class_index)["name"]
-    lines = [f"Level {after.level} {class_name}: +{after.max_hp - before.max_hp} HP ({after.max_hp})."]
-    new_features = sorted(feature_indexes(srd, after) - feature_indexes(srd, before))
+def _feature_names(srd: Srd, indexes) -> list[str]:
     names = []
-    for index in new_features:
+    for index in sorted(indexes):
         try:
-            names.append(srd.feature(index)["name"])
+            name = srd.feature(index)["name"]
         except SrdLookupError:
             continue
-    names = [n for n in names if not n.lower().endswith("subclass")]
-    if after.subclass and after.subclass != before.subclass:
-        lines.append(f"New: {srd.subclass(after.subclass)['name']} — {', '.join(names)}.")
-    elif names:
-        lines.append(f"New: {', '.join(names)}.")
+        if not name.lower().endswith("subclass"):  # the "choose a subclass" placeholder feature
+            names.append(name)
+    return names
+
+
+def level_up_summary(srd: Srd, before: Character, after: Character) -> list[str]:
+    """Plain lines for a level-up: HP gained, new class features, and new subclass features."""
+    class_name = srd.cls(after.class_index)["name"]
+    lines = [f"Level {after.level} {class_name}: +{after.max_hp - before.max_hp} HP ({after.max_hp})."]
+    class_new = _feature_names(srd, feature_indexes(srd, after, "class") - feature_indexes(srd, before, "class"))
+    sub_new = _feature_names(srd, feature_indexes(srd, after, "subclass") - feature_indexes(srd, before, "subclass"))
+    if class_new:
+        lines.append(f"New: {', '.join(class_new)}.")
+    if after.subclass and sub_new:
+        lines.append(f"New subclass: {srd.subclass(after.subclass)['name']} — {', '.join(sub_new)}.")
     return lines

@@ -108,7 +108,7 @@ def test_summary(srd, fighter1):
     m3 = level_up(srd, m2, subclass="Champion")
     lines = level_up_summary(srd, m2, m3)
     assert lines[0] == "Level 3 Fighter: +8 HP (28)."
-    assert "New: Champion — Improved Critical, Remarkable Athlete." in lines
+    assert "New subclass: Champion — Improved Critical, Remarkable Athlete." in lines
 
 
 def test_cast_always_prepared(srd, ranger1):

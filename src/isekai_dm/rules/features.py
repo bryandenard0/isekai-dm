@@ -40,14 +40,15 @@ def class_specific(srd: Srd, ch: Character) -> dict:
     return srd.level(ch.class_index, ch.level).get("class_specific") or {}
 
 
-def feature_indexes(srd: Srd, ch: Character) -> frozenset[str]:
-    """Class features at levels up to the character's, plus their subclass's."""
+def feature_indexes(srd: Srd, ch: Character, part: str = "all") -> frozenset[str]:
+    """Class features at levels up to the character's, plus their subclass's.
+    `part`: "all", "class" (class features only) or "subclass" (subclass features only)."""
     out: set[str] = set()
     for row in srd.levels():
         if row.get("class", {}).get("index") != ch.class_index or row["level"] > ch.level:
             continue
         sub = (row.get("subclass") or {}).get("index")
-        if sub is None or sub == ch.subclass:
+        if (sub is None and part != "subclass") or (sub is not None and sub == ch.subclass and part != "class"):
             out.update(f["index"] for f in row.get("features", []))
     return frozenset(out)
 
@@ -142,7 +143,11 @@ def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_m
 
 def choose_class_options(srd: Srd, ch: Character, *, expertise=(), weapon_masteries=(),
                          fighting_style: str | None = None) -> Character:
-    """The level-1 class choices, made at character creation. Raises CreationError."""
+    """The level-1 class choices, made once at character creation. Raises CreationError."""
+    if ch.level != 1:
+        raise CreationError("Class options are chosen at level 1; later choices come with level_up.")
+    if ch.expertise or ch.weapon_masteries or ch.fighting_style:
+        raise CreationError(f"{ch.name}'s class options are already chosen.")
     return apply_choices(srd, ch, 1, expertise=expertise, weapon_masteries=weapon_masteries,
                          fighting_style=fighting_style)
 

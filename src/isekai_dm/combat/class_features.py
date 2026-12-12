@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.attack import AttackMods, CombatAttack
+from isekai_dm.combat.attack import AttackMods, CombatAttack, require_can_act
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.hp import apply_hit, heal
@@ -60,7 +60,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     if "rage" in attacker.effects and strength:
         bonus = class_specific(srd, ch).get("rage_damage_bonus", 0)
         flat_damage.append(("Rage", bonus))
-        if ("berserker-frenzy" in f and "reckless" in attacker.effects
+        if ("berserker-frenzy" in f and "reckless" in attacker.effects and attacker.id == enc.current
                 and (attacker.id, "frenzy") not in enc._once_per_turn):
             extra_damage.append(("Frenzy", f"{bonus}d6"))
     if ch is not None and ch.fighting_style == "archery" and not _is_melee(record):
@@ -106,6 +106,9 @@ class ClassFeatures:
 
     def action_surge(self: Encounter, srd: Srd) -> str:
         c = self._feature_user("fighter-action-surge", "Action Surge")
+        require_can_act(c)
+        if self.turns[c.id].action:
+            raise ActionError("Use your Action first; Action Surge gives you one more.")
         self._once(c, "action-surge", "Action Surge")
         self._need_uses(srd, c, "action-surge")
         c.character = spend(srd, c.character, "action-surge")
@@ -207,8 +210,8 @@ class ClassFeatures:
             else:
                 add_condition(target, "prone")
                 notes.append(f"Topple: {t} {shown} and falls Prone.")
-            if attacker.id in self.rage_added:
-                self.rage_kept[attacker.id] = True  # forcing a save extends the Rage
+            if attacker.id in self.rage_added and attacker.id == self.current and target.side != attacker.side:
+                self.rage_kept[attacker.id] = True  # forcing an enemy to save on your turn extends the Rage
         elif mastery == "graze" and not result.hit and result.ability_mod > 0:
             kind = record["damage"]["damage_type"]["index"]
             report = apply_hit(target, [(result.ability_mod, kind)], nonlethal=self.nonlethal)
@@ -252,6 +255,9 @@ class ClassFeatures:
             raise ActionError("An off-hand attack needs an earlier attack this turn with a Light weapon.")
         if not light_before - {index}:
             raise ActionError("The off-hand attack needs a different Light weapon from the first one.")
+        if (attacker.id, "light-extra") in self._once_per_turn:
+            raise ActionError("The Light property gives only one extra attack per turn.")
+        require_can_act(attacker)
         ch = attacker.character
         nick = (ch is not None and (attacker.id, "nick") not in self._once_per_turn
                 and any(w in ch.weapon_masteries and mastery_of_index(srd, w) == "nick" for w in light_before | {index}))
@@ -259,6 +265,7 @@ class ClassFeatures:
             self._once_per_turn.add((attacker.id, "nick"))
         else:
             self.use("bonus_action")
+        self._once_per_turn.add((attacker.id, "light-extra"))
         add_mod = ch is not None and ch.fighting_style == "two-weapon-fighting"
         return self._resolve_attack(srd, attacker, target, weapon, within_5ft=within_5ft, ranged=ranged,
                                     add_ability_to_damage=add_mod, attack_action=False)
