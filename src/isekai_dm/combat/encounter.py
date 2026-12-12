@@ -374,6 +374,14 @@ class Encounter(ClassFeatures):
                     raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
                 if caster.id in self._slot_spent:
                     raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
+        if p.index == "divine-smite":
+            raise SpellError("Divine Smite lands right after a melee hit: use smite() instead of cast().")
+        if p.index == "hunters-mark":
+            if len(targets) != 1:
+                raise SpellError("Hunter's Mark marks one creature; name exactly one.")
+            marked = self._get(targets[0])
+            if marked.dead or marked.hp == 0:
+                raise SpellError(f"{marked.name} is already down; mark another creature.")
         if p.casting == "long":
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):

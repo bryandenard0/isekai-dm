@@ -49,6 +49,8 @@ class RangerFeatures:
         if marked.hp > 0 and not marked.dead:
             raise ActionError(f"The mark moves only after {marked.name} drops to 0 Hit Points.")
         target = self._get(target_id)
+        if target.dead or target.hp == 0:
+            raise ActionError(f"{target.name} is already down; move the mark to a creature still standing.")
         require_can_act(c)
         self.use("bonus_action")
         notes = [f"🎯 {c.name} moves Hunter's Mark to {target.name}."] + self._place_mark(srd, c, target)

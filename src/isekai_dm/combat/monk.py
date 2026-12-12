@@ -51,10 +51,13 @@ def martial_arts_dice(srd: Srd, c: Combatant, weapon_index: str) -> str | None:
 class MonkFeatures:
     """Monk actions, mixed into Encounter (through ClassFeatures)."""
 
-    def _martial_artist(self: Encounter) -> Combatant:
+    def _martial_artist(self: Encounter, srd: Srd) -> Combatant:
         c = self._get(self.current)
         if not martial_arts_applies(c):
             raise ActionError(f"{c.name} can't use Martial Arts now (it needs a Monk with no armor or Shield).")
+        used = {w for _, w, _ in self._turn_attacks.get(c.id, []) if w}
+        if any(not is_monk_weapon(srd.equipment(w)) for w in used):
+            raise ActionError(f"{c.name} can't use Martial Arts after attacking with a non-Monk weapon this turn.")
         return c
 
     def _deflect_ready(self: Encounter, srd: Srd, target: Combatant, redirect_to: str | None, *, melee: bool):
@@ -65,12 +68,16 @@ class MonkFeatures:
             raise ActionError(f"{target.name} has already used their reaction.")
         require_can_act(target)
         if redirect_to is not None:
-            self._get(redirect_to)
+            foe = self._get(redirect_to)
+            if foe.id == target.id:
+                raise ActionError(f"{target.name} can't redirect the blow at herself.")
+            if foe.dead or foe.hp == 0:
+                raise ActionError(f"{foe.name} is already down; choose another creature to redirect at.")
         return deflect_hook(self, srd, target, redirect_to=redirect_to, melee=melee)
 
     def bonus_unarmed_strike(self: Encounter, srd: Srd, target_id: str) -> CombatAttack:
         """Martial Arts: an Unarmed Strike as a Bonus Action."""
-        c = self._martial_artist()
+        c = self._martial_artist(srd)
         target = self._get(target_id)
         require_can_act(c)
         self.use("bonus_action")
@@ -97,6 +104,8 @@ class MonkFeatures:
             if technique not in OPEN_HAND_TECHNIQUES:
                 raise ActionError("Choose an Open Hand Technique: addle, push or topple.")
         foes = [self._get(t) for t in targets]
+        if all(f.dead or f.hp == 0 for f in foes):
+            raise ActionError("Every target of the Flurry of Blows is already down.")
         self.use("bonus_action")
         c.character = spend(srd, c.character, "focus")
         results = []
