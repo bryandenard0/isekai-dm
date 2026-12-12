@@ -12,7 +12,7 @@ from isekai_dm.combat.attack import (
     require_can_act,
 )
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
-from isekai_dm.combat.combatant import Combatant, combatant_save
+from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.spells import SpellResult, resolve_spell
@@ -63,6 +63,15 @@ CONCENTRATION_DC_MIN = 10
 CONCENTRATION_DC_MAX = 30
 
 
+def _chain(first, second):
+    """Run two damage hooks in order."""
+    def both(parts):
+        parts, a = first(parts)
+        parts, b = second(parts)
+        return parts, a + b
+    return both
+
+
 class Encounter(ClassFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
@@ -100,6 +109,7 @@ class Encounter(ClassFeatures):
         self.end_turn_notes: list[str] = []
         self.timed_effects: list[dict] = []
         self.rage_added: dict[str, frozenset[str]] = {}   # resistances each Rage added (removed when it ends)
+        self.inspiration: dict[str, tuple[str, str]] = {}  # holder -> (Bard id, Bardic Inspiration die)
         self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
@@ -219,7 +229,8 @@ class Encounter(ClassFeatures):
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
                ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
-               redirect_to: str | None = None, sacred_weapon: bool = False) -> CombatAttack:
+               redirect_to: str | None = None, sacred_weapon: bool = False,
+               cutting_words: tuple[str, str] | None = None) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
@@ -235,6 +246,15 @@ class Encounter(ClassFeatures):
         hook = None
         if deflect:
             hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
+        cw_notes: list[str] = []
+        attack_hook = None
+        if cutting_words is not None:
+            bard = self._cutting_words_ready(srd, *cutting_words)
+            if bard.id == attacker.id:
+                raise ActionError("Cutting Words answers someone else's attack, not your own.")
+            attack_hook, cw_damage = self._cutting_words(srd, bard, cutting_words[1], cw_notes)
+            if cw_damage is not None:
+                hook = cw_damage if hook is None else _chain(cw_damage, hook)
         if reaction and "addled" in attacker.effects:
             raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
         self.use("reaction" if reaction else "action", attacker.id)
@@ -244,13 +264,14 @@ class Encounter(ClassFeatures):
         sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
         result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
-                                      attack_action=not reaction, damage_hook=hook)
-        return replace(result, notes=(sacred_note, *result.notes)) if sacred_note else result
+                                      attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook)
+        lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
+        return replace(result, notes=lead + result.notes) if lead else result
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
                         add_ability_to_damage: bool = True, attack_action: bool = True,
-                        damage_hook=None) -> CombatAttack:
+                        damage_hook=None, attack_hook=None) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
@@ -260,16 +281,20 @@ class Encounter(ClassFeatures):
             help_from = self.combatants[helper].name
             del self.help_marks[target.id]
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
-                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook}
+                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook,
+                  "attack_hook": attack_hook}
         if attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
             if not add_ability_to_damage:
                 mods = replace(mods, add_ability_to_damage=False)
+            mods = replace(mods, rescue_die=self._held_die(attacker.id))
             result = character_attack(srd, attacker, target, weapon_or_action, two_handed=two_handed, mods=mods,
                                       **kwargs)
         else:
             result = monster_attack(srd, attacker, target, weapon_or_action, **kwargs)
+        if result.rescue_used:
+            result = replace(result, notes=(*result.notes, self._rescue_note(attacker, result.rescue)))
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
             remove_condition(attacker, "invisible")
             del self.hide_totals[attacker.id]
@@ -297,8 +322,11 @@ class Encounter(ClassFeatures):
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if c.character is not None:
-            return ability_check(srd, c.character, ability, skill=skill, dc=dc, rng=self.rng, mode=mode,
-                                 extra_parts=extra)
+            result = ability_check(srd, c.character, ability, skill=skill, dc=dc, rng=self.rng, mode=mode,
+                                   extra_parts=extra, rescue_die=self._held_die(c.id))
+            if any(label == "Bardic Inspiration" for label, _ in result.parts):
+                del self.inspiration[c.id]
+            return result
         record = srd.monster(c.monster_index)
         listed = {p["proficiency"]["index"]: p["value"] for p in record.get("proficiencies", [])}
         mod = modifier(c.ability_scores[ability])
@@ -310,6 +338,15 @@ class Encounter(ClassFeatures):
         bonus = sum(v for _, v in parts)
         total = d20.total + bonus
         return CheckResult("check", ability, skill, dc, d20, bonus, total, total >= dc, tuple(parts))
+
+    def save(self, srd: Srd, combatant_id: str, ability: str, dc: int) -> SaveResult:
+        """A saving throw the DM calls for (a trap, a hazard); a held Bardic Inspiration die helps on a failure."""
+        c = self._get(combatant_id)
+        result = combatant_save(c, ability, dc, self.rng, dodging=self.turns[c.id].dodging,
+                                rescue_die=self._held_die(c.id))
+        if result.rescue:
+            del self.inspiration[c.id]
+        return result
 
     def hide(self, srd: Srd, *, concealed: bool, bonus: bool = False) -> CheckResult:
         if not concealed:

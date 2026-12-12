@@ -113,9 +113,11 @@ class SaveResult:
     success: bool
     auto_fail: bool
     reasons: tuple[str, ...]
+    rescue: int = 0  # Bardic Inspiration added after a failure
 
 
-def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False) -> SaveResult:
+def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False,
+                   rescue_die: str | None = None) -> SaveResult:
     """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty."""
     from isekai_dm.combat.conditions import d20_penalty, save_context  # conditions imports this module
 
@@ -125,4 +127,9 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
         return SaveResult(c.id, ability, dc, None, 0, False, True, ctx.reasons)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     total = d20.total + c.save_bonuses[ability] + d20_penalty(c)
-    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, ctx.reasons)
+    rescue = 0
+    if total < dc and rescue_die:  # Bardic Inspiration after a failed save
+        from isekai_dm.rules.resolve import rescue_roll
+        rescue = rescue_roll(rescue_die, rng)
+        total += rescue
+    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, ctx.reasons, rescue)

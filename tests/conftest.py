@@ -182,3 +182,14 @@ WIZ_BOOK = ["Magic Missile", "Burning Hands", "Shield", "Sleep", "Detect Magic",
 def wizard1(srd, rin):
     return choose_spells(srd, rin, cantrips=["Fire Bolt", "Light", "Mage Hand"],
                          prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep"], spellbook=WIZ_BOOK)
+
+
+BARD_6 = ["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray", "Thunderwave", "Hold Person"]
+
+
+@pytest.fixture
+def mei3(srd, mei1):
+    b2 = level_up(srd, mei1, expertise=["Performance", "Persuasion"],
+                  prepared=["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray", "Thunderwave"])
+    return level_up(srd, b2, subclass="College of Lore", bonus_skills=["Arcana", "History", "Nature"],
+                    prepared=BARD_6)
