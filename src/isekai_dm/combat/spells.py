@@ -104,6 +104,10 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             if target.dead:
                 outcomes.append(TargetOutcome(target.id, None, False, None, None, 0, (), (f"{target.name} is dead.",)))
                 continue
+            if target.hp >= target.max_hp:
+                outcomes.append(TargetOutcome(target.id, None, False, None, None, 0, (),
+                                              (f"{target.name} is already at full HP.",)))
+                continue
             outcomes.append(TargetOutcome(target.id, None, False, None, None, heal(target, shared.total), (), ()))
     elif p.kind == "auto_damage":
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
@@ -111,6 +115,5 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             dmg = _damage_roll(srd, caster, p, slot, rng)
             report = apply_hit(target, [(max(0, dmg.total), damage_type)], nonlethal=nonlethal)
             outcomes.append(TargetOutcome(target.id, True, False, None, report, 0, (), ()))
-    else:  # utility and rider spells: the DM narrates from the rules text
-        notes.append(p.rules_text)
+    notes.append(p.rules_text)  # the DM narrates whatever the engine doesn't apply
     return outcomes, shared, notes, dc

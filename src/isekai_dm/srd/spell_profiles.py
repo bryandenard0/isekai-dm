@@ -24,6 +24,11 @@ _DAMAGE_PLUS_MOD = re.compile(rf"takes ([A-Z][a-z]+) damage equal to ({_DICE}) p
 _CANTRIP = re.compile(r"Cantrip Upgrade\. The damage increases by (\d+d\d+)")
 _CONDITION = re.compile(r"saving throw or ha(?:ve|s) the ([A-Z][a-z]+) condition")
 _REPEAT = re.compile(r"end of each of its turns[^.]*repeats the save")
+_UP_TO = re.compile(r"[Uu]p to (two|three|four|five|six|seven|eight|nine|ten) creatures")
+_AREA = re.compile(r"[Ee]ach (?:creature|Humanoid)|any number of creatures|creatures of your choice"
+                   r"|\b(?:Cube|Sphere|Cylinder|Cone|Line|Emanation)\b|-foot square|-foot-radius")
+_MORE_TARGETS = re.compile(r"(?:target|affect) one additional (?:creature|Humanoid|Beast|target) for each")
+_NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,9 @@ class SpellProfile:
     projectiles: int = 1
     per_slot_projectiles: int = 0
     beams_at_upgrade: bool = False   # Eldritch Blast: one more beam at 5, 11 and 17 instead of more dice
+    max_targets: int | None = 1      # creatures one casting can affect; None = an area or any number
+    per_slot_targets: int = 0        # extra targets per slot level above `level` (Hold Person, Bless)
+    ends_next_turn: bool = False     # its conditions last "until the end of your next turn"
 
 
 OVERRIDES: dict[str, dict] = {
@@ -93,6 +101,22 @@ def _casting(casting_time: str) -> str:
     return "long"
 
 
+def _first_save(description: str) -> re.Match | None:
+    """The spell's own saving throw, skipping buffs like "Advantage on Dexterity saving throws"."""
+    for m in _SAVE.finditer(description):
+        sentence = description[description.rfind(".", 0, m.start()) + 1: m.start()]
+        if not re.search(r"[Aa]dvantage on", sentence):
+            return m
+    return None
+
+
+def _max_targets(description: str) -> int | None:
+    up_to = _UP_TO.search(description)
+    if up_to:
+        return _NUMBERS[up_to.group(1)]
+    return None if _AREA.search(description) else 1
+
+
 def _compact(dice: str) -> str:
     return re.sub(r"\s+", "", dice)
 
@@ -115,7 +139,7 @@ def _parse(record: dict) -> SpellProfile:
     plus_mod = _DAMAGE_PLUS_MOD.search(description)
     if dice is None and plus_mod:
         dice, damage_type, add_mod = _compact(plus_mod.group(2)), plus_mod.group(1).lower(), True
-    save = _SAVE.search(description)
+    save = _first_save(description)
     heal = _HEAL.search(description)
     if record.get("attack_type"):
         kind = "attack"
@@ -145,6 +169,9 @@ def _parse(record: dict) -> SpellProfile:
         conditions_on_fail=tuple(c.lower() for c in _CONDITION.findall(description)) if kind == "save" else (),
         repeat_save=kind == "save" and bool(_REPEAT.search(description)),
         rules_text=text,
+        max_targets=_max_targets(description),
+        per_slot_targets=1 if _MORE_TARGETS.search(text) else 0,
+        ends_next_turn="until the end of your next turn" in description,
     )
 
 

@@ -42,7 +42,7 @@ def _failure_effects(o: TargetOutcome) -> str:
     if o.damage is not None:
         parts.append(f"{_damage_words(o.damage.taken, o.damage.damage_type)}.")
     parts += [f"{c.title()}." for c in o.conditions]
-    return " ".join(parts) or "No effect."
+    return " ".join(parts) or "the spell takes effect (see below)."
 
 
 def _save_line(o: TargetOutcome, name: str, half: bool) -> str:
@@ -73,11 +73,23 @@ def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
         elif o.save is not None:
             lines.append(_save_line(o, name, r.spell.half_on_success))
         elif r.spell.kind == "heal":
-            lines.append(f"→ {name} is dead." if o.notes else f"→ {name} regains {o.healed} HP.")
+            if o.notes and "dead" in o.notes[0]:
+                lines.append(f"→ {name} is dead.")
+            elif o.notes:
+                lines.append(f"→ {name} is already at full HP.")
+            else:
+                lines.append(f"→ {name} regains {o.healed} HP.")
         elif o.damage is not None:
             lines.append(f"→ {name}: hit for {_damage_words(o.damage.taken, o.damage.damage_type)}.{_fate(o, name)}")
+    p = r.spell
+    show_text = p.kind in ("utility", "rider") or p.level > 0 or (p.kind == "save" and not p.dice
+                                                                 and not p.conditions_on_fail)
     for note in r.notes:
-        lines.append(f"📜 {note}" if note == r.spell.rules_text else note)
+        if note == p.rules_text:
+            if show_text:
+                lines.append(f"📜 {note}")
+        else:
+            lines.append(note)
     return "\n".join(lines)
 
 

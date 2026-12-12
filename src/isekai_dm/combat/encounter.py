@@ -21,7 +21,7 @@ from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
 from isekai_dm.rules.spellcasting import SpellError, expend_slot, is_pact_caster, max_slots, slots_left
 from isekai_dm.srd import Srd
-from isekai_dm.srd.spell_profiles import spell_profile
+from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
 
 HIDE_DC = 15
 _KIND_WORDS = {"action": "action", "bonus_action": "bonus action", "reaction": "reaction"}
@@ -78,6 +78,7 @@ class Encounter:
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
         self.concentration: dict[str, Concentration] = {}
         self.end_turn_notes: list[str] = []
+        self.timed_effects: list[dict] = []  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
     def _get(self, combatant_id: str) -> Combatant:
@@ -110,7 +111,7 @@ class Encounter:
 
     def end_turn(self) -> str:
         self._slot_spent.clear()
-        self.end_turn_notes = self._repeat_saves(self.current)
+        self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
         for _ in range(len(self.order)):
             self._index += 1
             if self._index >= len(self.order):
@@ -261,11 +262,21 @@ class Encounter:
                 raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
         if p.casting == "long":
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
+        if len(set(targets)) != len(targets):
+            raise SpellError("A creature is listed twice; name each target once.")
         if p.kind in ("attack", "save", "heal", "auto_damage"):
             if not targets:
                 raise SpellError(f"{p.name} needs a target.")
-            if p.kind == "attack" and p.projectiles == 1 and len(targets) > 1:
-                raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
+            if p.kind in ("attack", "auto_damage"):
+                limit = projectile_count(p, slot_level=slot, character_level=ch.level)
+            elif p.max_targets is not None:
+                limit = p.max_targets + p.per_slot_targets * max(0, slot - p.level)
+            else:
+                limit = None
+            if limit is not None and len(targets) > limit:
+                if limit == 1:
+                    raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
+                raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
         kind = p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
@@ -290,6 +301,10 @@ class Encounter:
                 caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
                 p.save_ability, dc, p.repeat_save)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
+        if p.ends_next_turn and not p.concentration:
+            self.timed_effects += [{"caster": caster.id, "target": o.target_id, "condition": cond,
+                                    "armed": caster.id != self.current, "spell": p.name}
+                                   for o in outcomes for cond in o.conditions]
         for o in outcomes:
             if o.damage is not None:
                 notes += self.after_damage(o.target_id, o.damage)
@@ -324,6 +339,23 @@ class Encounter:
         notes = [f"{c.name} makes a Constitution save to keep concentrating on {conc.name}: {shown} vs DC {dc}."]
         if not save.success:
             notes += self.end_concentration(target_id)
+        return notes
+
+    def _expire_timed(self, combatant_id: str) -> list[str]:
+        """End conditions that last until the end of the caster's next turn."""
+        notes: list[str] = []
+        for effect in list(self.timed_effects):
+            if effect["caster"] != combatant_id:
+                continue
+            if not effect["armed"]:  # the casting turn itself is ending
+                effect["armed"] = True
+                continue
+            target = self.combatants[effect["target"]]
+            if effect["condition"] in target.conditions:
+                remove_condition(target, effect["condition"])
+                notes.append(f"{effect['spell']} wears off: {target.name} is no longer "
+                             f"{effect['condition'].title()}.")
+            self.timed_effects.remove(effect)
         return notes
 
     def _repeat_saves(self, combatant_id: str) -> list[str]:
