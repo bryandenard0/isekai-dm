@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from isekai_dm.combat import ActionError
+from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.reskins import resolve_weapon
@@ -186,23 +187,28 @@ def choose_class_options(srd: Srd, ch: Character, *, expertise=(), weapon_master
 class ResourceRule:
     key: str
     name: str
-    class_index: str
-    min_level: int
+    classes: dict[str, int]  # class -> first level that has it
     maximum: Callable[[dict, Character], int]  # (class_specific, character) -> max
     short_rest: str  # "one" | "all" | "none"
 
 
+def _cha_min_1(cs: dict, ch: Character) -> int:
+    return max(1, modifier(ch.ability_scores["cha"]))
+
+
 RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
-    ResourceRule("rage", "Rage", "barbarian", 1, lambda cs, ch: cs.get("rage_count", 0), "one"),
-    ResourceRule("second-wind", "Second Wind", "fighter", 1, lambda cs, ch: cs.get("second_wind_uses", 0), "one"),
-    ResourceRule("action-surge", "Action Surge", "fighter", 2, lambda cs, ch: 1, "all"),
-    ResourceRule("focus", "Focus Points", "monk", 2, lambda cs, ch: cs.get("focus_points", 0), "all"),
-    ResourceRule("uncanny-metabolism", "Uncanny Metabolism", "monk", 2, lambda cs, ch: 1, "none"),
-    ResourceRule("lay-on-hands", "Lay on Hands", "paladin", 1, lambda cs, ch: 5 * ch.level, "none"),
-    ResourceRule("paladins-smite", "Paladin's Smite", "paladin", 2, lambda cs, ch: 1, "none"),
-    ResourceRule("channel-divinity", "Channel Divinity", "paladin", 3,
+    ResourceRule("rage", "Rage", {"barbarian": 1}, lambda cs, ch: cs.get("rage_count", 0), "one"),
+    ResourceRule("second-wind", "Second Wind", {"fighter": 1}, lambda cs, ch: cs.get("second_wind_uses", 0), "one"),
+    ResourceRule("action-surge", "Action Surge", {"fighter": 2}, lambda cs, ch: 1, "all"),
+    ResourceRule("focus", "Focus Points", {"monk": 2}, lambda cs, ch: cs.get("focus_points", 0), "all"),
+    ResourceRule("uncanny-metabolism", "Uncanny Metabolism", {"monk": 2}, lambda cs, ch: 1, "none"),
+    ResourceRule("lay-on-hands", "Lay on Hands", {"paladin": 1}, lambda cs, ch: 5 * ch.level, "none"),
+    ResourceRule("paladins-smite", "Paladin's Smite", {"paladin": 2}, lambda cs, ch: 1, "none"),
+    ResourceRule("channel-divinity", "Channel Divinity", {"paladin": 3, "cleric": 2},
                  lambda cs, ch: cs.get("channel_divinity_charges", 0), "one"),
-    ResourceRule("favored-enemy", "Favored Enemy", "ranger", 1, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
+    ResourceRule("favored-enemy", "Favored Enemy", {"ranger": 1}, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
+    ResourceRule("bardic-inspiration", "Bardic Inspiration", {"bard": 1}, _cha_min_1, "none"),
+    ResourceRule("arcane-recovery", "Arcane Recovery", {"wizard": 1}, lambda cs, ch: 1, "none"),
 )}
 
 
@@ -210,7 +216,7 @@ def max_uses(srd: Srd, ch: Character) -> dict[str, int]:
     cs = class_specific(srd, ch)
     out = {}
     for rule in RESOURCES.values():
-        if rule.class_index == ch.class_index and ch.level >= rule.min_level:
+        if ch.class_index in rule.classes and ch.level >= rule.classes[ch.class_index]:
             out[rule.key] = rule.maximum(cs, ch)
     return out
 
