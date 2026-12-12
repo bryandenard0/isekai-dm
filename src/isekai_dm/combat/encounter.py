@@ -511,9 +511,11 @@ class Encounter(ClassFeatures):
         if report.taken - report.absorbed_by_temp <= 0:
             return rage_notes
         dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))
-        save = combatant_save(c, "con", dc, self.rng)
+        save = combatant_save(c, "con", dc, self.rng, rescue_die=self._held_die(c.id))
         shown = "automatic failure" if save.auto_fail else str(save.total)
         notes = [f"{c.name} makes a Constitution save to keep concentrating on {conc.name}: {shown} vs DC {dc}."]
+        if save.rescue:
+            notes.append(self._rescue_note(c, save.rescue))
         if not save.success:
             notes += self.end_concentration(target_id)
         return notes
@@ -545,8 +547,10 @@ class Encounter(ClassFeatures):
             for target_id, cond in list(conc.effects):
                 if target_id != combatant_id or cond not in c.conditions:
                     continue
-                save = combatant_save(c, conc.save_ability, conc.dc, self.rng)
+                save = combatant_save(c, conc.save_ability, conc.dc, self.rng, rescue_die=self._held_die(c.id))
                 shown = "automatic failure" if save.auto_fail else str(save.total)
+                if save.rescue:
+                    notes.append(self._rescue_note(c, save.rescue))
                 if save.success:
                     remove_condition(c, cond)
                     conc.effects.remove((target_id, cond))

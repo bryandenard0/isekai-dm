@@ -4,7 +4,7 @@ from __future__ import annotations
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.combatant import Combatant, combatant_save
-from isekai_dm.combat.conditions import add_condition, remove_condition
+from isekai_dm.combat.conditions import IMPLIES, add_condition, remove_condition
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, roll
@@ -121,8 +121,9 @@ class ClericFeatures:
     def _free_turned(self, undead_id: str) -> list[str]:
         undead = self.combatants[undead_id]
         del self.turned[undead_id]
-        for cond in TURNED:
-            remove_condition(undead, cond)
+        remove_condition(undead, "frightened")
+        if not any(src in undead.conditions for src, implied in IMPLIES.items() if "incapacitated" in implied):
+            remove_condition(undead, "incapacitated")  # keep it while Paralyzed, Stunned, etc. still imply it
         return [] if undead.dead else [f"{undead.name} shakes off Turn Undead."]
 
     def _turn_undead_lapses(self) -> list[str]:

@@ -155,7 +155,10 @@ def _spell_growth(srd: Srd, before: Character, ch: Character, *, prepared, cantr
                 raise CreationError("Evocation Savant adds 2 Evocation spells to the spellbook; "
                                     f"you named {len(savant)}.")
             for name in savant:
-                record = srd.spell(name)
+                try:
+                    record = srd.spell(name)
+                except SrdLookupError as e:
+                    raise CreationError(str(e)) from e
                 if record["school"]["index"] != "evocation" or record["level"] > 2:
                     raise CreationError(f"Evocation Savant takes Evocation spells of level 1 or 2; "
                                         f"{record['name']} isn't one.")

@@ -148,7 +148,11 @@ def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_m
         raise CreationError(f"A level {level} {cls_name} doesn't choose a Divine Order.")
     if ch.class_index == "wizard" and expertise:
         for name in expertise:
-            if srd.skill(name)["index"] not in SCHOLAR_SKILLS:
+            try:
+                skill = srd.skill(name)
+            except SrdLookupError as e:
+                raise CreationError(str(e)) from e
+            if skill["index"] not in SCHOLAR_SKILLS:
                 raise CreationError("Scholar gives Expertise in Arcana, History, Investigation, Medicine, Nature "
                                     "or Religion.")
     new = ch
