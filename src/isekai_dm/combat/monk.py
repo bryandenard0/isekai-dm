@@ -8,10 +8,10 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack, require_can_act
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition, effective_speed
-from isekai_dm.combat.hp import heal
+from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
-from isekai_dm.rules.dice import parse, roll
-from isekai_dm.rules.features import class_specific, spend
+from isekai_dm.rules.dice import DiceExpr, parse, roll
+from isekai_dm.rules.features import class_specific, spend, uses_left
 from isekai_dm.srd import Srd
 
 if TYPE_CHECKING:
@@ -56,6 +56,17 @@ class MonkFeatures:
         if not martial_arts_applies(c):
             raise ActionError(f"{c.name} can't use Martial Arts now (it needs a Monk with no armor or Shield).")
         return c
+
+    def _deflect_ready(self: Encounter, srd: Srd, target: Combatant, redirect_to: str | None, *, melee: bool):
+        """Check before the attack roll that the target can Deflect; return the damage hook."""
+        if "monk-deflect-attacks" not in target.features:
+            raise ActionError(f"{target.name} doesn't have Deflect Attacks.")
+        if not self.turns[target.id].reaction:
+            raise ActionError(f"{target.name} has already used their reaction.")
+        require_can_act(target)
+        if redirect_to is not None:
+            self._get(redirect_to)
+        return deflect_hook(self, srd, target, redirect_to=redirect_to, melee=melee)
 
     def bonus_unarmed_strike(self: Encounter, srd: Srd, target_id: str) -> CombatAttack:
         """Martial Arts: an Unarmed Strike as a Bonus Action."""
@@ -158,3 +169,44 @@ OPEN_HAND_TECHNIQUES = ("addle", "push", "topple")
 def focus_dc(srd: Srd, ch) -> int:
     """Monk save DC: 8 + Wisdom modifier + Proficiency Bonus."""
     return 8 + modifier(ch.ability_scores["wis"]) + proficiency_bonus(ch.level)
+
+
+BPS = frozenset({"bludgeoning", "piercing", "slashing"})
+
+
+def deflect_hook(enc: Encounter, srd: Srd, monk: Combatant, *, redirect_to: str | None, melee: bool):
+    """Deflect Attacks as a damage hook: on a hit with Bludgeoning, Piercing or Slashing damage, spend the
+    Monk's Reaction and cut the damage by 1d10 + Dex + Monk level; at 0, optionally redirect it for 1 Focus."""
+    def hook(parts: list[tuple[int, str]]) -> tuple[list[tuple[int, str]], list[str]]:
+        if not any(kind in BPS for _, kind in parts):
+            return parts, []
+        enc.use("reaction", monk.id)
+        ch = monk.character
+        reduction = roll(DiceExpr(1, 10), enc.rng).total + modifier(ch.ability_scores["dex"]) + ch.level
+        total = sum(n for n, _ in parts)
+        left, cut = reduction, []
+        for n, kind in parts:
+            taken = min(n, left)
+            left -= taken
+            cut.append((n - taken, kind))
+        notes = [f"🛡️ {monk.name} deflects {min(reduction, total)} damage."]
+        if redirect_to is None:
+            return cut, notes
+        if any(n for n, _ in cut):
+            return cut, notes + [f"{monk.name} can't redirect: the damage wasn't reduced to 0."]
+        if uses_left(srd, ch).get("focus", 0) < 1:
+            return cut, notes + [f"{monk.name} has no Focus left to redirect the blow."]
+        monk.character = spend(srd, ch, "focus")
+        foe = enc.combatants[redirect_to]
+        dc = focus_dc(srd, ch)
+        save = combatant_save(foe, "dex", dc, enc.rng)
+        shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+        kind = next(k for _, k in parts if k in BPS)
+        if save.success:
+            return cut, notes + [f"🛡️ {monk.name} redirects the blow: {foe.name} {shown} and dodges it."]
+        die = parse(martial_arts_die(srd, monk))
+        amount = roll(DiceExpr(die.count * 2, die.sides, modifier(ch.ability_scores["dex"])), enc.rng).total
+        report = apply_hit(foe, [(max(0, amount), kind)], nonlethal=enc.nonlethal)
+        notes.append(f"🛡️ {monk.name} redirects the blow: {foe.name} {shown} and takes {report.taken} {kind} damage.")
+        return cut, notes + enc.after_damage(foe.id, report)
+    return hook

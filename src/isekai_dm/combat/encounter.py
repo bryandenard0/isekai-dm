@@ -212,8 +212,10 @@ class Encounter(ClassFeatures):
 
     def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
                ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
-               attacker_id: str | None = None, reaction: bool = False) -> CombatAttack:
-        """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`."""
+               attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
+               redirect_to: str | None = None) -> CombatAttack:
+        """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
+        `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
         if attacker.kind == "character":  # check the name before spending the Action
@@ -222,6 +224,9 @@ class Encounter(ClassFeatures):
             _monster_action(srd, attacker, weapon_or_action)
         if reckless:
             self._check_reckless(attacker)
+        hook = None
+        if deflect:
+            hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
         if reaction and "addled" in attacker.effects:
             raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
         self.use("reaction" if reaction else "action", attacker.id)
@@ -229,11 +234,13 @@ class Encounter(ClassFeatures):
         if reckless:
             attacker.effects.add("reckless")
         return self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft, ranged=ranged,
-                                    two_handed=two_handed, ally_adjacent=ally_adjacent, attack_action=not reaction)
+                                    two_handed=two_handed, ally_adjacent=ally_adjacent, attack_action=not reaction,
+                                    damage_hook=hook)
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
-                        add_ability_to_damage: bool = True, attack_action: bool = True) -> CombatAttack:
+                        add_ability_to_damage: bool = True, attack_action: bool = True,
+                        damage_hook=None) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
@@ -243,7 +250,7 @@ class Encounter(ClassFeatures):
             help_from = self.combatants[helper].name
             del self.help_marks[target.id]
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
-                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging}
+                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook}
         if attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
