@@ -41,6 +41,9 @@ class SpellResult:
     dc: int | None = None
 
 
+DISCIPLE_OF_LIFE = "life-disciple-of-life"
+
+
 def _caster_mod(srd: Srd, caster: Combatant) -> int:
     return modifier(caster.character.ability_scores[casting_ability(srd, caster.character)])
 
@@ -54,7 +57,7 @@ def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: R
 
 def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Combatant], *, slot: int, rng: Rng,
                   within_5ft: bool = False, dodging: dict[str, bool] | None = None,
-                  nonlethal: bool = False) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  nonlethal: bool = False, with_slot: bool | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -100,6 +103,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             outcomes.append(TargetOutcome(target.id, None, False, save, report, 0, tuple(added), tuple(target_notes)))
     elif p.kind == "heal":
         shared = _damage_roll(srd, caster, p, slot, rng)
+        slotted = slot > 0 if with_slot is None else with_slot
+        disciple = 2 + slot if slotted and DISCIPLE_OF_LIFE in caster.features else 0
         for target in targets:
             if target.dead:
                 outcomes.append(TargetOutcome(target.id, None, False, None, None, 0, (), (f"{target.name} is dead.",)))
@@ -108,7 +113,9 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 outcomes.append(TargetOutcome(target.id, None, False, None, None, 0, (),
                                               (f"{target.name} is already at full HP.",)))
                 continue
-            outcomes.append(TargetOutcome(target.id, None, False, None, None, heal(target, shared.total), (), ()))
+            bonus = (f"Disciple of Life: +{disciple} HP.",) if disciple else ()
+            outcomes.append(TargetOutcome(target.id, None, False, None, None, heal(target, shared.total + disciple),
+                                          (), bonus))
     elif p.kind == "auto_damage":
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
             target = targets[i % len(targets)]

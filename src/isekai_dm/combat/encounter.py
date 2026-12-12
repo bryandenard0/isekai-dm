@@ -453,7 +453,8 @@ class Encounter(ClassFeatures):
             notes += self.end_concentration(caster.id, f"{caster.name} starts concentrating on {p.name}.")
         outcomes, shared, spell_notes, dc = resolve_spell(
             srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
-            dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal)
+            dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
+            with_slot=bool(slot) and not free)
         notes += spell_notes
         if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
             remove_condition(caster, "invisible")  # an attack roll or a Verbal component gives you away
