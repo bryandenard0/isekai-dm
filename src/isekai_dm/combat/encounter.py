@@ -88,6 +88,9 @@ class Encounter(ClassFeatures):
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
+        self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
+        self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
+        self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
         self.concentration: dict[str, Concentration] = {}
         self.end_turn_notes: list[str] = []
         self.timed_effects: list[dict] = []
@@ -109,6 +112,11 @@ class Encounter(ClassFeatures):
         c = self.actor
         self._slot_spent.clear()
         self._once_per_turn.clear()
+        self._turn_attacks.clear()
+        for sapped_id, sapper in list(self.saps.items()):  # Sap lasts until the start of the sapper's next turn
+            if sapper == c.id:
+                self.combatants[sapped_id].effects.discard("sapped")
+                del self.saps[sapped_id]
         self.turns[c.id] = TurnState(movement=effective_speed(c, c.speed))
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
@@ -131,8 +139,15 @@ class Encounter(ClassFeatures):
 
     def end_turn(self) -> str:
         self.combatants[self.current].effects.discard("steady-aim")
+        for key, armed in list(self.vexes.items()):  # Vex lasts until the end of the attacker's next turn
+            if key[0] == self.current:
+                if armed:
+                    del self.vexes[key]
+                else:
+                    self.vexes[key] = True
         self._slot_spent.clear()
         self._once_per_turn.clear()
+        self._turn_attacks.clear()
         self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
@@ -208,18 +223,27 @@ class Encounter(ClassFeatures):
         self.turns[attacker.id].attacks_made += 1
         if reckless:
             attacker.effects.add("reckless")
+        return self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft, ranged=ranged,
+                                    two_handed=two_handed, ally_adjacent=ally_adjacent, attack_action=not reaction)
+
+    def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
+                        within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
+                        add_ability_to_damage: bool = True, attack_action: bool = True) -> CombatAttack:
+        """Roll one attack whose action cost is already paid, then run everything that follows it."""
         if attacker.id in self.rage_added and target.side != attacker.side:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy extends the Rage
-        helper = self.help_marks.get(target_id)
+        helper = self.help_marks.get(target.id)
         help_from = None
         if helper and helper != attacker.id and self.combatants[helper].side == attacker.side:
             help_from = self.combatants[helper].name
-            del self.help_marks[target_id]
+            del self.help_marks[target.id]
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
-                      "help_from": help_from, "target_dodging": self.turns[target_id].dodging}
+                  "help_from": help_from, "target_dodging": self.turns[target.id].dodging}
         if attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
+            if not add_ability_to_damage:
+                mods = replace(mods, add_ability_to_damage=False)
             result = character_attack(srd, attacker, target, weapon_or_action, two_handed=two_handed, mods=mods,
                                       **kwargs)
         else:
@@ -228,9 +252,17 @@ class Encounter(ClassFeatures):
             remove_condition(attacker, "invisible")
             del self.hide_totals[attacker.id]
         attacker.effects.discard("steady-aim")  # Advantage on the next attack only
+        if "sapped" in attacker.effects:        # Sap: only the next attack roll has Disadvantage
+            attacker.effects.discard("sapped")
+            self.saps.pop(attacker.id, None)
+        self.vexes.pop((attacker.id, target.id), None)
         for label, key in (("Frenzy", "frenzy"), ("Sneak Attack", "sneak-attack")):
             if any(x == label for x, _, _ in result.extra):
                 self._once_per_turn.add((attacker.id, key))
+        if attacker.kind == "character":
+            result = self._weapon_mastery(srd, attacker, target, result)
+            if attack_action:
+                self._turn_attacks.setdefault(attacker.id, []).append((target.id, result.weapon_index, result.hit))
         if result.damage is not None:
             result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage)))
         return result

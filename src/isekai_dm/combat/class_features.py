@@ -1,12 +1,15 @@
 """Class features in a fight: the attack hook every feature plugs into, and per-class actions on Encounter."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.attack import AttackMods
-from isekai_dm.combat.combatant import Combatant
-from isekai_dm.combat.hp import heal
+from isekai_dm.combat.attack import AttackMods, CombatAttack
+from isekai_dm.combat.combatant import Combatant, combatant_save
+from isekai_dm.combat.conditions import add_condition
+from isekai_dm.combat.hp import apply_hit, heal
+from isekai_dm.rules.abilities import proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
 from isekai_dm.rules.reskins import resolve_weapon
@@ -43,6 +46,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     strength = ch is not None and _attack_ability(ch, record) == "str"
     if "champion-improved-critical" in f:
         crit_on = 19
+    if (attacker.id, target.id) in enc.vexes:
+        advantage.append(f"Advantage: Vex on {target.name}.")
     if "steady-aim" in attacker.effects:
         advantage.append(f"Advantage: {attacker.name}'s Steady Aim.")
     sneak_dice = None
@@ -173,3 +178,91 @@ class ClassFeatures:
         c = self._feature_user("thief-fast-hands", "Fast Hands")
         self.use("bonus_action")
         return self._skill_check(srd, c, "dex", "sleight-of-hand", dc)
+
+    # Weapon Mastery -----------------------------------------------------
+    def _weapon_mastery(self: Encounter, srd: Srd, attacker: Combatant, target: Combatant,
+                        result: CombatAttack) -> CombatAttack:
+        """Apply the weapon's mastery property if the attacker has mastered that weapon."""
+        ch = attacker.character
+        if ch is None or result.weapon_index not in ch.weapon_masteries:
+            return result
+        record = srd.equipment(result.weapon_index)
+        mastery = (record.get("mastery") or {}).get("index")
+        a, t = attacker.name, target.name
+        notes: list[str] = []
+        dealt = result.damage is not None and result.damage.taken > 0
+        if mastery == "sap" and result.hit:
+            target.effects.add("sapped")
+            self.saps[target.id] = attacker.id
+            notes.append(f"Sap: {t} has Disadvantage on its next attack.")
+        elif mastery == "vex" and result.hit and dealt:
+            self.vexes[(attacker.id, target.id)] = attacker.id != self.current
+            notes.append(f"Vex: {a} has Advantage on the next attack against {t}.")
+        elif mastery == "topple" and result.hit and not target.dead:
+            dc = 8 + result.ability_mod + proficiency_bonus(ch.level)
+            save = combatant_save(target, "con", dc, self.rng)
+            shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+            if save.success:
+                notes.append(f"Topple: {t} {shown} and stays up.")
+            else:
+                add_condition(target, "prone")
+                notes.append(f"Topple: {t} {shown} and falls Prone.")
+            if attacker.id in self.rage_added:
+                self.rage_kept[attacker.id] = True  # forcing a save extends the Rage
+        elif mastery == "graze" and not result.hit and result.ability_mod > 0:
+            kind = record["damage"]["damage_type"]["index"]
+            report = apply_hit(target, [(result.ability_mod, kind)], nonlethal=self.nonlethal)
+            notes.append(f"Graze: {t} takes {report.taken} {kind} damage.")
+            return replace(result, damage=report, notes=result.notes + tuple(notes))
+        elif mastery == "push" and result.hit:
+            notes.append(f"Push: {a} can push {t} up to 10 feet away (if it's Large or smaller).")
+        elif mastery == "slow" and result.hit and dealt:
+            notes.append(f"Slow: {t}'s Speed drops by 10 feet until the start of {a}'s next turn.")
+        return replace(result, notes=result.notes + tuple(notes)) if notes else result
+
+    def cleave(self: Encounter, srd: Srd, target_id: str, weapon: str) -> CombatAttack:
+        """Cleave: after a hit with a mastered Cleave weapon this turn, attack a different creature once."""
+        attacker = self._get(self.current)
+        target = self._get(target_id)
+        index = resolve_weapon(srd, weapon).rules_index
+        ch = attacker.character
+        if ch is None or index not in ch.weapon_masteries or mastery_of_index(srd, index) != "cleave":
+            raise ActionError(f"{attacker.name} hasn't mastered a Cleave weapon called {weapon}.")
+        self._once(attacker, "cleave", "Cleave")
+        hits = [tid for tid, w, hit in self._turn_attacks.get(attacker.id, []) if w == index and hit]
+        if not hits:
+            raise ActionError("Cleave needs a hit with that weapon this turn first.")
+        if target.id in hits:
+            raise ActionError("Cleave must target a different creature.")
+        self._once_per_turn.add((attacker.id, "cleave"))
+        return self._resolve_attack(srd, attacker, target, weapon, within_5ft=True, ranged=False,
+                                    add_ability_to_damage=False, attack_action=False)
+
+    def offhand_attack(self: Encounter, srd: Srd, target_id: str, weapon: str, *, within_5ft: bool = True,
+                       ranged: bool = False) -> CombatAttack:
+        """The Light property's extra attack: a Bonus Action, or part of the Attack action with Nick."""
+        attacker = self._get(self.current)
+        target = self._get(target_id)
+        index = resolve_weapon(srd, weapon).rules_index
+        if "light" not in _props(srd.equipment(index)):
+            raise ActionError(f"{weapon} isn't a Light weapon, so it can't make the off-hand attack.")
+        light_before = {w for _, w, _ in self._turn_attacks.get(attacker.id, [])
+                        if w and "light" in _props(srd.equipment(w))}
+        if not light_before:
+            raise ActionError("An off-hand attack needs an earlier attack this turn with a Light weapon.")
+        if not light_before - {index}:
+            raise ActionError("The off-hand attack needs a different Light weapon from the first one.")
+        ch = attacker.character
+        nick = (ch is not None and (attacker.id, "nick") not in self._once_per_turn
+                and any(w in ch.weapon_masteries and mastery_of_index(srd, w) == "nick" for w in light_before | {index}))
+        if nick:
+            self._once_per_turn.add((attacker.id, "nick"))
+        else:
+            self.use("bonus_action")
+        add_mod = ch is not None and ch.fighting_style == "two-weapon-fighting"
+        return self._resolve_attack(srd, attacker, target, weapon, within_5ft=within_5ft, ranged=ranged,
+                                    add_ability_to_damage=add_mod, attack_action=False)
+
+
+def mastery_of_index(srd: Srd, index: str) -> str | None:
+    return (srd.equipment(index).get("mastery") or {}).get("index")

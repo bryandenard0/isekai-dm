@@ -107,6 +107,8 @@ def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, 
         dis.append(f"Disadvantage: {a} is Grappled and isn't attacking the grappler.")
     if "invisible" in attacker.conditions:
         adv.append(f"Advantage: {a} is Invisible.")
+    if "sapped" in attacker.effects:
+        dis.append(f"Disadvantage: {a} was hit by a Sap weapon.")
     for cond in _TARGET_ADVANTAGE:
         if cond in target.conditions:
             adv.append(f"Advantage: {t} is {cond.title()}.")
