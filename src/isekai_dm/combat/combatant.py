@@ -7,8 +7,8 @@ from dataclasses import dataclass, field, replace
 from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier, normalize_ability
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.derived import armor_class, initiative_bonus, save_bonus, speed
-from isekai_dm.rules.features import feature_indexes
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, roll
+from isekai_dm.rules.features import feature_indexes
 from isekai_dm.srd import Srd
 
 
