@@ -26,3 +26,11 @@ def test_fight_demo_is_reproducible(capsys):
     assert capsys.readouterr().out == first
     assert "Initiative" in first
     assert "defeated" in first or "falls unconscious" in first or "knocked out" in first
+
+
+def test_spells_demo_is_reproducible(capsys):
+    main(["spells", "--seed", "2"])
+    first = capsys.readouterr().out
+    main(["spells", "--seed", "2"])
+    assert capsys.readouterr().out == first
+    assert "✨" in first and "Slots left" in first

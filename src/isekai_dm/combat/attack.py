@@ -29,6 +29,7 @@ class CombatAttack:
     damage: DamageReport | None
     context: RollContext
     riders: tuple[str, ...]
+    notes: tuple[str, ...] = ()
 
 
 def require_can_act(c: Combatant) -> None:

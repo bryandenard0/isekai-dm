@@ -1,7 +1,7 @@
 """A level-1 character built from the SRD by the 2024 creation rules."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from isekai_dm.rules.abilities import apply_background_increase, assign_standard_array, modifier
 from isekai_dm.rules.errors import CreationError
@@ -10,6 +10,7 @@ from isekai_dm.srd import Srd, SrdLookupError
 
 _SKILL_PREFIX = "skill-"
 _SAVE_PREFIX = "saving-throw-"
+_SPELL_LISTS = ("cantrips", "prepared_spells", "spellbook")
 
 
 @dataclass
@@ -34,12 +35,18 @@ class Character:
     hit_dice_spent: int = 0
     exhaustion: int = 0
     dead: bool = False
+    cantrips: tuple[str, ...] = ()
+    prepared_spells: tuple[str, ...] = ()
+    spellbook: tuple[str, ...] = ()
+    slots_expended: dict[int, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         d = asdict(self)
         for key in ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies"):
             d[key] = sorted(d[key])
-        d["weapons"] = list(d["weapons"])
+        for key in ("weapons", *_SPELL_LISTS):
+            d[key] = list(d[key])
+        d["slots_expended"] = {str(k): v for k, v in d["slots_expended"].items()}
         return d
 
     @classmethod
@@ -48,6 +55,9 @@ class Character:
         for key in ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies"):
             d[key] = frozenset(d[key])
         d["weapons"] = tuple(d["weapons"])
+        for key in _SPELL_LISTS:
+            d[key] = tuple(d.get(key, ()))
+        d["slots_expended"] = {int(k): v for k, v in d.get("slots_expended", {}).items()}
         return cls(**d)
 
 
