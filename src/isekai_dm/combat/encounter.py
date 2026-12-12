@@ -19,7 +19,14 @@ from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
-from isekai_dm.rules.spellcasting import SpellError, expend_slot, is_pact_caster, max_slots, slots_left
+from isekai_dm.rules.spellcasting import (
+    SpellError,
+    always_prepared,
+    expend_slot,
+    is_pact_caster,
+    max_slots,
+    slots_left,
+)
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
 
@@ -244,7 +251,7 @@ class Encounter:
                 raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")
             slot = 0
         else:
-            if p.index not in ch.prepared_spells:
+            if p.index not in ch.prepared_spells and p.index not in always_prepared(srd, ch):
                 raise SpellError(f"{p.name} is not prepared. Prepared: "
                                  f"{', '.join(srd.spell(s)['name'] for s in ch.prepared_spells) or 'none'}.")
             if slot_level is None:
