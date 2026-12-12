@@ -11,6 +11,7 @@ from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
 from isekai_dm.combat.paladin import PaladinFeatures
+from isekai_dm.combat.ranger import RangerFeatures
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
@@ -55,7 +56,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     crit_on = 20
     great_weapon = False
     advantage: list[str] = []
-    extra_damage: list[tuple[str, str]] = []
+    extra_damage: list[tuple[str, str, str | None]] = []
     flat_damage: list[tuple[str, int]] = []
     strength = ch is not None and _attack_ability(ch, record) == "str"
     if "champion-improved-critical" in f:
@@ -66,6 +67,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         normal = record["damage"]["damage_type"]["index"]
         if better_damage_type(target, normal) == "radiant":
             damage_type = "radiant"
+    if enc.marks.get(attacker.id) == target.id:
+        extra_damage.append(("Hunter's Mark", "1d6", "force"))
     if (attacker.id, target.id) in enc.vexes:
         advantage.append(f"Advantage: Vex on {target.name}.")
     if "steady-aim" in attacker.effects:
@@ -82,7 +85,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         flat_damage.append(("Rage", bonus))
         if ("berserker-frenzy" in f and "reckless" in attacker.effects and attacker.id == enc.current
                 and (attacker.id, "frenzy") not in enc._once_per_turn):
-            extra_damage.append(("Frenzy", f"{bonus}d6"))
+            extra_damage.append(("Frenzy", f"{bonus}d6", None))
     if ch is not None and ch.fighting_style == "archery" and not _is_melee(record):
         extra_parts.append(("Archery", 2))
     if (ch is not None and ch.fighting_style == "great-weapon-fighting" and _is_melee(record)
@@ -94,7 +97,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
 
 
-class ClassFeatures(MonkFeatures, PaladinFeatures):
+class ClassFeatures(MonkFeatures, PaladinFeatures, RangerFeatures):
     """Per-class actions, mixed into Encounter."""
 
     # helpers ------------------------------------------------------------

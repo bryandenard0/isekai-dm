@@ -118,11 +118,11 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   mode: RollMode = RollMode.NORMAL, two_handed: bool = False,
                   extra_parts: tuple[tuple[str, int], ...] = (), auto_crit: bool = False, crit_on: int = 20,
                   great_weapon: bool = False, add_ability_to_damage: bool = True,
-                  extra_damage: tuple[tuple[str, str], ...] = (),
+                  extra_damage: tuple[tuple[str, str, str | None], ...] = (),
                   flat_damage: tuple[tuple[str, int], ...] = (),
                   martial_arts: str | None = None, damage_type: str | None = None) -> AttackResult:
-    """One weapon attack. `extra_damage` (label, dice) and `flat_damage` (label, n) are added on a hit,
-    with the weapon's damage type; extra dice double on a Critical Hit."""
+    """One weapon attack. `extra_damage` (label, dice, type or None for the weapon's type) and `flat_damage`
+    (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit."""
     ref = resolve_weapon(srd, weapon)
     record = srd.equipment(ref.rules_index)
     ability = _attack_ability(ch, record)
@@ -161,9 +161,9 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
             if great_weapon:
                 damage_roll = _great_weapon(damage_roll)
             damage = max(0, damage_roll.total)
-        for label, dice in extra_damage:
+        for label, dice, kind in extra_damage:
             e = parse(dice)
-            extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, damage_type))
+            extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, kind or damage_type))
         extra.extend((label, n, damage_type) for label, n in flat_damage)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
                         damage_type, tuple(parts), tuple(extra))

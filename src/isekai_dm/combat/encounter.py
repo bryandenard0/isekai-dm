@@ -18,6 +18,7 @@ from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
+from isekai_dm.rules.features import spend
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
 from isekai_dm.rules.spellcasting import (
@@ -91,6 +92,7 @@ class Encounter(ClassFeatures):
         self._had_turn: set[str] = set()  # combatants whose turn has started at least once
         self._melee_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical)
         self.sacred_weapons: dict[str, str] = {}  # Paladin -> weapon index imbued by Sacred Weapon
+        self.marks: dict[str, str] = {}           # Hunter's Mark caster -> marked creature
         self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
         self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
         self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
@@ -333,8 +335,9 @@ class Encounter(ClassFeatures):
 
     # --- spells --------------------------------------------------------
     def cast(self, srd: Srd, spell: str, *, targets: list[str], slot_level: int | None = None,
-             within_5ft: bool = False, caster_id: str | None = None) -> SpellResult:
-        """Cast a prepared spell or known cantrip. Every check runs before anything is spent."""
+             within_5ft: bool = False, caster_id: str | None = None, free: bool = False) -> SpellResult:
+        """Cast a prepared spell or known cantrip. Every check runs before anything is spent.
+        `free`: a Ranger's Hunter's Mark through Favored Enemy, with no spell slot."""
         caster = self._get(caster_id or self.current)
         ch = caster.character
         if caster.kind != "character" or ch is None:
@@ -342,6 +345,8 @@ class Encounter(ClassFeatures):
         if "rage" in caster.effects:
             raise SpellError("You can't cast spells while raging.")
         p = spell_profile(srd, spell)
+        if free:
+            self._free_cast_ready(srd, caster, p)
         if p.level == 0:
             if p.index not in ch.cantrips:
                 raise SpellError(f"{p.name} is not one of {ch.name}'s cantrips.")
@@ -353,18 +358,21 @@ class Encounter(ClassFeatures):
                 raise SpellError(f"{p.name} is not prepared. Prepared: "
                                  f"{', '.join(srd.spell(s)['name'] for s in ch.prepared_spells) or 'none'}.")
             if slot_level is None:
-                slot = max(max_slots(srd, ch), default=p.level) if is_pact_caster(ch) else p.level
+                slot = max(max_slots(srd, ch), default=p.level) if is_pact_caster(ch) and not free else p.level
             else:
                 slot = slot_level
-            if slot < p.level:
+            if free:
+                pass  # no slot: Favored Enemy pays for it
+            elif slot < p.level:
                 raise SpellError(f"{p.name} is a level {p.level} spell; it can't use a level {slot} slot.")
-            left = slots_left(srd, ch)
-            if slot not in left:
-                raise SpellError(f"{ch.name} has no level {slot} spell slots.")
-            if left[slot] == 0:
-                raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
-            if caster.id in self._slot_spent:
-                raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
+            else:
+                left = slots_left(srd, ch)
+                if slot not in left:
+                    raise SpellError(f"{ch.name} has no level {slot} spell slots.")
+                if left[slot] == 0:
+                    raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
+                if caster.id in self._slot_spent:
+                    raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
         if p.casting == "long":
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):
@@ -385,7 +393,9 @@ class Encounter(ClassFeatures):
         resolved = [self._get(t) for t in targets]
         kind = p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
-        if slot:
+        if free:
+            caster.character = ch = spend(srd, ch, "favored-enemy")
+        elif slot:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
         notes: list[str] = []
@@ -406,6 +416,8 @@ class Encounter(ClassFeatures):
                 caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
                 p.save_ability, dc, p.repeat_save)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
+            if p.index == "hunters-mark" and resolved:
+                notes += self._place_mark(srd, caster, resolved[0])
         if p.ends_next_turn and not p.concentration:
             self.timed_effects += [{"caster": caster.id, "target": o.target_id, "condition": cond,
                                     "armed": caster.id != self.current, "spell": p.name}
@@ -420,6 +432,8 @@ class Encounter(ClassFeatures):
         conc = self.concentration.pop(caster_id, None)
         if conc is None:
             return []
+        if conc.spell == "hunters-mark":
+            self.marks.pop(caster_id, None)
         for target_id, cond in conc.effects:
             target = self.combatants.get(target_id)
             if target is not None and cond in target.conditions:

@@ -142,3 +142,11 @@ def paladin3(srd, paladin1):
 @pytest.fixture
 def lin3(srd, lin):
     return level_up(srd, level_up(srd, lin), subclass="Warrior of the Open Hand")
+
+
+@pytest.fixture
+def ranger3(srd, ranger1):
+    r2 = level_up(srd, ranger1, fighting_style="Archery", expertise=["Stealth"],
+                  prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry"])
+    return level_up(srd, r2, subclass="Hunter", hunters_prey="colossus-slayer",
+                    prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry", "Longstrider"])

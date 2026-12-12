@@ -44,7 +44,7 @@ class AttackMods:
     great_weapon: bool = False
     advantage: tuple[str, ...] = ()
     disadvantage: tuple[str, ...] = ()
-    extra_damage: tuple[tuple[str, str], ...] = ()
+    extra_damage: tuple[tuple[str, str, str | None], ...] = ()  # (label, dice, type; None = the weapon's)
     flat_damage: tuple[tuple[str, int], ...] = ()
     add_ability_to_damage: bool = True
     notes: tuple[str, ...] = ()
@@ -141,7 +141,7 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
     extra_damage = mods.extra_damage
     if mods.sneak_dice and (ctx.mode is RollMode.ADVANTAGE
                             or (mods.ally_adjacent and ctx.mode is not RollMode.DISADVANTAGE)):
-        extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice))
+        extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice, None))
     res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac, rng=rng, mode=ctx.mode,
                         two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
                         auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
