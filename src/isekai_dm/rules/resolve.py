@@ -7,7 +7,7 @@ from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, normalize_ability
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, parse, roll
 from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
-from isekai_dm.srd import Srd
+from isekai_dm.srd import Srd, normalize
 
 EXPERTISE = "Expertise"
 JACK_OF_ALL_TRADES = "Jack of All Trades"
@@ -161,9 +161,12 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     ability = _attack_ability(ch, record)
     if martial_arts:  # Dexterous Attacks: Dexterity instead of Strength
         ability = max(("str", "dex"), key=lambda a: ch.ability_scores[a])
+    pact = ch.pact_weapon is not None and normalize(weapon) == normalize(ch.pact_weapon)
+    if pact and ch.ability_scores["cha"] > ch.ability_scores[ability]:  # Pact of the Blade: Charisma if higher
+        ability = "cha"
     ability_mod = modifier(ch.ability_scores[ability])
     parts = [(ABILITY_NAMES[ability], ability_mod)]
-    if _is_proficient(ch, record):
+    if pact or _is_proficient(ch, record):
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
     parts.extend(extra_parts)
     attack_bonus = sum(v for _, v in parts)
@@ -186,7 +189,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     damage_info = record["damage"]
     if two_handed and record.get("two_handed_damage"):
         damage_info = record["two_handed_damage"]
-    damage_type = damage_type or damage_info["damage_type"]["index"]
+    damage_type = damage_type or (ch.pact_damage if pact else None) or damage_info["damage_type"]["index"]
     if martial_arts and _average(martial_arts) > _average(str(damage_info["damage_dice"])):
         damage_info = {**damage_info, "damage_dice": martial_arts}
     damage_mod = ability_mod if add_ability_to_damage else min(0, ability_mod)

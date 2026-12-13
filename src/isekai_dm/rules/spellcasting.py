@@ -111,6 +111,23 @@ def arcane_recovery(srd: Srd, ch: Character, slots: dict[int, int]) -> Character
     return spend(srd, replace(ch, slots_expended=spent), "arcane-recovery")
 
 
+def magical_cunning(srd: Srd, ch: Character) -> Character:
+    """A 1-minute rite, once per Long Rest: regain expended Pact Magic slots, up to half the maximum (rounded up)."""
+    from isekai_dm.rules.features import spend, uses_left  # features imports this module
+
+    if "magical-cunning" not in uses_left(srd, ch):
+        raise SpellError(f"{ch.name} doesn't have Magical Cunning (Warlock level 2).")
+    if uses_left(srd, ch)["magical-cunning"] == 0:
+        raise SpellError("Magical Cunning is already used; it returns on a Long Rest.")
+    level, top = next(iter(max_slots(srd, ch).items()))
+    spent = ch.slots_expended.get(level, 0)
+    if spent == 0:
+        raise SpellError(f"{ch.name} has no Pact Magic slots expended to regain.")
+    back = min(spent, -(-top // 2))
+    left = {**ch.slots_expended, level: spent - back}
+    return spend(srd, replace(ch, slots_expended={k: v for k, v in left.items() if v}), "magical-cunning")
+
+
 # --- Choosing and changing spells -------------------------------------------------------------
 
 WIZARD_STARTING_SPELLBOOK = 6

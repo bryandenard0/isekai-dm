@@ -20,6 +20,7 @@ from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
 from isekai_dm.rules.features import spend, uses_left
+from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
 from isekai_dm.rules.sorcery import METAMAGIC, check_metamagic, metamagic_key
@@ -287,6 +288,7 @@ class Encounter(ClassFeatures):
                         add_ability_to_damage: bool = True, attack_action: bool = True,
                         damage_hook=None, attack_hook=None) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
+        hp_before = target.hp
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
         helper = self.help_marks.get(target.id)
@@ -331,7 +333,8 @@ class Encounter(ClassFeatures):
             if attack_action:
                 self._turn_attacks.setdefault(attacker.id, []).append((target.id, result.weapon_index, result.hit))
         if result.damage is not None:
-            result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage)))
+            result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage))
+                             + tuple(self._dark_ones_blessing(attacker, target, hp_before)))
         return result
 
     def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
@@ -463,6 +466,7 @@ class Encounter(ClassFeatures):
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
+        hp_before = {t.id: t.hp for t in resolved}
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
         if free:
@@ -514,6 +518,8 @@ class Encounter(ClassFeatures):
         for o in outcomes:
             if o.damage is not None:
                 notes += self.after_damage(o.target_id, o.damage)
+        for t in resolved:
+            notes += self._dark_ones_blessing(caster, t, hp_before[t.id])
         return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc)
 
     def end_concentration(self, caster_id: str, reason: str = "") -> list[str]:
@@ -550,7 +556,10 @@ class Encounter(ClassFeatures):
             return rage_notes
         dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))
         save = combatant_save(c, "con", dc, self.rng, rescue_die=self._held_die(c.id),
-                              advantage_from=(f"{c.name}'s Extended Spell",) if conc.extended else ())
+                              advantage_from=tuple(why for why, on in (
+                                  (f"{c.name}'s Extended Spell", conc.extended),
+                                  (f"{c.name}'s Eldritch Mind", c.character is not None
+                                   and has_invocation(c.character, "eldritch-mind"))) if on))
         shown = "automatic failure" if save.auto_fail else str(save.total)
         notes = [f"{c.name} makes a Constitution save to keep concentrating on {conc.name}: {shown} vs DC {dc}."]
         if save.rescue:

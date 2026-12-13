@@ -16,6 +16,7 @@ from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
 from isekai_dm.combat.paladin import PaladinFeatures
 from isekai_dm.combat.ranger import RangerFeatures
 from isekai_dm.combat.sorcerer import SorcererFeatures
+from isekai_dm.combat.warlock import WarlockFeatures
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
@@ -105,7 +106,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
 
 
-class ClassFeatures(BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, SorcererFeatures):
+class ClassFeatures(BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, SorcererFeatures,
+                    WarlockFeatures):
     """Per-class actions, mixed into Encounter."""
 
     # helpers ------------------------------------------------------------

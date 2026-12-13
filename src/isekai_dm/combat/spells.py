@@ -8,6 +8,7 @@ from isekai_dm.combat.conditions import add_condition, attack_context, d20_penal
 from isekai_dm.combat.hp import DamageReport, apply_hit, heal
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
+from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.resolve import rescue_roll
 from isekai_dm.rules.spellcasting import casting_ability, spell_attack_bonus, spell_save_dc
 from isekai_dm.srd import Srd
@@ -48,6 +49,13 @@ POTENT_CANTRIP = "evoker-potent-cantrip"
 POTENT_NOTE = "Potent Cantrip: half damage."
 
 
+PUSHABLE = ("Tiny", "Small", "Medium", "Large")
+
+
+def _size(srd: Srd, c: Combatant) -> str:
+    return srd.monster(c.monster_index).get("size", "Medium") if c.monster_index else "Medium"
+
+
 def _empower(dmg: RollResult, count: int, rng: Rng) -> tuple[RollResult, int]:
     """Empowered Spell: reroll up to `count` of the lowest damage dice that rolled under the die's average."""
     sides = dmg.expr.sides
@@ -85,8 +93,14 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     dc: int | None = None
     damage_type = transmute or p.damage_type or ""
 
+    agonizing = modifier(ch.ability_scores["cha"]) if has_invocation(ch, "agonizing-blast", p.index) else 0
+    agonizing_note = (f"Agonizing Blast: +{agonizing} damage.",) if agonizing else ()
+    repelling = has_invocation(ch, "repelling-blast", p.index)
+
     def damage(critical: bool = False) -> RollResult:
         dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
+        if agonizing:
+            dmg = replace(dmg, modifier=dmg.modifier + agonizing, total=dmg.total + agonizing)
         if empowered:
             dmg, n = _empower(dmg, empowered, rng)
             if n and not any(x.startswith("Empowered Spell") for x in notes):
@@ -119,6 +133,9 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             if hit:
                 dmg = damage(critical)
                 report = apply_hit(target, [(max(0, dmg.total), damage_type)], critical=critical, nonlethal=nonlethal)
+                reasons = (*reasons, *agonizing_note)
+                if repelling and _size(srd, target) in PUSHABLE:
+                    reasons = (*reasons, f"{target.name} is pushed 10 feet away.")
             elif potent and p.dice:
                 dmg = _damage_roll(srd, caster, p, slot, rng)
                 report = apply_hit(target, [(max(0, dmg.total) // 2, damage_type)], nonlethal=nonlethal)
@@ -147,6 +164,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                     target_notes.append(POTENT_NOTE)
             if amount > 0:
                 report = apply_hit(target, [(amount, damage_type)], nonlethal=nonlethal)
+                target_notes += agonizing_note
             if not save.success and not target.dead:
                 for cond in p.conditions_on_fail:
                     ok, message = add_condition(target, cond)
