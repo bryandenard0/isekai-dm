@@ -8,8 +8,10 @@ from isekai_dm.combat import ActionError
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.rules.invocations import pick_invocations
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import _is_proficient
+from isekai_dm.rules.sorcery import pick_metamagic, swap_metamagic
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
 FIGHTING_STYLES = ("archery", "defense", "great-weapon-fighting", "two-weapon-fighting")
@@ -37,7 +39,10 @@ LEVEL_CHOICES: dict[tuple[str, int], dict[str, int]] = {
     ("druid", 1): {"order": 1},
     ("druid", 2): {"wild_forms": 4},
     ("druid", 3): {"subclass": 1},
+    ("sorcerer", 2): {"metamagic": 2},
     ("sorcerer", 3): {"subclass": 1},
+    ("warlock", 1): {"invocations": 1},
+    ("warlock", 2): {"invocations": 2},
     ("warlock", 3): {"subclass": 1},
     ("wizard", 2): {"expertise": 1},  # Scholar
     ("wizard", 3): {"subclass": 1},
@@ -136,10 +141,22 @@ def _masteries(srd: Srd, ch: Character, names) -> tuple[str, ...]:
 
 
 def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_masteries=(),
-                  fighting_style: str | None = None, order: str | None = None) -> Character:
-    """Apply the expertise / mastery / fighting-style choices a class makes at `level`."""
+                  fighting_style: str | None = None, order: str | None = None, metamagic=(),
+                  replace_metamagic: tuple[str, str] | None = None, invocations=(),
+                  replace_invocation: tuple[str, str] | None = None, pact_weapon: str | None = None,
+                  pact_damage: str | None = None, tome_cantrips=(), tome_rituals=()) -> Character:
+    """Apply the expertise / mastery / fighting-style / order / Metamagic / invocation choices of `level`."""
     grants = choices_at(ch.class_index, level)
     cls_name = _class_name(srd, ch)
+    ch = _metamagic_choices(ch, grants, level, cls_name, list(metamagic), replace_metamagic)
+    if "invocations" in grants or replace_invocation is not None:
+        if ch.class_index != "warlock":
+            raise CreationError(f"A {cls_name} doesn't learn Eldritch Invocations.")
+        ch = pick_invocations(srd, ch, invocations, grants.get("invocations", 0), swap=replace_invocation,
+                              pact_weapon=pact_weapon, pact_damage=pact_damage, tome_cantrips=tome_cantrips,
+                              tome_rituals=tome_rituals)
+    elif invocations or pact_weapon or pact_damage or tome_cantrips or tome_rituals:
+        raise CreationError(f"A level {level} {cls_name} doesn't learn Eldritch Invocations.")
     if fighting_style is not None and "fighting_style" not in grants:
         raise CreationError(f"A level {level} {cls_name} doesn't get a fighting style.")
     if "fighting_style" in grants and fighting_style is None:
@@ -181,14 +198,34 @@ def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_m
 
 
 def choose_class_options(srd: Srd, ch: Character, *, expertise=(), weapon_masteries=(),
-                         fighting_style: str | None = None, order: str | None = None) -> Character:
+                         fighting_style: str | None = None, order: str | None = None, invocations=(),
+                         pact_weapon: str | None = None, pact_damage: str | None = None, tome_cantrips=(),
+                         tome_rituals=()) -> Character:
     """The level-1 class choices, made once at character creation. Raises CreationError."""
     if ch.level != 1:
         raise CreationError("Class options are chosen at level 1; later choices come with level_up.")
-    if ch.expertise or ch.weapon_masteries or ch.fighting_style or ch.order:
+    if ch.expertise or ch.weapon_masteries or ch.fighting_style or ch.order or ch.invocations:
         raise CreationError(f"{ch.name}'s class options are already chosen.")
     return apply_choices(srd, ch, 1, expertise=expertise, weapon_masteries=weapon_masteries,
-                         fighting_style=fighting_style, order=order)
+                         fighting_style=fighting_style, order=order, invocations=invocations,
+                         pact_weapon=pact_weapon, pact_damage=pact_damage, tome_cantrips=tome_cantrips,
+                         tome_rituals=tome_rituals)
+
+
+def _metamagic_choices(ch: Character, grants: dict, level: int, cls_name: str, names: list[str],
+                       swap: tuple[str, str] | None) -> Character:
+    if "metamagic" in grants:
+        if not names:
+            raise CreationError(f"At level {level} a {cls_name} learns {grants['metamagic']} Metamagic options; "
+                                "pass `metamagic`.")
+        ch = replace(ch, metamagic=pick_metamagic(names, grants["metamagic"]))
+    elif names:
+        raise CreationError(f"A level {level} {cls_name} doesn't learn Metamagic options.")
+    if swap is not None:
+        if not ch.metamagic or "metamagic" in grants:
+            raise CreationError(f"A {cls_name} swaps a Metamagic option only on a later level-up.")
+        ch = replace(ch, metamagic=swap_metamagic(ch.metamagic, swap))
+    return ch
 
 
 # --- Limited-use resources -------------------------------------------------------------------

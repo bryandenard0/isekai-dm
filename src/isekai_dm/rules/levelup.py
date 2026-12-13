@@ -58,7 +58,9 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
              expertise=(), skill: str | None = None, hunters_prey: str | None = None,
              prepared: list[str] | None = None, cantrips: list[str] | None = None,
              spellbook_add: list[str] | None = None, bonus_skills=(), savant=(), wild_forms=(),
-             land: str | None = None) -> Character:
+             land: str | None = None, metamagic=(), replace_metamagic: tuple[str, str] | None = None,
+             invocations=(), replace_invocation: tuple[str, str] | None = None, pact_weapon: str | None = None,
+             pact_damage: str | None = None, tome_cantrips=(), tome_rituals=()) -> Character:
     """The character at the next level. Raises CreationError and leaves `ch` unchanged on any problem."""
     if ch.level >= MAX_LEVEL_NOW:
         raise CreationError("Levels above 3 arrive with a later update.")
@@ -109,7 +111,10 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     elif hunters_prey is not None:
         raise CreationError(f"A level {level} {class_name} doesn't choose a Hunter's Prey option.")
 
-    new = apply_choices(srd, new, level, expertise=expertise, fighting_style=fighting_style)
+    new = apply_choices(srd, new, level, expertise=expertise, fighting_style=fighting_style, metamagic=metamagic,
+                        replace_metamagic=replace_metamagic, invocations=invocations,
+                        replace_invocation=replace_invocation, pact_weapon=pact_weapon, pact_damage=pact_damage,
+                        tome_cantrips=tome_cantrips, tome_rituals=tome_rituals)
     new = _lore_skills(srd, new, list(bonus_skills))
     new = _spell_growth(srd, ch, new, prepared=prepared, cantrips=cantrips, spellbook_add=spellbook_add,
                         savant=list(savant))

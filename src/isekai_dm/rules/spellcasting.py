@@ -280,6 +280,8 @@ def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:
               if ch.class_index == cls and ch.level >= level and (sub is None or ch.subclass == sub)]
     if ch.subclass == "circle-of-the-land" and ch.level >= 3 and ch.land:
         spells += LAND_SPELLS[ch.land]
+    if any(i == "pact-of-the-tome" for i in ch.invocations):
+        spells += ch.tome_spells
     return tuple(dict.fromkeys(spells))
 
 

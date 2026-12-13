@@ -13,8 +13,6 @@ from isekai_dm.rules.resolve import ability_check
 from isekai_dm.rules.rest import short_rest
 from isekai_dm.rules.spellcasting import always_prepared
 
-NEEDS_METAMAGIC = pytest.mark.xfail(strict=True, reason="metamagic keyword arrives in Task 2")
-
 
 def test_primal_order(srd, hana, hana_base):
     assert hana.order == "magician" and len(hana.cantrips) == 3
@@ -53,13 +51,11 @@ def test_circle_of_the_land(srd, hana2, hana3):
             level_up(srd, hana2, subclass="Circle of the Land", land=land, prepared=HANA_6)
 
 
-@NEEDS_METAMAGIC
 def test_land_only_for_the_circle(srd, ren2):
     with pytest.raises(CreationError, match="land"):
         level_up(srd, ren2, subclass="Draconic Sorcery", land="arid", prepared=REN_6)
 
 
-@NEEDS_METAMAGIC
 def test_draconic_resilience(srd, ren2, ren3):
     assert ren3.max_hp == ren2.max_hp + 5 + 3 and ren3.current_hp == ren3.max_hp
     assert armor_class(srd, ren3) == 10 + 2 + 3
@@ -74,7 +70,6 @@ def test_new_resources(srd, hana, hana3, ren):
     assert uses_left(srd, short_rest(srd, spent, dice=0, rng=FixedRng([])).character)["wild-shape"] == 1
 
 
-@NEEDS_METAMAGIC
 def test_sorcery_points(srd, ren2, ren3):
     assert max_uses(srd, ren2)["sorcery-points"] == 2 and max_uses(srd, ren3)["sorcery-points"] == 3
 

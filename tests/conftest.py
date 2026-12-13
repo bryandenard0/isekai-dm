@@ -265,3 +265,28 @@ def ren2(srd, ren):
 def ren3(srd, ren2):
     from helpers import REN_6
     return level_up(srd, ren2, subclass="Draconic Sorcery", prepared=REN_6)
+
+
+@pytest.fixture
+def akira_base(srd):
+    base = build_character(
+        srd, name="Akira", class_name="Warlock", species_name="Tiefling", background_name="Acolyte",
+        scores=CASTER_SCORES, background_increase={"cha": 2, "wis": 1}, class_skills=["Deception", "Intimidation"],
+        armor="leather-armor", weapons=("Katana",),
+    )
+    return base
+
+
+@pytest.fixture
+def akira(srd, akira_base):
+    from helpers import AKIRA_2
+    return choose_spells(srd, choose_class_options(srd, akira_base, invocations=["Pact of the Blade"],
+                                                   pact_weapon="Katana"),
+                         cantrips=["Eldritch Blast", "Chill Touch"], prepared=AKIRA_2)
+
+
+@pytest.fixture
+def akira3(srd, akira):
+    from helpers import AKIRA_3, AKIRA_4
+    two = level_up(srd, akira, invocations=["Agonizing Blast: Eldritch Blast", "Fiendish Vigor"], prepared=AKIRA_3)
+    return level_up(srd, two, subclass="Fiend Patron", prepared=AKIRA_4)
