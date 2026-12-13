@@ -3,6 +3,7 @@
 Columns are letters A–L (left to right), rows are numbers 1–12 (top to bottom): "E5"."""
 from __future__ import annotations
 
+import heapq
 import re
 from dataclasses import dataclass, field
 
@@ -101,3 +102,68 @@ def _place(board: Board, cid: str, sq: Square) -> None:
     if board.occupant(sq) is not None:
         raise BoardError(f"{cid} can't start on {sq}: {board.occupant(sq)} is already there.")
     board.positions[cid] = sq
+
+
+# --- Pathfinding ------------------------------------------------------------------------------
+
+def step_cost(board: Board, sq: Square) -> int:
+    """Feet to enter a square: 5, or 10 on difficult terrain (rubble, water)."""
+    return FEET * 2 if board.terrain_at(sq) in DIFFICULT else FEET
+
+
+def neighbors(board: Board, sq: Square) -> list[Square]:
+    """Squares one step away (8-way) that can be entered: on the board, not walls, and no cutting a corner
+    between two walls."""
+    out = []
+    for dc in (-1, 0, 1):
+        for dr in (-1, 0, 1):
+            if not dc and not dr:
+                continue
+            nxt = Square(sq.col + dc, sq.row + dr)
+            if not board.in_bounds(nxt) or board.terrain_at(nxt) == "wall":
+                continue
+            if dc and dr and board.terrain_at(Square(sq.col + dc, sq.row)) == "wall" \
+                    and board.terrain_at(Square(sq.col, sq.row + dr)) == "wall":
+                continue
+            out.append(nxt)
+    return out
+
+
+def _search(board: Board, start: Square, blocked: frozenset[Square]):
+    """Dijkstra from `start`: {square: (cost, steps, previous)}; ties go to fewer steps, then row-major order."""
+    best: dict[Square, tuple[int, int, Square | None]] = {start: (0, 0, None)}
+    heap = [(0, 0, (start.row, start.col), start)]
+    while heap:
+        cost, steps, _, sq = heapq.heappop(heap)
+        if best[sq][:2] != (cost, steps):
+            continue
+        for nxt in neighbors(board, sq):
+            if nxt in blocked:
+                continue
+            cand = (cost + step_cost(board, nxt), steps + 1)
+            if nxt not in best or cand < best[nxt][:2]:
+                best[nxt] = (*cand, sq)
+                heapq.heappush(heap, (*cand, (nxt.row, nxt.col), nxt))
+    return best
+
+
+def shortest_path(board: Board, start: Square, goal: Square, *,
+                  blocked: frozenset[Square]) -> tuple[int, tuple[Square, ...]] | None:
+    """(cost in feet, path without `start` and ending at `goal`), or None. `blocked`: squares that can't be
+    entered (enemies)."""
+    best = _search(board, start, blocked)
+    if goal not in best:
+        return None
+    path = []
+    sq: Square | None = goal
+    while sq is not None and sq != start:
+        path.append(sq)
+        sq = best[sq][2]
+    return best[goal][0], tuple(reversed(path))
+
+
+def reachable(board: Board, start: Square, budget: int, *, blocked: frozenset[Square],
+              occupied: frozenset[Square]) -> dict[Square, int]:
+    """Squares the mover can end on within `budget` feet, with their cost (not `start`, not `occupied`)."""
+    return {sq: cost for sq, (cost, _, _) in _search(board, start, blocked).items()
+            if sq != start and cost <= budget and sq not in occupied}
