@@ -6,7 +6,17 @@ from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import _monster_action
-from isekai_dm.combat.board import COVER_BONUS, DIFFICULT, NO_COVER, BoardError, Cover, Square, cover, shortest_path, step_cost
+from isekai_dm.combat.board import (
+    COVER_BONUS,
+    DIFFICULT,
+    NO_COVER,
+    BoardError,
+    Cover,
+    Square,
+    cover,
+    shortest_path,
+    step_cost,
+)
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
