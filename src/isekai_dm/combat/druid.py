@@ -5,12 +5,16 @@ from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
-from isekai_dm.combat.combatant import Combatant, _speed
+from isekai_dm.combat.combatant import Combatant, _speed, combatant_save
+from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
+from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import spend, uses_left
+from isekai_dm.rules.spellcasting import spell_save_dc
 from isekai_dm.srd import Srd, SrdLookupError
 
 PHYSICAL = ("str", "dex", "con")
+LANDS_AID = "land-lands-aid"
 
 
 @dataclass
@@ -62,6 +66,40 @@ class DruidFeatures:
         left = uses_left(srd, ch)["wild-shape"]
         return (f"🐾 {druid.name} shifts into a {beast['name']}: AC {druid.ac}, {druid.temp_hp} temporary HP. "
                 f"({left} Wild Shape left)")
+
+    def lands_aid(self, srd: Srd, target_ids: list[str], heal_id: str | None) -> list[str]:
+        """Magic action, one Wild Shape use: 2d6 Necrotic to chosen creatures (Con save for half), and one
+        creature regains 2d6 HP. Allowed in Wild Shape (it isn't a spell)."""
+        druid = self.actor
+        ch = druid.character
+        if ch is None or LANDS_AID not in druid.features:
+            raise ActionError(f"{druid.name} doesn't have Land's Aid (Circle of the Land, Druid level 3).")
+        if not target_ids:
+            raise ActionError("Choose at least one creature for Land's Aid's thorns.")
+        if uses_left(srd, ch)["wild-shape"] == 0:
+            raise ActionError(f"{druid.name} has no Wild Shape left for Land's Aid.")
+        targets = [self._get(t) for t in dict.fromkeys(target_ids)]
+        healed = self._get(heal_id) if heal_id is not None else None
+        if healed is not None and healed.dead:
+            raise ActionError(f"{healed.name} is dead; Land's Aid can't heal them.")
+        require_can_act(druid)
+        if not self.turns[druid.id].action:
+            raise ActionError("You've already used your action this turn.")
+        self.use("action")
+        druid.character = spend(srd, ch, "wild-shape")
+        dc = spell_save_dc(srd, ch)
+        damage = roll(DiceExpr(2, 6), self.rng).total
+        notes: list[str] = []
+        for t in targets:
+            save = combatant_save(t, "con", dc, self.rng, dodging=self.turns[t.id].dodging)
+            report = apply_hit(t, [(damage // 2 if save.success else damage, "necrotic")], nonlethal=self.nonlethal)
+            verb, shown = ("saves" if save.success else "fails"), ("automatic failure" if save.auto_fail
+                                                                    else str(save.total))
+            notes.append(f"🌸 {t.name} {verb} {shown} vs DC {dc} and takes {report.taken} necrotic damage.")
+            notes += self.after_damage(t.id, report)
+        if healed is not None:
+            notes.append(f"🌸 {healed.name} regains {heal(healed, roll(DiceExpr(2, 6), self.rng).total)} HP.")
+        return notes
 
     def leave_wild_shape(self) -> str:
         """Bonus Action: return to the Druid's own shape."""
