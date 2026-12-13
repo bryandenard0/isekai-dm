@@ -121,7 +121,7 @@ def classes_wild(seed: int) -> None:
                 print(enc.innate_sorcery(srd))
             elif turn == 2:
                 cast("Fire Bolt", [weakest.id], metamagic={"quickened": True})
-            if slots_left(srd, actor.character).get(2, 0) and len(foes_up) >= 2:
+            if turn != 2 and slots_left(srd, actor.character).get(2, 0) and len(foes_up) >= 2:
                 cast("Scorching Ray", [c.id for c in sorted(foes_up, key=lambda c: c.hp)[:3]], slot_level=2)
             else:
                 cast("Fire Bolt", [min(up("enemy") or foes_up, key=lambda c: c.hp).id])

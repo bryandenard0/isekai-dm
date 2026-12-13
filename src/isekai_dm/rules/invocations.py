@@ -123,6 +123,10 @@ def pick_invocations(srd: Srd, ch: Character, names, count: int, *, swap: tuple[
         old = _parse_owned(ch, swap[0])
         current.remove(old)
         ch = replace(ch, invocations=tuple(current))
+        if old == "pact-of-the-blade":  # the pact weapon goes with the pact
+            ch = replace(ch, pact_weapon=None, pact_damage=None)
+        if old == "pact-of-the-chain" and ch.familiar_source == "pact-of-the-chain":
+            ch = replace(ch, familiar=None, familiar_source=None)
         names = [*names, swap[1]]
     picked: list[str] = []
     for name in names:

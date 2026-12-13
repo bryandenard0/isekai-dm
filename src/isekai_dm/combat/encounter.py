@@ -14,10 +14,11 @@ from isekai_dm.combat.attack import (
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
-from isekai_dm.combat.druid import WildForm
+from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
+from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
 from isekai_dm.rules.features import spend, uses_left
 from isekai_dm.rules.invocations import has_invocation
@@ -104,6 +105,7 @@ class Encounter(ClassFeatures):
         self.hide_totals = {}
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
+        self._quickened: set[str] = set()  # who cast a Quickened spell this turn (no level 1+ spell after)
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
         self._had_turn: set[str] = set()  # combatants whose turn has started at least once
         self._melee_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical)
@@ -138,6 +140,7 @@ class Encounter(ClassFeatures):
         self._had_turn.add(c.id)
         c.effects.discard("addled")  # Addle lasts until the start of the creature's next turn
         self._slot_spent.clear()
+        self._quickened.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
@@ -177,6 +180,7 @@ class Encounter(ClassFeatures):
                 else:
                     self.vexes[key] = True
         self._slot_spent.clear()
+        self._quickened.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
@@ -342,7 +346,14 @@ class Encounter(ClassFeatures):
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if c.character is not None:
-            result = ability_check(srd, c.character, ability, skill=skill, dc=dc, rng=self.rng, mode=mode,
+            ch = c.character
+            if c.id in self.wild_forms and ability in PHYSICAL:  # Wild Shape: the Beast's Str/Dex/Con
+                ch = replace(ch, ability_scores={**ch.ability_scores, **{a: c.ability_scores[a] for a in PHYSICAL}})
+                own = skill_bonus(srd, ch, skill) if skill else modifier(ch.ability_scores[ability])
+                listed = beast_skill(srd, self.wild_forms[c.id].beast, skill)
+                if listed is not None and listed > own:  # the stat block's skill bonus, if higher
+                    extra = (*extra, (f"{srd.monster(self.wild_forms[c.id].beast)['name']}'s skill", listed - own))
+            result = ability_check(srd, ch, ability, skill=skill, dc=dc, rng=self.rng, mode=mode,
                                    extra_parts=extra, rescue_die=self._held_die(c.id))
             if any(label == "Bardic Inspiration" for label, _ in result.parts):
                 del self.inspiration[c.id]
@@ -436,6 +447,8 @@ class Encounter(ClassFeatures):
                     raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
                 if caster.id in self._slot_spent:
                     raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
+                if caster.id in self._quickened:
+                    raise SpellError("After a Quickened spell, no level 1+ spell can be cast this turn.")
         if p.index == "divine-smite":
             raise SpellError("Divine Smite lands right after a melee hit: use smite() instead of cast().")
         if p.index == "hunters-mark":
@@ -469,6 +482,8 @@ class Encounter(ClassFeatures):
         hp_before = {t.id: t.hp for t in resolved}
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
+        if "quickened" in mm_keys:
+            self._quickened.add(caster.id)
         if free:
             caster.character = ch = spend(srd, ch, "favored-enemy")
         elif slot:

@@ -26,6 +26,15 @@ class WildForm:
     saved_saves: dict[str, int]
 
 
+def beast_skill(srd: Srd, beast: str, skill: str | None) -> int | None:
+    """A Beast stat block's listed skill bonus, if it lists one."""
+    if not skill:
+        return None
+    key = f"skill-{srd.skill(skill)['index']}"
+    return next((p["value"] for p in srd.monster(beast).get("proficiencies", [])
+                 if p["proficiency"]["index"] == key), None)
+
+
 class DruidFeatures:
     """Druid actions, mixed into Encounter (which provides combatants, turns, rng, use, _get, after_damage)."""
 
