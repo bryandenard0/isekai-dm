@@ -4,6 +4,7 @@ from __future__ import annotations
 from isekai_dm.rules.abilities import ABILITIES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.derived import armor_class, save_bonus
+from isekai_dm.rules.features import RESOURCES, max_uses, uses_left
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
 
@@ -27,6 +28,10 @@ def status_lines(srd: Srd, ch: Character) -> list[str]:
     ]
     if ch.weapons:
         lines.append("Weapons: " + ", ".join(resolve_weapon(srd, w).display_name for w in ch.weapons))
+    top = max_uses(srd, ch)
+    if top:
+        left = uses_left(srd, ch)
+        lines.append("Resources: " + " · ".join(f"{RESOURCES[k].name} {left[k]}/{n}" for k, n in top.items()))
     return lines
 
 

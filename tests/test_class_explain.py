@@ -26,3 +26,21 @@ def test_notes_and_reasons_are_shown(srd, fighter1):
     enc, _, _ = fight(srd, fighter1, [15, 4])
     text = explain_attack_line(enc.attack(srd, "goblin-1", "Katana", within_5ft=True, ranged=False), NAMES, 15)
     assert "Sap: Goblin Warrior has Disadvantage on its next attack." in text
+
+
+def test_level_up_summaries_for_new_choices(srd, hana, hana2, hana3, ren, ren2, akira):
+    from helpers import AKIRA_3
+
+    from isekai_dm.rules.levelup import level_up, level_up_summary
+    assert "Wild Shape forms: Wolf, Rat, Riding Horse, Spider." in level_up_summary(srd, hana, hana2)
+    assert "Land: Arid." in level_up_summary(srd, hana2, hana3)
+    assert "Metamagic: Quickened Spell, Transmuted Spell." in level_up_summary(srd, ren, ren2)
+    two = level_up(srd, akira, invocations=["Agonizing Blast: Eldritch Blast", "Fiendish Vigor"], prepared=AKIRA_3)
+    assert "Invocations: Agonizing Blast (Eldritch Blast), Fiendish Vigor." in level_up_summary(srd, akira, two)
+
+
+def test_status_shows_resources(srd, hana3, ren3, kaito):
+    from isekai_dm.present.status import status_lines
+    assert "Resources: Wild Shape 2/2" in status_lines(srd, hana3)
+    assert "Resources: Innate Sorcery 2/2 · Sorcery Points 3/3" in status_lines(srd, ren3)
+    assert not any(line.startswith("Resources") for line in status_lines(srd, kaito))

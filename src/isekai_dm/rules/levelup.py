@@ -7,6 +7,8 @@ from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.features import LANDS, apply_choices, choices_at, feature_indexes, pick_wild_forms
+from isekai_dm.rules.invocations import invocation_names
+from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import (
     WIZARD_SPELLS_PER_LEVEL,
     SpellError,
@@ -234,4 +236,13 @@ def level_up_summary(srd: Srd, before: Character, after: Character) -> list[str]
         lines.append(f"New: {', '.join(class_new)}.")
     if after.subclass and sub_new:
         lines.append(f"New subclass: {srd.subclass(after.subclass)['name']} — {', '.join(sub_new)}.")
+    if after.wild_forms != before.wild_forms:
+        lines.append(f"Wild Shape forms: {', '.join(srd.monster(f)['name'] for f in after.wild_forms)}.")
+    if after.land != before.land and after.land:
+        lines.append(f"Land: {after.land.title()}.")
+    if after.metamagic != before.metamagic:
+        lines.append(f"Metamagic: {', '.join(METAMAGIC[k].name for k in after.metamagic)}.")
+    if after.invocations != before.invocations:
+        gained = replace(after, invocations=tuple(i for i in after.invocations if i not in before.invocations))
+        lines.append(f"Invocations: {', '.join(invocation_names(gained, srd))}.")
     return lines

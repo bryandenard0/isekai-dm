@@ -123,3 +123,18 @@ def test_explain_potent_cantrip_and_disciple_of_life(srd, wizard3, cleric3, barb
     enc.combatants["Goro"].hp = 1
     text = explain_spell(enc.cast(srd, "Cure Wounds", targets=["Goro"], within_5ft=True), {"Sora": "Sora", "Goro": "Goro"})
     assert "→ Goro regains 17 HP (Disciple of Life +3)." in text
+
+
+def test_explain_agonizing_blast_and_careful(srd, akira3, ren3, mei1):
+    from dataclasses import replace as _replace
+
+    from helpers import fight
+    enc, _, _ = fight(srd, akira3, [15, 6])
+    text = explain_spell(enc.cast(srd, "Eldritch Blast", targets=["goblin-1"]), {"Akira": "Akira", "goblin-1": "Goblin 1"})
+    assert "Hit for 9 force damage (Agonizing Blast +3)." in text and "📘 Agonizing" not in text
+    ren = _replace(ren3, metamagic=("careful",), prepared_spells=ren3.prepared_spells + ("burning-hands",))
+    enc, _, _ = fight(srd, ren, [3, 4, 5, 5], allies=[mei1])
+    r = enc.cast(srd, "Burning Hands", targets=["goblin-1", "Mei"], metamagic={"careful": ["Mei"]})
+    text = explain_spell(r, {"Ren": "Ren", "goblin-1": "Goblin 1", "Mei": "Mei"})
+    assert "→ Mei succeeds automatically (Careful Spell)." in text
+    assert "🔮 Careful Spell (-1 Sorcery Point, 2 left)." in text
