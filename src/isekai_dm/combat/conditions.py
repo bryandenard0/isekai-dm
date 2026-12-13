@@ -131,10 +131,11 @@ def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, 
     return _context(adv, dis, auto_crit=auto_crit)
 
 
-def save_context(c: Combatant, ability: str, *, dodging: bool = False) -> RollContext:
+def save_context(c: Combatant, ability: str, *, dodging: bool = False, advantage_from: tuple[str, ...] = (),
+                 disadvantage_from: tuple[str, ...] = ()) -> RollContext:
     ability = normalize_ability(ability)
-    adv: list[str] = []
-    dis: list[str] = []
+    adv: list[str] = [f"Advantage: {why}." for why in advantage_from]
+    dis: list[str] = [f"Disadvantage: {why}." for why in disadvantage_from]
     if ability in ("str", "dex"):
         for cond in _AUTO_FAIL_STR_DEX:
             if cond in c.conditions:

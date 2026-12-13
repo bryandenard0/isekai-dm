@@ -112,3 +112,64 @@ def create_slot(srd, ch, level: int):
     made = dict(ch.created_slots)
     made[level] = made.get(level, 0) + 1
     return replace(ch, created_slots=made)
+
+
+# --- Metamagic when casting --------------------------------------------------------------------
+
+TRANSMUTE_TYPES = ("acid", "cold", "fire", "lightning", "poison", "thunder")
+
+
+def check_metamagic(srd, ch, p, options: dict, targets: list[str]) -> tuple[tuple[str, ...], int]:
+    """Validate Metamagic for one casting. Returns (option keys in order, total Sorcery Point cost).
+    Raises SpellError; nothing is spent here."""
+    from isekai_dm.rules.abilities import modifier
+    from isekai_dm.rules.features import uses_left
+    from isekai_dm.rules.spellcasting import SpellError
+
+    if not ch.metamagic:
+        raise SpellError(f"{ch.name} doesn't know any Metamagic.")
+    keys: list[str] = []
+    for name in options:
+        try:
+            key = metamagic_key(name)
+        except CreationError as e:
+            raise SpellError(str(e)) from e
+        if key not in ch.metamagic:
+            raise SpellError(f"{ch.name} doesn't know {METAMAGIC[key].name}.")
+        keys.append(key)
+    if sum(1 for k in keys if not METAMAGIC[k].combinable) > 1:
+        raise SpellError("Only one Metamagic option per spell (Empowered and Seeking can join another).")
+    value = {metamagic_key(k): v for k, v in options.items()}
+    cha = max(1, modifier(ch.ability_scores["cha"]))
+    for key in keys:
+        name = METAMAGIC[key].name
+        if key in ("careful", "heightened") and p.kind != "save":
+            raise SpellError(f"{name} needs a spell with a saving throw.")
+        if key == "careful":
+            protected = list(value[key])
+            if len(protected) > cha:
+                raise SpellError(f"Careful Spell protects up to {cha} creatures; you named {len(protected)}.")
+            outside = [t for t in protected if t not in targets]
+            if outside:
+                raise SpellError(f"{', '.join(outside)} isn't a target of this spell.")
+        if key == "heightened" and value[key] not in targets:
+            raise SpellError(f"{value[key]} isn't a target of this spell.")
+        if key == "empowered" and not p.dice:
+            raise SpellError(f"{name} needs a spell that deals damage.")
+        if key == "extended" and not p.concentration:
+            raise SpellError(f"{name} works here only on a Concentration spell.")
+        if key == "quickened" and p.casting != "action":
+            raise SpellError(f"{name} turns a 1-action casting into a Bonus Action; {p.name} isn't one.")
+        if key == "seeking" and p.kind != "attack":
+            raise SpellError(f"{name} needs a spell with an attack roll.")
+        if key == "transmuted" and (p.damage_type not in TRANSMUTE_TYPES or value[key] not in TRANSMUTE_TYPES
+                                    or value[key] == p.damage_type):
+            raise SpellError(f"{name} changes acid, cold, fire, lightning, poison or thunder damage into another of "
+                             "those types.")
+        if key == "twinned" and not p.per_slot_targets:
+            raise SpellError(f"{name} needs a spell that can target one more creature at a higher level.")
+    cost = sum(METAMAGIC[k].cost for k in keys)
+    left = uses_left(srd, ch).get("sorcery-points", 0)
+    if cost > left:
+        raise SpellError(f"That Metamagic needs {cost} Sorcery Points; {ch.name} has {left}.")
+    return tuple(keys), cost

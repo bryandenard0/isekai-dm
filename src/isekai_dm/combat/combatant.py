@@ -117,12 +117,14 @@ class SaveResult:
 
 
 def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False,
-                   rescue_die: str | None = None) -> SaveResult:
+                   rescue_die: str | None = None, advantage_from: tuple[str, ...] = (),
+                   disadvantage_from: tuple[str, ...] = ()) -> SaveResult:
     """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty."""
     from isekai_dm.combat.conditions import d20_penalty, save_context  # conditions imports this module
 
     ability = normalize_ability(ability)
-    ctx = save_context(c, ability, dodging=dodging)
+    ctx = save_context(c, ability, dodging=dodging, advantage_from=advantage_from,
+                       disadvantage_from=disadvantage_from)
     if ctx.auto_fail:
         return SaveResult(c.id, ability, dc, None, 0, False, True, ctx.reasons)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
