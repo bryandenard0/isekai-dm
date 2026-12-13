@@ -138,7 +138,7 @@ def _select_damage(act: dict, attacker: Combatant, target: Combatant, mode: Roll
 def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *, within_5ft: bool,
                      ranged: bool, rng: Rng, nonlethal: bool = False, two_handed: bool = False,
                      mods: AttackMods | None = None, damage_hook: DamageHook | None = None,
-                     attack_hook: AttackHook | None = None, **context_kwargs) -> CombatAttack:
+                     attack_hook: AttackHook | None = None, cover_bonus: int = 0, **context_kwargs) -> CombatAttack:
     require_can_act(attacker)
     if attacker.character is None:
         raise ActionError(f"{attacker.name} has no character sheet; use a monster action.")
@@ -148,7 +148,7 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
     if mods.sneak_dice and (ctx.mode is RollMode.ADVANTAGE
                             or (mods.ally_adjacent and ctx.mode is not RollMode.DISADVANTAGE)):
         extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice, None))
-    res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac, rng=rng, mode=ctx.mode,
+    res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac + cover_bonus, rng=rng, mode=ctx.mode,
                         two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
                         auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
                         add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
@@ -186,7 +186,7 @@ AttackHook = Callable[[int], int]  # called with the total of an attack that wou
 
 def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str, *, within_5ft: bool,
                    ranged: bool, rng: Rng, nonlethal: bool = False, damage_hook: DamageHook | None = None,
-                   attack_hook: AttackHook | None = None, stat_block: str | None = None,
+                   attack_hook: AttackHook | None = None, stat_block: str | None = None, cover_bonus: int = 0,
                    **context_kwargs) -> CombatAttack:
     """An attack from a stat block: the monster's own, or `stat_block` (a Druid in Wild Shape)."""
     require_can_act(attacker)
@@ -194,10 +194,11 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
     ctx = attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs)
     bonus = act["attack_bonus"] + d20_penalty(attacker)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
-    hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+    ac = target.ac + cover_bonus
+    hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= ac)
     if hit and d20.natural != 20 and attack_hook is not None:  # a natural 20 can't be talked down
         bonus = attack_hook(d20.total + bonus) - d20.total
-        hit = d20.natural == 20 or d20.total + bonus >= target.ac
+        hit = d20.natural == 20 or d20.total + bonus >= ac
     critical = hit and (d20.natural == 20 or ctx.auto_crit)
     damage = None
     extra_riders: list[str] = []

@@ -194,6 +194,9 @@ class Cover:
     creatures: tuple[Square, ...] = ()
 
 
+NO_COVER = Cover("none")
+
+
 def _clip(a: Point, b: Point, sq: Square) -> tuple[Fraction, Fraction] | None:
     """Liang–Barsky: the parameter range [t0, t1] of segment a→b inside sq's closed box, or None."""
     t0, t1 = Fraction(0), Fraction(1)
