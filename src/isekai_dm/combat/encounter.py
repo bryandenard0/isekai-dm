@@ -11,6 +11,7 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
+from isekai_dm.combat.board import Board
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
@@ -83,8 +84,13 @@ def _chain(first, second):
 class Encounter(ClassFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
-    def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False):
+    def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
+                 board: Board | None = None):
         self.rng = rng
+        self.board = board  # the battle board, or None for a fight without one
+        self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
+        self.offer_squares: dict = {}  # character -> the square the mover was leaving when it provoked
+        self.slows: dict[str, str] = {}  # Slowed creature -> who slowed it (ends at that creature's turn start)
         self.surprised = set(surprised)
         self.nonlethal = nonlethal
         self.combatants = {c.id: c for c in combatants}
@@ -101,7 +107,8 @@ class Encounter(ClassFeatures):
         self.round = 1
         self._index = 0
         self.current = self.order[0]
-        self.turns = {i: TurnState() for i in self.order}
+        self.turns = {i: TurnState(movement=effective_speed(self.combatants[i], self.combatants[i].speed))
+                      for i in self.order}
         self.hide_totals = {}
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
@@ -144,6 +151,10 @@ class Encounter(ClassFeatures):
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
+        for slowed_id, slower in list(self.slows.items()):  # Slow lasts until the start of the attacker's next turn
+            if slower == c.id:
+                self.combatants[slowed_id].effects.discard("slowed")
+                del self.slows[slowed_id]
         for sapped_id, sapper in list(self.saps.items()):  # Sap lasts until the start of the sapper's next turn
             if sapper == c.id:
                 self.combatants[sapped_id].effects.discard("sapped")
@@ -172,6 +183,8 @@ class Encounter(ClassFeatures):
         return notes
 
     def end_turn(self) -> str:
+        self.offers.clear()
+        self.offer_squares.clear()
         self.combatants[self.current].effects.discard("steady-aim")
         for key, armed in list(self.vexes.items()):  # Vex lasts until the end of the attacker's next turn
             if key[0] == self.current:
@@ -211,6 +224,9 @@ class Encounter(ClassFeatures):
         if not getattr(turn, kind):
             raise ActionError(f"You've already used your {_KIND_WORDS[kind]} this turn.")
         setattr(turn, kind, False)
+        if kind != "reaction":  # opportunity offers last only until the next action
+            self.offers.clear()
+            self.offer_squares.clear()
 
     def is_over(self) -> str | None:
         party = any(c.conscious for c in self.combatants.values() if c.side == "party")
@@ -243,11 +259,12 @@ class Encounter(ClassFeatures):
         self.use("action")
         self.help_marks[target_id] = self.current
 
-    def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
-               ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
+    def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool | None = None,
+               ranged: bool | None = None, two_handed: bool = False, reckless: bool = False,
+               ally_adjacent: bool | None = None,
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
                redirect_to: str | None = None, sacred_weapon: bool = False,
-               cutting_words: tuple[str, str] | None = None) -> CombatAttack:
+               cutting_words: tuple[str, str] | None = None, _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
@@ -258,6 +275,18 @@ class Encounter(ClassFeatures):
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
+        disadvantage: tuple[str, ...] = ()
+        if self.board is not None:  # the board decides distance, reach, range and who stands next to whom
+            geo = self._geometry(srd, attacker, target, weapon_or_action, ranged, opportunity=_opportunity)
+            for label, given, derived in (("within_5ft", within_5ft, geo.within_5ft),
+                                          ("ally_adjacent", ally_adjacent, geo.ally_adjacent)):
+                if given is not None and given != derived and not _opportunity:
+                    raise ActionError(f"The board says {label} is {derived} for this attack, not {given}.")
+            within_5ft = geo.within_5ft or _opportunity
+            ranged, ally_adjacent, disadvantage = geo.ranged, geo.ally_adjacent, geo.disadvantage
+        elif within_5ft is None or ranged is None:
+            raise ActionError("Say whether the attack is ranged and within 5 feet (no board).")
+        ally_adjacent = bool(ally_adjacent)
         if reckless:
             self._check_reckless(attacker)
         if sacred_weapon:
@@ -283,14 +312,15 @@ class Encounter(ClassFeatures):
         sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
         result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
-                                      attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook)
+                                      attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,
+                                      disadvantage_from=disadvantage)
         lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
         return replace(result, notes=lead + result.notes) if lead else result
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
                         add_ability_to_damage: bool = True, attack_action: bool = True,
-                        damage_hook=None, attack_hook=None) -> CombatAttack:
+                        damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = ()) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         hp_before = target.hp
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
@@ -303,6 +333,8 @@ class Encounter(ClassFeatures):
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
                   "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook,
                   "attack_hook": attack_hook}
+        if disadvantage_from:
+            kwargs["disadvantage_from"] = disadvantage_from
         beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
         if beast is not None:
             result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, **kwargs)
@@ -479,6 +511,16 @@ class Encounter(ClassFeatures):
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
+        spell_disadvantage: tuple[str, ...] = ()
+        if self.board is not None:  # range from the board; Self spells (areas) wait for Plan 3b
+            if p.range_ft:
+                for t in resolved:
+                    d = self.board.distance_between(caster.id, t.id)
+                    if d > p.range_ft:
+                        raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({p.range_ft} ft).")
+            within_5ft = bool(resolved) and all(self.board.distance_between(caster.id, t.id) <= 5 for t in resolved)
+            if p.attack == "ranged" and not within_5ft and self._threatened(caster):
+                spell_disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
         hp_before = {t.id: t.hp for t in resolved}
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
@@ -507,11 +549,16 @@ class Encounter(ClassFeatures):
             with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
             dc_bonus=1 if caster.id in self.innate else 0,
             advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
+            disadvantage_from=spell_disadvantage,
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
             seeking="seeking" in mm_keys, transmute=mm.get("transmuted") if "transmuted" in mm_keys else None)
         notes += spell_notes
+        if self.board is not None:  # Repelling Blast pushes for real on a board
+            outcomes = [replace(o, notes=tuple(self.push(o.target_id, caster.id, 10)
+                                               if n.endswith(" is pushed 10 feet away.") else n for n in o.notes))
+                        for o in outcomes]
         rescued = next((o.rescue for o in outcomes if o.rescue), 0)
         if rescued:
             notes.append(self._rescue_note(caster, rescued))

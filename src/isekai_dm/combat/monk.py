@@ -80,9 +80,9 @@ class MonkFeatures:
         c = self._martial_artist(srd)
         target = self._get(target_id)
         require_can_act(c)
+        geo = {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, c, target, "Unarmed Strike")}
         self.use("bonus_action")
-        return self._resolve_attack(srd, c, target, "Unarmed Strike", within_5ft=True, ranged=False,
-                                    attack_action=False)
+        return self._resolve_attack(srd, c, target, "Unarmed Strike", attack_action=False, **geo)
 
     # Focus --------------------------------------------------------------
     def _focus_user(self: Encounter, srd: Srd, label: str, points: int) -> Combatant:
@@ -106,6 +106,8 @@ class MonkFeatures:
         foes = [self._get(t) for t in targets]
         if all(f.dead or f.hp == 0 for f in foes):
             raise ActionError("Every target of the Flurry of Blows is already down.")
+        geos = {f.id: {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, c, f, "Unarmed Strike")}
+                for f in foes}
         self.use("bonus_action")
         c.character = spend(srd, c.character, "focus")
         results = []
@@ -113,8 +115,7 @@ class MonkFeatures:
             target = foes[i % len(foes)]
             if target.dead:  # nothing left to hit
                 continue
-            r = self._resolve_attack(srd, c, target, "Unarmed Strike", within_5ft=True, ranged=False,
-                                     attack_action=False)
+            r = self._resolve_attack(srd, c, target, "Unarmed Strike", attack_action=False, **geos[target.id])
             if technique and r.hit and not target.dead:
                 r = replace(r, notes=r.notes + (self._open_hand(srd, c, target, technique),))
             results.append(r)
@@ -130,7 +131,11 @@ class MonkFeatures:
         save = combatant_save(target, ability, dc, self.rng)
         shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
         if technique == "push":
-            return f"Push: {t} {shown} and " + ("holds its ground." if save.success else "is pushed up to 15 feet away.")
+            if save.success:
+                return f"Push: {t} {shown} and holds its ground."
+            if self.board is not None:
+                return f"Push: {t} {shown}. {self.push(target.id, monk.id, 15)}"
+            return f"Push: {t} {shown} and is pushed up to 15 feet away."
         if save.success:
             return f"Topple: {t} {shown} and stays up."
         add_condition(target, "prone")

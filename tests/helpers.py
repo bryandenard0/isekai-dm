@@ -41,3 +41,20 @@ REN_6 = [*REN_4, "Scorching Ray", "Ray of Sickness"]
 AKIRA_2 = ["Hex", "Charm Person"]
 AKIRA_3 = [*AKIRA_2, "Hellish Rebuke"]
 AKIRA_4 = [*AKIRA_3, "Misty Step"]
+
+
+def board_fight(srd, ch, after, layout, allies=(), monsters=None):
+    """Like `fight`, on a battle board. `monsters`: (monster index, combatant id) pairs; default two goblins.
+    `layout` places them (`positions`) and the party (`party_start`, hero first)."""
+    from isekai_dm.combat.board import board_from_layout
+
+    hero = from_character(srd, ch)
+    friends = [from_character(srd, a) for a in allies]
+    monsters = monsters if monsters is not None else [("goblin-warrior", "goblin-1"), ("goblin-warrior", "goblin-2")]
+    foes = [from_monster(srd, index, combatant_id=cid) for index, cid in monsters]
+    everyone = [hero, *friends, *foes]
+    enc = Encounter(everyone, random.Random(0), board=board_from_layout(layout, everyone))
+    enc.order = [c.id for c in everyone]
+    enc._index, enc.current = 0, hero.id
+    enc.rng = FixedRng(list(after))
+    return enc, hero, foes
