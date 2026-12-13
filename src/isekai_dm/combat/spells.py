@@ -81,7 +81,8 @@ def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: R
 def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Combatant], *, slot: int, rng: Rng,
                   within_5ft: bool = False, dodging: dict[str, bool] | None = None,
                   nonlethal: bool = False, with_slot: bool | None = None, rescue_die: str | None = None,
-                  dc_bonus: int = 0, advantage_from: tuple[str, ...] = (), careful: frozenset[str] = frozenset(),
+                  dc_bonus: int = 0, advantage_from: tuple[str, ...] = (), disadvantage_from: tuple[str, ...] = (),
+                  careful: frozenset[str] = frozenset(),
                   heightened: str | None = None, empowered: int = 0, seeking: bool = False,
                   transmute: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
@@ -114,7 +115,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
-                                 target_dodging=dodging.get(target.id, False), advantage_from=advantage_from)
+                                 target_dodging=dodging.get(target.id, False), advantage_from=advantage_from,
+                                 disadvantage_from=disadvantage_from)
             d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
             hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
             if not hit and seeking:  # Seeking Spell: reroll the first missed attack; the new roll stands

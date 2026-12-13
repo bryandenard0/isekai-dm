@@ -503,6 +503,16 @@ class Encounter(ClassFeatures):
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
+        spell_disadvantage: tuple[str, ...] = ()
+        if self.board is not None:  # range from the board; Self spells (areas) wait for Plan 3b
+            if p.range_ft:
+                for t in resolved:
+                    d = self.board.distance_between(caster.id, t.id)
+                    if d > p.range_ft:
+                        raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({p.range_ft} ft).")
+            within_5ft = p.attack == "melee"
+            if p.attack == "ranged" and self._threatened(caster):
+                spell_disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
         hp_before = {t.id: t.hp for t in resolved}
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
@@ -531,6 +541,7 @@ class Encounter(ClassFeatures):
             with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
             dc_bonus=1 if caster.id in self.innate else 0,
             advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
+            disadvantage_from=spell_disadvantage,
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,

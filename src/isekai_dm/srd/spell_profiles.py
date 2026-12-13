@@ -59,6 +59,7 @@ class SpellProfile:
     max_targets: int | None = 1      # creatures one casting can affect; None = an area or any number
     per_slot_targets: int = 0        # extra targets per slot level above `level` (Hold Person, Bless)
     ends_next_turn: bool = False     # its conditions last "until the end of your next turn"
+    range_ft: int | None = None      # feet; 5 for Touch, 0 for Self, None for no limit (Sight, miles, Special)
 
 
 OVERRIDES: dict[str, dict] = {
@@ -172,7 +173,18 @@ def _parse(record: dict) -> SpellProfile:
         max_targets=_max_targets(description),
         per_slot_targets=1 if _MORE_TARGETS.search(text) else 0,
         ends_next_turn="until the end of your next turn" in description,
+        range_ft=parse_range(record.get("range", "")),
     )
+
+
+def parse_range(text: str) -> int | None:
+    """'120 feet' -> 120, 'Touch' -> 5, 'Self' -> 0; Sight, Unlimited, miles and Special -> None (no limit).
+    A trailing 'Component: …' in the data is ignored."""
+    text = (text or "").split("Component:")[0].strip()
+    m = re.match(r"^(\d+) feet$", text)
+    if m:
+        return int(m.group(1))
+    return {"Touch": 5, "Self": 0}.get(text)
 
 
 _CACHE: dict[tuple[int, str], SpellProfile] = {}
