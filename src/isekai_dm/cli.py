@@ -1,4 +1,4 @@
-"""Command-line demos of the rules core: `isekai-dm demo`, `fight`, `spells` and `classes --party 1|2|3`."""
+"""Command-line demos of the rules core: `isekai-dm demo`, `fight`, `spells` and `classes --party 1|2|3|4`."""
 from __future__ import annotations
 
 import argparse
@@ -568,8 +568,9 @@ def main(argv: list[str] | None = None) -> int:
     spells.add_argument("--seed", type=int, default=8, help="Random seed, for a repeatable fight.")
     classes = sub.add_parser("classes", help="Goro, Mira and Kaito level up to 3 and use their class features.")
     classes.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable fight.")
-    classes.add_argument("--party", type=int, choices=(1, 2, 3), default=1,
-                         help="1: Goro, Mira and Kaito (default). 2: Lin, Aria and Fen. 3: Mei, Sora and Rin.")
+    classes.add_argument("--party", type=int, choices=(1, 2, 3, 4), default=1,
+                         help="1: Goro, Mira and Kaito (default). 2: Lin, Aria and Fen. 3: Mei, Sora and Rin. "
+                              "4: Hana, Ren and Akira.")
     args = parser.parse_args(argv)
     if args.command == "demo":
         _demo(args.seed)
@@ -578,7 +579,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "spells":
         _spells(args.seed)
     elif args.command == "classes":
-        if args.party == 3:
+        if args.party == 4:
+            from isekai_dm.cli_wild import PARTY_4_SEED, classes_wild
+            classes_wild(PARTY_4_SEED if args.seed is None else args.seed)
+        elif args.party == 3:
             _classes_casters(PARTY_3_SEED if args.seed is None else args.seed)
         elif args.party == 2:
             _classes_mystic(PARTY_2_SEED if args.seed is None else args.seed)
