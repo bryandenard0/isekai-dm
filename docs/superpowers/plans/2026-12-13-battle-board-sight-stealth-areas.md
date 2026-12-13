@@ -47,7 +47,7 @@
   - the target's square, or any square the center-to-center segment passes through, is **fog**;
   - the same, for **darkness**, unless the observer has darkvision reaching the target.
 - **Darkvision.**
-  - Characters: their species has a `darkvision-N` trait (Dwarf 120; Elf, Gnome, Dragonborn, Orc and Tiefling 60).
+  - Characters: their species has a `darkvision-N` trait (Dwarf and Orc 120; Elf, Gnome, Dragonborn and Tiefling 60).
   - Monsters: `senses.darkvision` ("60 ft.").
   - Humans have none.
 - **Unseen attackers and targets (2024):**
@@ -165,7 +165,7 @@
 - `obscured_between(board, a: Square, b: Square) -> list[Square]`: the fog and darkness squares the center-to-center segment passes through, plus `b`'s own square.
 
 - [ ] **Step 1: Write failing tests:**
-  - `test_darkvision_values` (Rin, an Elf, 60; Goro, an Orc, 60; Mira, a Dwarf, 120; Kaito, a Human, 0; a goblin 60).
+  - `test_darkvision_values` (Rin, an Elf, 60; Goro, an Orc, 120; Mira, a Dwarf, 120; Kaito, a Human, 0; a goblin 60).
   - `test_fog_blocks_everyone`.
   - `test_darkness_blocks_without_darkvision` (Kaito can't see into darkness; Rin can within 60 ft; at 65 ft she can't).
   - `test_walls_block_sight`.
