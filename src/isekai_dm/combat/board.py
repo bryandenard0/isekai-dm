@@ -6,6 +6,7 @@ from __future__ import annotations
 import heapq
 import re
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 TERRAIN = ("wall", "rubble", "water", "darkness", "fog")
 DIFFICULT = ("rubble", "water")
@@ -167,3 +168,145 @@ def reachable(board: Board, start: Square, budget: int, *, blocked: frozenset[Sq
     """Squares the mover can end on within `budget` feet, with their cost (not `start`, not `occupied`)."""
     return {sq: cost for sq, (cost, _, _) in _search(board, start, blocked).items()
             if sq != start and cost <= budget and sq not in occupied}
+
+
+# --- Line of sight and cover -------------------------------------------------------------------
+# Squares are unit cells: Square(c, r) covers [c, c+1] x [r, r+1]. Lines run between square corners.
+# The arithmetic is exact (Fractions), so a line touching a corner or running along an edge never
+# counts as passing through a square by rounding.
+
+COVER = ("none", "half", "three-quarters", "total")
+COVER_BONUS = {"none": 0, "half": 2, "three-quarters": 5}
+
+Point = tuple[Fraction, Fraction]
+
+
+@dataclass(frozen=True)
+class Cover:
+    level: str
+    walls: tuple[Square, ...] = ()
+    creatures: tuple[Square, ...] = ()
+
+
+def _clip(a: Point, b: Point, sq: Square) -> tuple[Fraction, Fraction] | None:
+    """Liang–Barsky: the parameter range [t0, t1] of segment a→b inside sq's closed box, or None."""
+    t0, t1 = Fraction(0), Fraction(1)
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    for p, q in ((-dx, a[0] - sq.col), (dx, sq.col + 1 - a[0]), (-dy, a[1] - sq.row), (dy, sq.row + 1 - a[1])):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        t = Fraction(q) / p
+        if p < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return None
+    return (t0, t1) if t1 > t0 else None
+
+
+def _midpoint(a: Point, b: Point, span: tuple[Fraction, Fraction]) -> Point:
+    t = (span[0] + span[1]) / 2
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+def segment_blocked(a: Point, b: Point, sq: Square) -> bool:
+    """True when the segment a→b passes through the open interior of sq (not just an edge or a corner)."""
+    span = _clip(a, b, sq)
+    if span is None:
+        return False
+    x, y = _midpoint(a, b, span)
+    return sq.col < x < sq.col + 1 and sq.row < y < sq.row + 1
+
+
+def _edge_neighbor(a: Point, b: Point, sq: Square) -> Square | None:
+    """When a→b runs along one of sq's edges, the square on the other side of that edge."""
+    span = _clip(a, b, sq)
+    if span is None:
+        return None
+    x, y = _midpoint(a, b, span)
+    if x == sq.col and sq.row < y < sq.row + 1:
+        return Square(sq.col - 1, sq.row)
+    if x == sq.col + 1 and sq.row < y < sq.row + 1:
+        return Square(sq.col + 1, sq.row)
+    if y == sq.row and sq.col < x < sq.col + 1:
+        return Square(sq.col, sq.row - 1)
+    if y == sq.row + 1 and sq.col < x < sq.col + 1:
+        return Square(sq.col, sq.row + 1)
+    return None
+
+
+def _wall_blocks(board: Board, a: Point, b: Point, sq: Square) -> bool:
+    """A wall square blocks a line through its interior, or along a seam it shares with another wall
+    or with the board's edge (nothing is seen past the edge of the world)."""
+    if segment_blocked(a, b, sq):
+        return True
+    other = _edge_neighbor(a, b, sq)
+    return other is not None and (not board.in_bounds(other) or board.terrain_at(other) == "wall")
+
+
+def _corners(sq: Square) -> list[Point]:
+    return [(Fraction(sq.col + dx), Fraction(sq.row + dy)) for dy in (0, 1) for dx in (0, 1)]
+
+
+def _between(a: Square, b: Square) -> list[Square]:
+    return [Square(c, r) for r in range(min(a.row, b.row), max(a.row, b.row) + 1)
+            for c in range(min(a.col, b.col), max(a.col, b.col) + 1) if Square(c, r) not in (a, b)]
+
+
+def _level(blocked: int) -> str:
+    return COVER[0] if blocked == 0 else COVER[1] if blocked <= 2 else COVER[blocked - 1]
+
+
+def _nearest(target: Square, squares: set[Square]) -> tuple[Square, ...]:
+    return tuple(sorted(squares, key=lambda s: (max(abs(s.col - target.col), abs(s.row - target.row)), s)))
+
+
+def cover(board: Board, from_sq: Square, to_sq: Square, *, creatures: frozenset[Square] = frozenset()) -> Cover:
+    """The cover to_sq has against an attacker in from_sq (2024 rules, traced corner to corners).
+
+    The attacker picks its corner giving the least cover; walls count blocked lines (1–2 half, 3
+    three-quarters, 4 total); creatures in the way give at most half, and never between adjacent squares."""
+    between = _between(from_sq, to_sq)
+    wall_squares = [s for s in between if board.terrain_at(s) == "wall"]
+    adjacent = board.distance(from_sq, to_sq) <= FEET
+    body_squares = [] if adjacent else [s for s in between if s in creatures and s not in wall_squares]
+    best: tuple[int, Cover] | None = None
+    for corner in _corners(from_sq):
+        hit_walls: set[Square] = set()
+        hit_bodies: set[Square] = set()
+        blocked = 0
+        body_line = False
+        for end in _corners(to_sq):
+            walled = [s for s in wall_squares if _wall_blocks(board, corner, end, s)]
+            hit_walls.update(walled)
+            blocked += bool(walled)
+            bodies = [s for s in body_squares if segment_blocked(corner, end, s)]
+            hit_bodies.update(bodies)
+            body_line = body_line or bool(bodies)
+        level = _level(blocked)
+        if level == "none" and body_line:
+            level = "half"
+        result = Cover(level, _nearest(to_sq, hit_walls), _nearest(to_sq, hit_bodies) if level != "total" else ())
+        if best is None or COVER.index(level) < best[0]:
+            best = (COVER.index(level), result)
+    return best[1]
+
+
+def has_line_of_sight(board: Board, from_sq: Square, to_sq: Square) -> bool:
+    """Line of sight exists unless the walls give total cover."""
+    return cover(board, from_sq, to_sq).level != "total"
+
+
+def segment_squares(a: Square, b: Square) -> list[Square]:
+    """The squares the line between the two squares' centers passes through, in order, ends excluded."""
+    half = Fraction(1, 2)
+    pa, pb = (a.col + half, a.row + half), (b.col + half, b.row + half)
+    hits = []
+    for sq in _between(a, b):
+        span = _clip(pa, pb, sq)
+        if span is not None and segment_blocked(pa, pb, sq):
+            hits.append((span[0], sq))
+    return [sq for _, sq in sorted(hits)]
