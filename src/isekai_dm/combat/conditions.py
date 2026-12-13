@@ -96,10 +96,11 @@ def _context(adv: list[str], dis: list[str], **flags) -> RollContext:
 
 def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, ranged: bool,
                    attacker_grappled_by: str | None = None, help_from: str | None = None,
-                   target_dodging: bool = False, advantage_from: tuple[str, ...] = ()) -> RollContext:
+                   target_dodging: bool = False, advantage_from: tuple[str, ...] = (),
+                   disadvantage_from: tuple[str, ...] = ()) -> RollContext:
     a, t = attacker.name, target.name
     adv: list[str] = [f"Advantage: {why}." for why in advantage_from]
-    dis: list[str] = []
+    dis: list[str] = [f"Disadvantage: {why}." for why in disadvantage_from]
     for cond in _ATTACKER_DISADVANTAGE:
         if cond in attacker.conditions:
             dis.append(f"Disadvantage: {a} is {cond.title()}.")

@@ -251,8 +251,9 @@ class Encounter(ClassFeatures):
         self.use("action")
         self.help_marks[target_id] = self.current
 
-    def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool,
-               ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
+    def attack(self, srd: Srd, target_id: str, weapon_or_action: str, *, within_5ft: bool | None = None,
+               ranged: bool | None = None, two_handed: bool = False, reckless: bool = False,
+               ally_adjacent: bool | None = None,
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
                redirect_to: str | None = None, sacred_weapon: bool = False,
                cutting_words: tuple[str, str] | None = None, _opportunity: bool = False) -> CombatAttack:
@@ -266,6 +267,18 @@ class Encounter(ClassFeatures):
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
+        disadvantage: tuple[str, ...] = ()
+        if self.board is not None:  # the board decides distance, reach, range and who stands next to whom
+            geo = self._geometry(srd, attacker, target, weapon_or_action, ranged, opportunity=_opportunity)
+            for label, given, derived in (("within_5ft", within_5ft, geo.within_5ft),
+                                          ("ally_adjacent", ally_adjacent, geo.ally_adjacent)):
+                if given is not None and given != derived and not _opportunity:
+                    raise ActionError(f"The board says {label} is {derived} for this attack, not {given}.")
+            within_5ft = geo.within_5ft or _opportunity
+            ranged, ally_adjacent, disadvantage = geo.ranged, geo.ally_adjacent, geo.disadvantage
+        elif within_5ft is None or ranged is None:
+            raise ActionError("Say whether the attack is ranged and within 5 feet (no board).")
+        ally_adjacent = bool(ally_adjacent)
         if reckless:
             self._check_reckless(attacker)
         if sacred_weapon:
@@ -291,14 +304,15 @@ class Encounter(ClassFeatures):
         sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
         result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
-                                      attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook)
+                                      attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,
+                                      disadvantage_from=disadvantage)
         lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
         return replace(result, notes=lead + result.notes) if lead else result
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
                         add_ability_to_damage: bool = True, attack_action: bool = True,
-                        damage_hook=None, attack_hook=None) -> CombatAttack:
+                        damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = ()) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         hp_before = target.hp
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
@@ -311,6 +325,8 @@ class Encounter(ClassFeatures):
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
                   "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook,
                   "attack_hook": attack_hook}
+        if disadvantage_from:
+            kwargs["disadvantage_from"] = disadvantage_from
         beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
         if beast is not None:
             result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, **kwargs)
@@ -520,6 +536,10 @@ class Encounter(ClassFeatures):
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
             seeking="seeking" in mm_keys, transmute=mm.get("transmuted") if "transmuted" in mm_keys else None)
         notes += spell_notes
+        if self.board is not None:  # Repelling Blast pushes for real on a board
+            outcomes = [replace(o, notes=tuple(self.push(o.target_id, caster.id, 10)
+                                               if n.endswith(" is pushed 10 feet away.") else n for n in o.notes))
+                        for o in outcomes]
         rescued = next((o.rescue for o in outcomes if o.rescue), 0)
         if rescued:
             notes.append(self._rescue_note(caster, rescued))

@@ -130,7 +130,11 @@ class MonkFeatures:
         save = combatant_save(target, ability, dc, self.rng)
         shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
         if technique == "push":
-            return f"Push: {t} {shown} and " + ("holds its ground." if save.success else "is pushed up to 15 feet away.")
+            if save.success:
+                return f"Push: {t} {shown} and holds its ground."
+            if self.board is not None:
+                return f"Push: {t} {shown}. {self.push(target.id, monk.id, 15)}"
+            return f"Push: {t} {shown} and is pushed up to 15 feet away."
         if save.success:
             return f"Topple: {t} {shown} and stays up."
         add_condition(target, "prone")

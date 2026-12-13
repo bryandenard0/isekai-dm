@@ -82,3 +82,9 @@ def test_offer_expires_after_the_movers_action(srd, barbarian3):
     enc.dodge()                                                       # the goblin's action
     with pytest.raises(ActionError, match="no opportunity attack"):
         enc.take_opportunity(srd, "Goro", "Nodachi")
+
+
+def test_addled_enemy_cant_make_opportunity_attacks(srd, kaito):
+    enc, _, gobs = board_fight(srd, kaito, [], lay())
+    gobs[0].effects.add("addled")
+    assert enc.move(srd, "A4").moved

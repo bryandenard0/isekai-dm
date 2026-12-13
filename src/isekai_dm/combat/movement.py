@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.attack import _monster_action
 from isekai_dm.combat.board import DIFFICULT, BoardError, Square, shortest_path, step_cost
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.rules.reskins import resolve_weapon
@@ -83,6 +84,7 @@ class MovementFeatures:
             for cid, at in self.board.positions.items():
                 e = self.combatants[cid]
                 if (cid in seen or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
+                        or "addled" in e.effects
                         or not self.turns[cid].reaction):
                     continue
                 reach = reach_of(srd, e)
@@ -165,3 +167,109 @@ def reach_of(srd: Srd, c) -> int:
     reaches = [int(m.group(1)) for a in srd.monster(c.monster_index).get("actions", [])
                for m in [REACH_RE.search(a.get("desc", ""))] if m]
     return max(reaches, default=5)
+
+
+RANGE_RE = re.compile(r"range (\d+)(?:/(\d+))? ft\.")
+
+
+@dataclass(frozen=True)
+class Geometry:
+    distance: int
+    within_5ft: bool
+    ranged: bool
+    ally_adjacent: bool
+    disadvantage: tuple[str, ...] = ()
+
+
+class GeometryFeatures:
+    """Reach, range and adjacency from the board, and forced movement; mixed into Encounter."""
+
+    def _attack_shape(self, srd: Srd, attacker, weapon: str, ranged: bool | None) -> tuple[bool, int, tuple[int, int]]:
+        """(ranged?, melee reach, (normal, long) range) of an attack. Raises ActionError for an impossible choice."""
+        beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
+        if attacker.character is not None and beast is None:
+            try:
+                record = srd.equipment(resolve_weapon(srd, weapon).rules_index)
+            except Exception:  # noqa: BLE001 - unarmed strikes and other non-weapon attacks
+                return bool(ranged), 5, (5, 5)
+            cats = {c["index"] for c in record.get("equipment_categories", [])}
+            props = {p["index"] for p in record.get("properties", [])}
+            reach = 10 if "reach" in props else 5
+            if "ranged-weapons" in cats:
+                if ranged is False:
+                    raise ActionError(f"The {weapon} is a ranged weapon; it can't make a melee attack.")
+                r = record["range"]
+                return True, reach, (r["normal"], r.get("long", r["normal"]))
+            if ranged:
+                if "thrown" not in props:
+                    raise ActionError(f"The {weapon} can't be thrown.")
+                r = record["throw_range"]
+                return True, reach, (r["normal"], r.get("long", r["normal"]))
+            return False, reach, (reach, reach)
+        action = _monster_action(srd, attacker, weapon, beast)
+        desc = action.get("desc", "")
+        reach_m, range_m = REACH_RE.search(desc), RANGE_RE.search(desc)
+        reach = int(reach_m.group(1)) if reach_m else 5
+        is_ranged = desc.startswith("Ranged") or (desc.startswith("Melee or Ranged") and bool(ranged))
+        if is_ranged and range_m:
+            normal = int(range_m.group(1))
+            return True, reach, (normal, int(range_m.group(2) or normal))
+        return False, reach, (reach, reach)
+
+    def _threatened(self, c) -> bool:
+        """An enemy who can act is within 5 feet (ranged attacks have Disadvantage)."""
+        return any(self._can_threaten(o) and o.side != c.side and self.board.distance_between(c.id, o.id) <= 5
+                   for o in self.combatants.values() if o.id in self.board.positions)
+
+    @staticmethod
+    def _can_threaten(o) -> bool:
+        return not o.dead and o.hp > 0 and "incapacitated" not in o.conditions
+
+    def _geometry(self, srd: Srd, attacker, target, weapon: str, ranged: bool | None, *,
+                  opportunity: bool = False) -> Geometry:
+        board = self.board
+        for c in (attacker, target):
+            if c.id not in board.positions:
+                raise ActionError(f"{c.name} isn't on the board.")
+        dist = board.distance_between(attacker.id, target.id)
+        is_ranged, reach, (normal, long) = self._attack_shape(srd, attacker, weapon, ranged)
+        reasons: list[str] = []
+        if not is_ranged:
+            if dist > reach and not opportunity:
+                raise ActionError(f"{target.name} is {dist} ft away; the {weapon} reaches {reach} ft.")
+        else:
+            if dist > long:
+                raise ActionError(f"{target.name} is {dist} ft away, past the {weapon}'s long range ({long} ft).")
+            if dist > normal:
+                reasons.append(f"{target.name} is past the {weapon}'s normal range ({normal} ft)")
+            if dist > 5 and self._threatened(attacker):
+                reasons.append(f"an enemy is within 5 feet of {attacker.name}")
+        ally = any(o.id != attacker.id and o.side == attacker.side and self._can_threaten(o)
+                   and o.id in board.positions and board.distance_between(o.id, target.id) <= 5
+                   for o in self.combatants.values())
+        return Geometry(dist, dist <= 5, is_ranged, ally, tuple(reasons))
+
+    def push(self, target_id: str, away_from_id: str, feet: int) -> str:
+        """Forced movement straight away from a creature, square by square; stops at a wall, a creature or the
+        board's edge. Returns the copy."""
+        board = self.board
+        target = self.combatants[target_id]
+        src, at = board.positions[away_from_id], board.positions[target_id]
+        dc = (at.col > src.col) - (at.col < src.col)
+        dr = (at.row > src.row) - (at.row < src.row)
+        why = None
+        for _ in range(feet // 5):
+            nxt = Square(at.col + dc, at.row + dr)
+            if not board.in_bounds(nxt):
+                why = "the board's edge"
+            elif board.terrain_at(nxt) == "wall":
+                why = "a wall"
+            elif board.occupant(nxt) is not None:
+                why = f"{self.combatants[board.occupant(nxt)].name} is in the way"
+            if why:
+                break
+            at = nxt
+        if at == board.positions[target_id]:
+            return f"{target.name} is pushed but can't move ({why})."
+        board.positions[target_id] = at
+        return f"{target.name} is pushed to {at}."

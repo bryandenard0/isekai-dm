@@ -13,10 +13,11 @@ from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.druid import DruidFeatures
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
-from isekai_dm.combat.movement import MovementFeatures
+from isekai_dm.combat.movement import GeometryFeatures, MovementFeatures
 from isekai_dm.combat.paladin import PaladinFeatures
 from isekai_dm.combat.ranger import RangerFeatures
 from isekai_dm.combat.sorcerer import SorcererFeatures
+from isekai_dm.combat.spells import PUSHABLE, _size
 from isekai_dm.combat.warlock import WarlockFeatures
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
@@ -107,7 +108,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
 
 
-class ClassFeatures(MovementFeatures, BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, SorcererFeatures,
+class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, SorcererFeatures,
                     WarlockFeatures):
     """Per-class actions, mixed into Encounter."""
 
@@ -253,7 +254,10 @@ class ClassFeatures(MovementFeatures, BardFeatures, ClericFeatures, DruidFeature
             notes.append(f"Graze: {t} takes {report.taken} {kind} damage.")
             return replace(result, damage=report, notes=result.notes + tuple(notes))
         elif mastery == "push" and result.hit:
-            notes.append(f"Push: {a} can push {t} up to 10 feet away (if it's Large or smaller).")
+            if self.board is not None and _size(srd, target) in PUSHABLE:
+                notes.append(f"Push: {self.push(target.id, attacker.id, 10)}")
+            else:
+                notes.append(f"Push: {a} can push {t} up to 10 feet away (if it's Large or smaller).")
         elif mastery == "slow" and result.hit and dealt:
             notes.append(f"Slow: {t}'s Speed drops by 10 feet until the start of {a}'s next turn.")
         return replace(result, notes=result.notes + tuple(notes)) if notes else result
@@ -272,6 +276,11 @@ class ClassFeatures(MovementFeatures, BardFeatures, ClericFeatures, DruidFeature
             raise ActionError("Cleave needs a hit with that weapon this turn first.")
         if target.id in hits:
             raise ActionError("Cleave must target a different creature.")
+        if self.board is not None:
+            first = self.combatants[hits[-1]]
+            if self.board.distance_between(first.id, target.id) > 5:
+                raise ActionError(f"Cleave's second target must be within 5 feet of {first.name}.")
+            self._geometry(srd, attacker, target, weapon, False)  # and within the weapon's reach
         self._once_per_turn.add((attacker.id, "cleave"))
         return self._resolve_attack(srd, attacker, target, weapon, within_5ft=True, ranged=False,
                                     add_ability_to_damage=False, attack_action=False)
