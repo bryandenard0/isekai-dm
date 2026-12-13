@@ -167,8 +167,8 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
                         res.parts[0][1], res.rescue)
 
 
-def _monster_action(srd: Srd, attacker: Combatant, action: str) -> dict:
-    record = srd.monster(attacker.monster_index)
+def _monster_action(srd: Srd, attacker: Combatant, action: str, stat_block: str | None = None) -> dict:
+    record = srd.monster(stat_block or attacker.monster_index)
     attacks = [a for a in record.get("actions", []) if "attack_bonus" in a]
     key = normalize(action)
     for a in attacks:
@@ -186,9 +186,11 @@ AttackHook = Callable[[int], int]  # called with the total of an attack that wou
 
 def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str, *, within_5ft: bool,
                    ranged: bool, rng: Rng, nonlethal: bool = False, damage_hook: DamageHook | None = None,
-                   attack_hook: AttackHook | None = None, **context_kwargs) -> CombatAttack:
+                   attack_hook: AttackHook | None = None, stat_block: str | None = None,
+                   **context_kwargs) -> CombatAttack:
+    """An attack from a stat block: the monster's own, or `stat_block` (a Druid in Wild Shape)."""
     require_can_act(attacker)
-    act = _monster_action(srd, attacker, action)
+    act = _monster_action(srd, attacker, action, stat_block)
     ctx = attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs)
     bonus = act["attack_bonus"] + d20_penalty(attacker)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)

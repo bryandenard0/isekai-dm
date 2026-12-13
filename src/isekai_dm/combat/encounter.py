@@ -14,18 +14,23 @@ from isekai_dm.combat.attack import (
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
+from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
+from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
-from isekai_dm.rules.features import spend
+from isekai_dm.rules.features import spend, uses_left
+from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import PROFICIENCY, CheckResult, ability_check
+from isekai_dm.rules.sorcery import METAMAGIC, check_metamagic, metamagic_key
 from isekai_dm.rules.spellcasting import (
     SpellError,
     always_prepared,
     expend_slot,
     is_pact_caster,
+    knows_cantrip,
     max_slots,
     slots_left,
 )
@@ -57,8 +62,11 @@ class Concentration:
     save_ability: str | None = None              # for targets that repeat the save each turn
     dc: int | None = None
     repeat_save: bool = False
+    extended: bool = False  # Extended Spell: Advantage on the Con saves to keep it
 
 
+MM_NOTES = {"distant": "Distant Spell: range doubled.",
+            "subtle": "Subtle Spell: no Verbal, Somatic or Material components."}
 CONCENTRATION_DC_MIN = 10
 CONCENTRATION_DC_MAX = 30
 
@@ -97,6 +105,7 @@ class Encounter(ClassFeatures):
         self.hide_totals = {}
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
+        self._quickened: set[str] = set()  # who cast a Quickened spell this turn (no level 1+ spell after)
         self._once_per_turn: set[tuple[str, str]] = set()  # (combatant id, feature) used this turn
         self._had_turn: set[str] = set()  # combatants whose turn has started at least once
         self._melee_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical)
@@ -110,7 +119,9 @@ class Encounter(ClassFeatures):
         self.timed_effects: list[dict] = []
         self.rage_added: dict[str, frozenset[str]] = {}   # resistances each Rage added (removed when it ends)
         self.inspiration: dict[str, tuple[str, str]] = {}  # holder -> (Bard id, Bardic Inspiration die)
-        self.turned: dict[str, str] = {}  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
+        self.turned: dict[str, str] = {}
+        self.wild_forms: dict[str, WildForm] = {}  # Druids in Wild Shape
+        self.innate: dict[str, int] = {}  # Sorcerer -> round whose turn start ends Innate Sorcery  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
         self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
@@ -129,6 +140,7 @@ class Encounter(ClassFeatures):
         self._had_turn.add(c.id)
         c.effects.discard("addled")  # Addle lasts until the start of the creature's next turn
         self._slot_spent.clear()
+        self._quickened.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
@@ -147,6 +159,8 @@ class Encounter(ClassFeatures):
             if raging.dead or "incapacitated" in raging.conditions:
                 notes += self.end_rage(raging_id, f"{raging.name} is Incapacitated.")
         notes += self._turn_undead_lapses()
+        notes += self._wild_shape_lapses()
+        notes += self._innate_fades(c.id)
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -166,6 +180,7 @@ class Encounter(ClassFeatures):
                 else:
                     self.vexes[key] = True
         self._slot_spent.clear()
+        self._quickened.clear()
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
@@ -237,7 +252,9 @@ class Encounter(ClassFeatures):
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
-        if attacker.kind == "character":  # check the name before spending the Action
+        if attacker.id in self.wild_forms:  # a Druid in Wild Shape attacks with the Beast's actions
+            _monster_action(srd, attacker, weapon_or_action, self.wild_forms[attacker.id].beast)
+        elif attacker.kind == "character":  # check the name before spending the Action
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
@@ -275,6 +292,7 @@ class Encounter(ClassFeatures):
                         add_ability_to_damage: bool = True, attack_action: bool = True,
                         damage_hook=None, attack_hook=None) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
+        hp_before = target.hp
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
         helper = self.help_marks.get(target.id)
@@ -285,7 +303,10 @@ class Encounter(ClassFeatures):
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
                   "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook,
                   "attack_hook": attack_hook}
-        if attacker.kind == "character":
+        beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
+        if beast is not None:
+            result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, **kwargs)
+        elif attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
             if not add_ability_to_damage:
@@ -309,14 +330,15 @@ class Encounter(ClassFeatures):
                            ("Colossus Slayer", "colossus-slayer")):
             if any(x == label for x, _, _ in result.extra):
                 self._once_per_turn.add((attacker.id, key))
-        if attacker.kind == "character":
+        if attacker.kind == "character" and beast is None:
             result = self._weapon_mastery(srd, attacker, target, result)
             if result.hit and not ranged:
                 self._melee_hits[attacker.id] = (target.id, result.critical)
             if attack_action:
                 self._turn_attacks.setdefault(attacker.id, []).append((target.id, result.weapon_index, result.hit))
         if result.damage is not None:
-            result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage)))
+            result = replace(result, notes=result.notes + tuple(self.after_damage(target.id, result.damage))
+                             + tuple(self._dark_ones_blessing(attacker, target, hp_before)))
         return result
 
     def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
@@ -324,7 +346,14 @@ class Encounter(ClassFeatures):
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if c.character is not None:
-            result = ability_check(srd, c.character, ability, skill=skill, dc=dc, rng=self.rng, mode=mode,
+            ch = c.character
+            if c.id in self.wild_forms and ability in PHYSICAL:  # Wild Shape: the Beast's Str/Dex/Con
+                ch = replace(ch, ability_scores={**ch.ability_scores, **{a: c.ability_scores[a] for a in PHYSICAL}})
+                own = skill_bonus(srd, ch, skill) if skill else modifier(ch.ability_scores[ability])
+                listed = beast_skill(srd, self.wild_forms[c.id].beast, skill)
+                if listed is not None and listed > own:  # the stat block's skill bonus, if higher
+                    extra = (*extra, (f"{srd.monster(self.wild_forms[c.id].beast)['name']}'s skill", listed - own))
+            result = ability_check(srd, ch, ability, skill=skill, dc=dc, rng=self.rng, mode=mode,
                                    extra_parts=extra, rescue_die=self._held_die(c.id))
             if any(label == "Bardic Inspiration" for label, _ in result.parts):
                 del self.inspiration[c.id]
@@ -375,20 +404,25 @@ class Encounter(ClassFeatures):
 
     # --- spells --------------------------------------------------------
     def cast(self, srd: Srd, spell: str, *, targets: list[str], slot_level: int | None = None,
-             within_5ft: bool = False, caster_id: str | None = None, free: bool = False) -> SpellResult:
+             within_5ft: bool = False, caster_id: str | None = None, free: bool = False,
+             metamagic: dict | None = None) -> SpellResult:
         """Cast a prepared spell or known cantrip. Every check runs before anything is spent.
-        `free`: a Ranger's Hunter's Mark through Favored Enemy, with no spell slot."""
+        `free`: a Ranger's Hunter's Mark through Favored Enemy, with no spell slot.
+        `metamagic`: Sorcerer options, e.g. {"quickened": True, "heightened": "goblin-1", "careful": ["Mei"],
+        "transmuted": "cold"}."""
         caster = self._get(caster_id or self.current)
         ch = caster.character
         if caster.kind != "character" or ch is None:
             raise SpellError(f"{caster.name} has no spellcasting sheet; monster spells are actions.")
         if "rage" in caster.effects:
             raise SpellError("You can't cast spells while raging.")
+        if caster.id in self.wild_forms:
+            raise SpellError(f"{caster.name} can't cast spells in Wild Shape.")
         p = spell_profile(srd, spell)
         if free:
             self._free_cast_ready(srd, caster, p)
         if p.level == 0:
-            if p.index not in ch.cantrips:
+            if not knows_cantrip(srd, ch, p.index):
                 raise SpellError(f"{p.name} is not one of {ch.name}'s cantrips.")
             if slot_level not in (None, 0):
                 raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")
@@ -413,6 +447,8 @@ class Encounter(ClassFeatures):
                     raise SpellError(f"{ch.name} has no level {slot} spell slots left.")
                 if caster.id in self._slot_spent:
                     raise SpellError("You can expend only one spell slot per turn; cast a cantrip instead.")
+                if caster.id in self._quickened:
+                    raise SpellError("After a Quickened spell, no level 1+ spell can be cast this turn.")
         if p.index == "divine-smite":
             raise SpellError("Divine Smite lands right after a melee hit: use smite() instead of cast().")
         if p.index == "hunters-mark":
@@ -425,13 +461,17 @@ class Encounter(ClassFeatures):
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):
             raise SpellError("A creature is listed twice; name each target once.")
+        mm_keys, mm_cost = check_metamagic(srd, ch, p, metamagic, targets) if metamagic else ((), 0)
+        mm = {metamagic_key(k): v for k, v in (metamagic or {}).items()}
+        if "quickened" in mm_keys and caster.id in self._slot_spent:
+            raise SpellError("Quickened Spell can't be used after casting a level 1+ spell this turn.")
         if p.kind in ("attack", "save", "heal", "auto_damage"):
             if not targets:
                 raise SpellError(f"{p.name} needs a target.")
             if p.kind in ("attack", "auto_damage"):
                 limit = projectile_count(p, slot_level=slot, character_level=ch.level)
             elif p.max_targets is not None:
-                limit = p.max_targets + p.per_slot_targets * max(0, slot - p.level)
+                limit = p.max_targets + p.per_slot_targets * (max(0, slot - p.level) + ("twinned" in mm_keys))
             else:
                 limit = None
             if limit is not None and len(targets) > limit:
@@ -439,14 +479,24 @@ class Encounter(ClassFeatures):
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
-        kind = p.casting
+        hp_before = {t.id: t.hp for t in resolved}
+        kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
+        if "quickened" in mm_keys:
+            self._quickened.add(caster.id)
         if free:
             caster.character = ch = spend(srd, ch, "favored-enemy")
         elif slot:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
         notes: list[str] = []
+        if mm_cost:
+            for key in mm_keys:
+                caster.character = ch = spend(srd, ch, "sorcery-points", METAMAGIC[key].cost)
+                left = uses_left(srd, ch)["sorcery-points"]
+                cost = METAMAGIC[key].cost
+                notes.append(f"🔮 {METAMAGIC[key].name} (-{cost} Sorcery Point{'s' if cost > 1 else ''}, {left} left).")
+        notes += [MM_NOTES[k] for k in mm_keys if k in MM_NOTES]
         ended = None
         if p.concentration and caster.id in self.concentration:  # starting another ends the first
             ended = self.concentration[caster.id].spell
@@ -454,7 +504,13 @@ class Encounter(ClassFeatures):
         outcomes, shared, spell_notes, dc = resolve_spell(
             srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
             dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
-            with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None)
+            with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
+            dc_bonus=1 if caster.id in self.innate else 0,
+            advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
+            careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
+            heightened=mm.get("heightened") if "heightened" in mm_keys else None,
+            empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
+            seeking="seeking" in mm_keys, transmute=mm.get("transmuted") if "transmuted" in mm_keys else None)
         notes += spell_notes
         rescued = next((o.rescue for o in outcomes if o.rescue), 0)
         if rescued:
@@ -466,7 +522,7 @@ class Encounter(ClassFeatures):
         if started:
             self.concentration[caster.id] = Concentration(
                 caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
-                p.save_ability, dc, p.repeat_save)
+                p.save_ability, dc, p.repeat_save, extended="extended" in mm_keys)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
             if p.index == "hunters-mark" and resolved:
                 notes += self._place_mark(srd, caster, resolved[0])
@@ -477,6 +533,8 @@ class Encounter(ClassFeatures):
         for o in outcomes:
             if o.damage is not None:
                 notes += self.after_damage(o.target_id, o.damage)
+        for t in resolved:
+            notes += self._dark_ones_blessing(caster, t, hp_before[t.id])
         return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc)
 
     def end_concentration(self, caster_id: str, reason: str = "") -> list[str]:
@@ -501,6 +559,7 @@ class Encounter(ClassFeatures):
         if target_id in self.turned and report.taken > 0:  # damage breaks Turn Undead
             rage_notes += self._free_turned(target_id)
         rage_notes += self._turn_undead_lapses()
+        rage_notes += self._wild_shape_lapses()
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
             rage_notes = self.end_rage(target_id, "")
         conc = self.concentration.get(target_id)
@@ -511,7 +570,11 @@ class Encounter(ClassFeatures):
         if report.taken - report.absorbed_by_temp <= 0:
             return rage_notes
         dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))
-        save = combatant_save(c, "con", dc, self.rng, rescue_die=self._held_die(c.id))
+        save = combatant_save(c, "con", dc, self.rng, rescue_die=self._held_die(c.id),
+                              advantage_from=tuple(why for why, on in (
+                                  (f"{c.name}'s Extended Spell", conc.extended),
+                                  (f"{c.name}'s Eldritch Mind", c.character is not None
+                                   and has_invocation(c.character, "eldritch-mind"))) if on))
         shown = "automatic failure" if save.auto_fail else str(save.total)
         notes = [f"{c.name} makes a Constitution save to keep concentrating on {conc.name}: {shown} vs DC {dc}."]
         if save.rescue:

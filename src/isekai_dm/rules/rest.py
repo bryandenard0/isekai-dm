@@ -52,7 +52,9 @@ def long_rest(ch: Character) -> RestResult:
     """All HP and spent Hit Point Dice back, one Exhaustion level removed, Temporary HP end."""
     _alive(ch)
     new = replace(ch, current_hp=ch.max_hp, temp_hp=0, hit_dice_spent=0, exhaustion=max(0, ch.exhaustion - 1),
-                  slots_expended={}, resources_spent={})
+                  slots_expended={}, resources_spent={}, created_slots={})
+    if ch.familiar_source == "wild-companion":  # the Fey spirit leaves at the end of a Long Rest
+        new = replace(new, familiar=None, familiar_source=None)
     notes = ("Hit points and Hit Point Dice fully restored.",)
     if ch.slots_expended:
         notes += ("Spell slots restored.",)

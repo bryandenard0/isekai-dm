@@ -28,3 +28,16 @@ def next_turn_of(enc, combatant_id):
         enc.start_turn()
         if enc.current == combatant_id:
             return
+
+
+# Spell lists for the Druid / Sorcerer / Warlock fixtures (Plan 2c-4)
+HANA_4 = ["Cure Wounds", "Healing Word", "Entangle", "Faerie Fire"]
+HANA_5 = [*HANA_4, "Thunderwave"]
+HANA_6 = [*HANA_5, "Moonbeam"]
+HANA_FORMS = ["Wolf", "Rat", "Riding Horse", "Spider"]
+REN_2 = ["Magic Missile", "Shield"]
+REN_4 = [*REN_2, "Sleep", "Thunderwave"]
+REN_6 = [*REN_4, "Scorching Ray", "Ray of Sickness"]
+AKIRA_2 = ["Hex", "Charm Person"]
+AKIRA_3 = [*AKIRA_2, "Hellish Rebuke"]
+AKIRA_4 = [*AKIRA_3, "Misty Step"]

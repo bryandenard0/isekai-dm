@@ -55,7 +55,11 @@ def max_slots(srd: Srd, ch: Character) -> dict[int, int]:
 
 
 def slots_left(srd: Srd, ch: Character) -> dict[int, int]:
-    return {n: max(0, count - ch.slots_expended.get(n, 0)) for n, count in max_slots(srd, ch).items()}
+    """Slots left: the class's own minus those expended, plus Font of Magic slots not yet spent."""
+    left = {n: max(0, count - ch.slots_expended.get(n, 0)) for n, count in max_slots(srd, ch).items()}
+    for n, extra in ch.created_slots.items():
+        left[n] = left.get(n, 0) + extra
+    return dict(sorted(left.items()))
 
 
 def expend_slot(srd: Srd, ch: Character, level: int) -> Character:
@@ -65,9 +69,13 @@ def expend_slot(srd: Srd, ch: Character, level: int) -> Character:
         raise SpellError(f"{ch.name} has no level {level} spell slots (slot levels: {have}).")
     if left[level] == 0:
         raise SpellError(f"{ch.name} has no level {level} spell slots left.")
-    spent = dict(ch.slots_expended)
-    spent[level] = spent.get(level, 0) + 1
-    return replace(ch, slots_expended=spent)
+    if max_slots(srd, ch).get(level, 0) - ch.slots_expended.get(level, 0) > 0:  # the class's own slots first
+        spent = dict(ch.slots_expended)
+        spent[level] = spent.get(level, 0) + 1
+        return replace(ch, slots_expended=spent)
+    made = dict(ch.created_slots)
+    made[level] -= 1
+    return replace(ch, created_slots={k: v for k, v in made.items() if v})
 
 
 ARCANE_RECOVERY_MAX_SLOT = 5
@@ -101,6 +109,23 @@ def arcane_recovery(srd: Srd, ch: Character, slots: dict[int, int]) -> Character
         spent[level] -= count
     spent = {k: v for k, v in spent.items() if v}
     return spend(srd, replace(ch, slots_expended=spent), "arcane-recovery")
+
+
+def magical_cunning(srd: Srd, ch: Character) -> Character:
+    """A 1-minute rite, once per Long Rest: regain expended Pact Magic slots, up to half the maximum (rounded up)."""
+    from isekai_dm.rules.features import spend, uses_left  # features imports this module
+
+    if "magical-cunning" not in uses_left(srd, ch):
+        raise SpellError(f"{ch.name} doesn't have Magical Cunning (Warlock level 2).")
+    if uses_left(srd, ch)["magical-cunning"] == 0:
+        raise SpellError("Magical Cunning is already used; it returns on a Long Rest.")
+    level, top = next(iter(max_slots(srd, ch).items()))
+    spent = ch.slots_expended.get(level, 0)
+    if spent == 0:
+        raise SpellError(f"{ch.name} has no Pact Magic slots expended to regain.")
+    back = min(spent, -(-top // 2))
+    left = {**ch.slots_expended, level: spent - back}
+    return spend(srd, replace(ch, slots_expended={k: v for k, v in left.items() if v}), "magical-cunning")
 
 
 # --- Choosing and changing spells -------------------------------------------------------------
@@ -256,10 +281,34 @@ _ALWAYS_PREPARED = (  # (class, subclass or None, from level, spell index)
     ("cleric", "life-domain", 3, "bless"),
     ("cleric", "life-domain", 3, "cure-wounds"),
     ("cleric", "life-domain", 3, "lesser-restoration"),
+    ("sorcerer", "draconic-sorcery", 3, "alter-self"),
+    ("sorcerer", "draconic-sorcery", 3, "chromatic-orb"),
+    ("sorcerer", "draconic-sorcery", 3, "command"),
+    ("sorcerer", "draconic-sorcery", 3, "dragons-breath"),
+    ("warlock", "fiend-patron", 3, "burning-hands"),
+    ("warlock", "fiend-patron", 3, "command"),
+    ("warlock", "fiend-patron", 3, "scorching-ray"),
+    ("warlock", "fiend-patron", 3, "suggestion"),
 )
+LAND_SPELLS = {  # Circle of the Land spells at Druid level 3, by the land chosen
+    "arid": ("blur", "burning-hands", "fire-bolt"),
+    "polar": ("fog-cloud", "hold-person"),
+    "temperate": ("misty-step",),
+    "tropical": ("acid-splash", "ray-of-sickness", "web"),
+}
 EXTRA_CANTRIP_ORDERS = ("thaumaturge", "magician")
 
 
 def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:
-    return tuple(spell for cls, sub, level, spell in _ALWAYS_PREPARED
-                 if ch.class_index == cls and ch.level >= level and (sub is None or ch.subclass == sub))
+    """Spells (and cantrips) a class or subclass always has ready; they don't count against the limits."""
+    spells = [spell for cls, sub, level, spell in _ALWAYS_PREPARED
+              if ch.class_index == cls and ch.level >= level and (sub is None or ch.subclass == sub)]
+    if ch.subclass == "circle-of-the-land" and ch.level >= 3 and ch.land:
+        spells += LAND_SPELLS[ch.land]
+    if any(i == "pact-of-the-tome" for i in ch.invocations):
+        spells += ch.tome_spells
+    return tuple(dict.fromkeys(spells))
+
+
+def knows_cantrip(srd: Srd, ch: Character, index: str) -> bool:
+    return index in ch.cantrips or index in always_prepared(srd, ch)

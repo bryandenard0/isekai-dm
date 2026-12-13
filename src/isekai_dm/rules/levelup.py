@@ -6,7 +6,9 @@ from dataclasses import replace
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
-from isekai_dm.rules.features import apply_choices, choices_at, feature_indexes
+from isekai_dm.rules.features import LANDS, apply_choices, choices_at, feature_indexes, pick_wild_forms
+from isekai_dm.rules.invocations import invocation_names
+from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import (
     WIZARD_SPELLS_PER_LEVEL,
     SpellError,
@@ -19,6 +21,9 @@ from isekai_dm.srd import Srd, SrdLookupError, normalize
 MAX_LEVEL_NOW = 3
 HUNTERS_PREY = ("colossus-slayer", "horde-breaker")
 PREPARES_ON_LEVEL_UP = ("paladin", "ranger")
+
+
+DRACONIC_HP_AT_3 = 3
 
 
 def hp_gain(srd: Srd, ch: Character) -> int:
@@ -54,7 +59,10 @@ def _primal_skill(srd: Srd, ch: Character, name: str) -> str:
 def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_style: str | None = None,
              expertise=(), skill: str | None = None, hunters_prey: str | None = None,
              prepared: list[str] | None = None, cantrips: list[str] | None = None,
-             spellbook_add: list[str] | None = None, bonus_skills=(), savant=()) -> Character:
+             spellbook_add: list[str] | None = None, bonus_skills=(), savant=(), wild_forms=(),
+             land: str | None = None, metamagic=(), replace_metamagic: tuple[str, str] | None = None,
+             invocations=(), replace_invocation: tuple[str, str] | None = None, pact_weapon: str | None = None,
+             pact_damage: str | None = None, tome_cantrips=(), tome_rituals=()) -> Character:
     """The character at the next level. Raises CreationError and leaves `ch` unchanged on any problem."""
     if ch.level >= MAX_LEVEL_NOW:
         raise CreationError("Levels above 3 arrive with a later update.")
@@ -78,6 +86,25 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     elif skill is not None:
         raise CreationError(f"A level {level} {class_name} doesn't pick a new skill.")
 
+    if "wild_forms" in grants:
+        if not wild_forms:
+            raise CreationError(f"At level {level} a {class_name} learns 4 Wild Shape forms; pass `wild_forms`.")
+        new = replace(new, wild_forms=pick_wild_forms(srd, ch, wild_forms))
+    elif wild_forms:
+        raise CreationError(f"A level {level} {class_name} doesn't learn Wild Shape forms.")
+
+    if new.subclass == "circle-of-the-land" and ch.subclass is None:
+        key = normalize(land or "")
+        if key not in LANDS:
+            raise CreationError(f"The Circle of the Land chooses a land: {', '.join(LANDS)}.")
+        new = replace(new, land=key)
+    elif land is not None:
+        raise CreationError("Only a Druid joining the Circle of the Land chooses a land.")
+
+    if new.subclass == "draconic-sorcery":  # Draconic Resilience: +3 HP at level 3, +1 per later level
+        bonus = DRACONIC_HP_AT_3 if ch.subclass is None else 1
+        new = replace(new, max_hp=new.max_hp + bonus, current_hp=new.current_hp + bonus)
+
     if "hunters_prey" in grants:
         key = normalize(hunters_prey or "")
         if key not in HUNTERS_PREY:
@@ -86,7 +113,10 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     elif hunters_prey is not None:
         raise CreationError(f"A level {level} {class_name} doesn't choose a Hunter's Prey option.")
 
-    new = apply_choices(srd, new, level, expertise=expertise, fighting_style=fighting_style)
+    new = apply_choices(srd, new, level, expertise=expertise, fighting_style=fighting_style, metamagic=metamagic,
+                        replace_metamagic=replace_metamagic, invocations=invocations,
+                        replace_invocation=replace_invocation, pact_weapon=pact_weapon, pact_damage=pact_damage,
+                        tome_cantrips=tome_cantrips, tome_rituals=tome_rituals)
     new = _lore_skills(srd, new, list(bonus_skills))
     new = _spell_growth(srd, ch, new, prepared=prepared, cantrips=cantrips, spellbook_add=spellbook_add,
                         savant=list(savant))
@@ -206,4 +236,13 @@ def level_up_summary(srd: Srd, before: Character, after: Character) -> list[str]
         lines.append(f"New: {', '.join(class_new)}.")
     if after.subclass and sub_new:
         lines.append(f"New subclass: {srd.subclass(after.subclass)['name']} — {', '.join(sub_new)}.")
+    if after.wild_forms != before.wild_forms:
+        lines.append(f"Wild Shape forms: {', '.join(srd.monster(f)['name'] for f in after.wild_forms)}.")
+    if after.land != before.land and after.land:
+        lines.append(f"Land: {after.land.title()}.")
+    if after.metamagic != before.metamagic:
+        lines.append(f"Metamagic: {', '.join(METAMAGIC[k].name for k in after.metamagic)}.")
+    if after.invocations != before.invocations:
+        gained = replace(after, invocations=tuple(i for i in after.invocations if i not in before.invocations))
+        lines.append(f"Invocations: {', '.join(invocation_names(gained, srd))}.")
     return lines

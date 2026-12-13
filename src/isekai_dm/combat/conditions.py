@@ -96,9 +96,9 @@ def _context(adv: list[str], dis: list[str], **flags) -> RollContext:
 
 def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, ranged: bool,
                    attacker_grappled_by: str | None = None, help_from: str | None = None,
-                   target_dodging: bool = False) -> RollContext:
+                   target_dodging: bool = False, advantage_from: tuple[str, ...] = ()) -> RollContext:
     a, t = attacker.name, target.name
-    adv: list[str] = []
+    adv: list[str] = [f"Advantage: {why}." for why in advantage_from]
     dis: list[str] = []
     for cond in _ATTACKER_DISADVANTAGE:
         if cond in attacker.conditions:
@@ -131,10 +131,11 @@ def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, 
     return _context(adv, dis, auto_crit=auto_crit)
 
 
-def save_context(c: Combatant, ability: str, *, dodging: bool = False) -> RollContext:
+def save_context(c: Combatant, ability: str, *, dodging: bool = False, advantage_from: tuple[str, ...] = (),
+                 disadvantage_from: tuple[str, ...] = ()) -> RollContext:
     ability = normalize_ability(ability)
-    adv: list[str] = []
-    dis: list[str] = []
+    adv: list[str] = [f"Advantage: {why}." for why in advantage_from]
+    dis: list[str] = [f"Disadvantage: {why}." for why in disadvantage_from]
     if ability in ("str", "dex"):
         for cond in _AUTO_FAIL_STR_DEX:
             if cond in c.conditions:

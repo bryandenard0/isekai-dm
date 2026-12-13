@@ -11,6 +11,7 @@ from isekai_dm.srd import Srd, SrdLookupError
 _SKILL_PREFIX = "skill-"
 _SAVE_PREFIX = "saving-throw-"
 _SPELL_LISTS = ("cantrips", "prepared_spells", "spellbook")
+_TUPLES = ("wild_forms", "metamagic", "invocations", "tome_spells")
 _SETS = ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies", "expertise")
 
 
@@ -47,14 +48,25 @@ class Character:
     hunters_prey: str | None = None
     resources_spent: dict[str, int] = field(default_factory=dict)
     order: str | None = None  # Cleric Divine Order / Druid Primal Order
+    wild_forms: tuple[str, ...] = ()  # Druid Wild Shape known forms (monster indexes)
+    land: str | None = None  # Circle of the Land's land type
+    metamagic: tuple[str, ...] = ()  # Sorcerer Metamagic option indexes
+    invocations: tuple[str, ...] = ()  # Warlock invocations; cantrip-bound ones as "<index>:<cantrip>"
+    pact_weapon: str | None = None  # Pact of the Blade weapon name (one of `weapons`)
+    pact_damage: str | None = None  # Pact of the Blade damage type, if changed
+    tome_spells: tuple[str, ...] = ()  # Pact of the Tome cantrips and rituals
+    familiar: str | None = None
+    familiar_source: str | None = None  # "wild-companion" | "find-familiar" | "pact-of-the-chain"
+    created_slots: dict[int, int] = field(default_factory=dict)  # Font of Magic slots (gone on a Long Rest)
 
     def to_dict(self) -> dict:
         d = asdict(self)
         for key in _SETS:
             d[key] = sorted(d[key])
-        for key in ("weapons", "weapon_masteries", *_SPELL_LISTS):
+        for key in ("weapons", "weapon_masteries", *_SPELL_LISTS, *_TUPLES):
             d[key] = list(d[key])
-        d["slots_expended"] = {str(k): v for k, v in d["slots_expended"].items()}
+        for key in ("slots_expended", "created_slots"):
+            d[key] = {str(k): v for k, v in d[key].items()}
         return d
 
     @classmethod
@@ -67,7 +79,10 @@ class Character:
         d["resources_spent"] = dict(d.get("resources_spent", {}))
         for key in _SPELL_LISTS:
             d[key] = tuple(d.get(key, ()))
-        d["slots_expended"] = {int(k): v for k, v in d.get("slots_expended", {}).items()}
+        for key in _TUPLES:
+            d[key] = tuple(d.get(key, ()))
+        for key in ("slots_expended", "created_slots"):
+            d[key] = {int(k): v for k, v in d.get(key, {}).items()}
         return cls(**d)
 
 

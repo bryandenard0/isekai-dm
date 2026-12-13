@@ -14,6 +14,8 @@ def armor_class(srd: Srd, ch: Character) -> int:
             ac = max(ac, 10 + dex + modifier(ch.ability_scores["con"]))
         elif ch.class_index == "monk" and not ch.shield:  # Unarmored Defense, no Shield
             ac = max(ac, 10 + dex + modifier(ch.ability_scores["wis"]))
+        elif ch.class_index == "sorcerer" and ch.subclass == "draconic-sorcery":  # Draconic Resilience scales
+            ac = max(ac, 10 + dex + modifier(ch.ability_scores["cha"]))
     else:
         rule = srd.equipment(ch.armor)["armor_class"]
         if rule.get("dex_bonus"):

@@ -36,7 +36,12 @@ def _attack_line(o: TargetOutcome, name: str) -> str:
             return f"{head} Miss. {_potent(o)}{_fate(o, name)}"
         return f"{head} Miss."
     verdict = "Critical hit" if o.critical else "Hit"
-    return f"{head} {verdict} for {_damage_words(o.damage.taken, o.damage.damage_type)}.{_fate(o, name)}"
+    agonizing = next((n for n in o.notes if n.startswith(AGONIZING)), None)
+    extra = f" (Agonizing Blast +{agonizing.split('+')[1].split()[0]})" if agonizing else ""
+    return f"{head} {verdict} for {_damage_words(o.damage.taken, o.damage.damage_type)}{extra}.{_fate(o, name)}"
+
+
+AGONIZING = "Agonizing Blast:"
 
 
 def _potent(o: TargetOutcome) -> str:
@@ -53,6 +58,8 @@ def _failure_effects(o: TargetOutcome) -> str:
 
 def _save_line(o: TargetOutcome, name: str, half: bool) -> str:
     s = o.save
+    if s.roll is None and s.success:  # Careful Spell
+        return f"→ {name} succeeds automatically (Careful Spell)."
     if s.auto_fail:
         match = re.search(r"while (\w+)", s.reasons[0]) if s.reasons else None
         why = f" ({match.group(1)})" if match else ""
@@ -75,7 +82,7 @@ def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     for o in r.outcomes:
         name = names.get(o.target_id, o.target_id)
         for reason in o.notes if o.attack_roll is not None else ():
-            if reason == POTENT_NOTE:
+            if reason == POTENT_NOTE or reason.startswith(AGONIZING):
                 continue
             lines.append(f"📘 {reason}")
         if o.attack_roll is not None:

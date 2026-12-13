@@ -1,13 +1,14 @@
 """Casting a spell in a fight: spell attacks, saving throws, healing and automatic damage."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
 from isekai_dm.combat.hp import DamageReport, apply_hit, heal
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
+from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.resolve import rescue_roll
 from isekai_dm.rules.spellcasting import casting_ability, spell_attack_bonus, spell_save_dc
 from isekai_dm.srd import Srd
@@ -48,6 +49,24 @@ POTENT_CANTRIP = "evoker-potent-cantrip"
 POTENT_NOTE = "Potent Cantrip: half damage."
 
 
+PUSHABLE = ("Tiny", "Small", "Medium", "Large")
+
+
+def _size(srd: Srd, c: Combatant) -> str:
+    return srd.monster(c.monster_index).get("size", "Medium") if c.monster_index else "Medium"
+
+
+def _empower(dmg: RollResult, count: int, rng: Rng) -> tuple[RollResult, int]:
+    """Empowered Spell: reroll up to `count` of the lowest damage dice that rolled under the die's average."""
+    sides = dmg.expr.sides
+    rolls = list(dmg.kept)
+    low = sorted((v, i) for i, v in enumerate(rolls) if v < (sides + 1) / 2)[:count]
+    for _, i in low:
+        rolls[i] = roll(DiceExpr(1, sides), rng).total
+    total = sum(rolls) + dmg.modifier
+    return replace(dmg, rolls=tuple(rolls), kept=tuple(rolls), total=total), len(low)
+
+
 def _caster_mod(srd: Srd, caster: Combatant) -> int:
     return modifier(caster.character.ability_scores[casting_ability(srd, caster.character)])
 
@@ -61,7 +80,10 @@ def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: R
 
 def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Combatant], *, slot: int, rng: Rng,
                   within_5ft: bool = False, dodging: dict[str, bool] | None = None,
-                  nonlethal: bool = False, with_slot: bool | None = None, rescue_die: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  nonlethal: bool = False, with_slot: bool | None = None, rescue_die: str | None = None,
+                  dc_bonus: int = 0, advantage_from: tuple[str, ...] = (), careful: frozenset[str] = frozenset(),
+                  heightened: str | None = None, empowered: int = 0, seeking: bool = False,
+                  transmute: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -69,7 +91,22 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     notes: list[str] = []
     shared: RollResult | None = None
     dc: int | None = None
-    damage_type = p.damage_type or ""
+    damage_type = transmute or p.damage_type or ""
+
+    agonizing = modifier(ch.ability_scores["cha"]) if has_invocation(ch, "agonizing-blast", p.index) else 0
+    agonizing_note = (f"Agonizing Blast: +{agonizing} damage.",) if agonizing else ()
+    repelling = has_invocation(ch, "repelling-blast", p.index)
+
+    def damage(critical: bool = False) -> RollResult:
+        dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
+        if agonizing:
+            dmg = replace(dmg, modifier=dmg.modifier + agonizing, total=dmg.total + agonizing)
+        if empowered:
+            dmg, n = _empower(dmg, empowered, rng)
+            if n and not any(x.startswith("Empowered Spell") for x in notes):
+                notes.append(f"Empowered Spell: rerolled {n} {'die' if n == 1 else 'dice'}.")
+        return dmg
+
     potent = p.level == 0 and POTENT_CANTRIP in caster.features  # Evoker: half damage on a miss or a save
 
     if p.kind == "attack":
@@ -77,9 +114,14 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
-                                 target_dodging=dodging.get(target.id, False))
+                                 target_dodging=dodging.get(target.id, False), advantage_from=advantage_from)
             d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
             hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+            if not hit and seeking:  # Seeking Spell: reroll the first missed attack; the new roll stands
+                seeking = False
+                d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
+                hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+                notes.append("Seeking Spell: rerolled a missed attack.")
             rescue = 0
             if not hit and d20.natural != 1 and rescue_die:  # Bardic Inspiration, spent once
                 rescue = rescue_roll(rescue_die, rng)
@@ -89,8 +131,11 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             report = None
             reasons = ctx.reasons
             if hit:
-                dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
+                dmg = damage(critical)
                 report = apply_hit(target, [(max(0, dmg.total), damage_type)], critical=critical, nonlethal=nonlethal)
+                reasons = (*reasons, *agonizing_note)
+                if repelling and _size(srd, target) in PUSHABLE:
+                    reasons = (*reasons, f"{target.name} is pushed 10 feet away.")
             elif potent and p.dice:
                 dmg = _damage_roll(srd, caster, p, slot, rng)
                 report = apply_hit(target, [(max(0, dmg.total) // 2, damage_type)], nonlethal=nonlethal)
@@ -98,11 +143,18 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
                                           bonus + rescue, target.ac, rescue))
     elif p.kind == "save":
-        dc = spell_save_dc(srd, ch)
+        dc = spell_save_dc(srd, ch) + dc_bonus
         if p.dice:
-            shared = _damage_roll(srd, caster, p, slot, rng)
+            shared = damage()
         for target in targets:
-            save = combatant_save(target, p.save_ability, dc, rng, dodging=dodging.get(target.id, False))
+            if target.id in careful:  # Careful Spell: an automatic success, and no half damage
+                save = SaveResult(target.id, p.save_ability, dc, None, 0, True, False,
+                                  (f"Careful Spell: {target.name} succeeds automatically.",))
+                outcomes.append(TargetOutcome(target.id, None, False, save, None, 0, (), save.reasons))
+                continue
+            hard = ("Heightened Spell",) if target.id == heightened else ()
+            save = combatant_save(target, p.save_ability, dc, rng, dodging=dodging.get(target.id, False),
+                                  disadvantage_from=hard)
             report, added, target_notes = None, [], list(save.reasons)
             amount = 0
             if shared is not None:
@@ -112,6 +164,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                     target_notes.append(POTENT_NOTE)
             if amount > 0:
                 report = apply_hit(target, [(amount, damage_type)], nonlethal=nonlethal)
+                target_notes += agonizing_note
             if not save.success and not target.dead:
                 for cond in p.conditions_on_fail:
                     ok, message = add_condition(target, cond)

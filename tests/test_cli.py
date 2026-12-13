@@ -60,3 +60,13 @@ def test_party_3_demo_is_reproducible(capsys):
     assert capsys.readouterr().out == first
     for shown in ("Level 3 Bard", "🎵", "adds Bardic Inspiration", "✂️", "☀️", "🌿", "damage (half).", "party wins"):
         assert shown in first
+
+
+def test_party_4_demo_is_reproducible(capsys):
+    main(["classes", "--party", "4"])
+    first = capsys.readouterr().out
+    main(["classes", "--party", "4"])
+    assert capsys.readouterr().out == first
+    for shown in ("Level 3 Druid", "Wild Shape forms", "Metamagic", "Invocations", "🐾", "🌸", "✨", "🔮",
+                  "Agonizing Blast", "😈", "party wins"):
+        assert shown in first, shown
