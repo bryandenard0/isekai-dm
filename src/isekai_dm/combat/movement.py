@@ -39,7 +39,8 @@ class MovementFeatures:
 
     def _enemy_squares(self, mover) -> frozenset[Square]:
         return frozenset(sq for cid, sq in self.board.positions.items()
-                         if self.combatants[cid].side != mover.side or self.combatants[cid].dead)
+                         if self.combatants[cid].side != mover.side and not self.combatants[cid].dead
+                         and self.combatants[cid].hp > 0 and "incapacitated" not in self.combatants[cid].conditions)
 
     def _plan_move(self, mover, to: str) -> tuple[int, tuple[Square, ...], Square]:
         """Check a move and find its path. Raises ActionError with the refusal copy; changes nothing."""
@@ -84,7 +85,7 @@ class MovementFeatures:
             for cid, at in self.board.positions.items():
                 e = self.combatants[cid]
                 if (cid in seen or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
-                        or "addled" in e.effects
+                        or "addled" in e.effects or not _has_melee(srd, e)
                         or not self.turns[cid].reaction):
                     continue
                 reach = reach_of(srd, e)
@@ -98,6 +99,7 @@ class MovementFeatures:
               confirm: bool) -> MoveResult:
         start = self.board.positions[mover.id]
         self.offers.clear()
+        self.offer_squares.clear()
         provoked = self._provocations(srd, mover, start, path)
         if provoked and not confirm:
             names = [self.combatants[cid].name for _, cid in provoked]
@@ -120,6 +122,7 @@ class MovementFeatures:
                 else:
                     offers.append(cid)
                     self.offers[cid] = mover.id
+                    self.offer_squares[cid] = self.board.positions[mover.id]  # the square being left
             if mover.hp == 0 or mover.dead:
                 break
             walked.append(sq)
@@ -149,6 +152,10 @@ class MovementFeatures:
         result = self.attack(srd, target_id, weapon, within_5ft=True, ranged=False, attacker_id=reactor_id,
                              reaction=True, _opportunity=True)
         self.offers.pop(reactor_id, None)
+        left = self.offer_squares.pop(reactor_id, None)
+        target = self.combatants[target_id]
+        if (target.hp == 0 or target.dead) and left is not None and self.board.occupant(left) is None:
+            self.board.positions[target_id] = left  # it falls where it was leaving
         return result
 
 
@@ -249,6 +256,15 @@ class GeometryFeatures:
                    for o in self.combatants.values())
         return Geometry(dist, dist <= 5, is_ranged, ally, tuple(reasons))
 
+    def _board_kwargs(self, srd: Srd, attacker, target, weapon: str, ranged: bool = False) -> dict:
+        """For attacks resolved outside attack(): check reach/range on a board (raises before anything is spent)
+        and return the derived keyword arguments for _resolve_attack."""
+        if self.board is None:
+            return {}
+        geo = self._geometry(srd, attacker, target, weapon, ranged)
+        return {"within_5ft": geo.within_5ft, "ranged": geo.ranged, "ally_adjacent": geo.ally_adjacent,
+                "disadvantage_from": geo.disadvantage}
+
     def push(self, target_id: str, away_from_id: str, feet: int) -> str:
         """Forced movement straight away from a creature, square by square; stops at a wall, a creature or the
         board's edge. Returns the copy."""
@@ -273,3 +289,11 @@ class GeometryFeatures:
             return f"{target.name} is pushed but can't move ({why})."
         board.positions[target_id] = at
         return f"{target.name} is pushed to {at}."
+
+
+def _has_melee(srd: Srd, c) -> bool:
+    """Can this creature make a melee attack (and so an opportunity attack)? Characters always can."""
+    if c.character is not None:
+        return True
+    return any("attack_bonus" in a and "Melee" in a.get("desc", "")
+               for a in srd.monster(c.monster_index).get("actions", []))

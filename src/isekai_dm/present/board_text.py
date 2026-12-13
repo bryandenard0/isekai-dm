@@ -19,8 +19,9 @@ def token_labels(enc) -> dict[str, str]:
     kinds: Counter = Counter()
     for c in enc.combatants.values():
         if c.kind == "monster":
-            kinds[c.monster_index] += 1
-            label = f"{c.name[0].lower()}{kinds[c.monster_index]}"
+            prefix = c.name[0].lower()
+            kinds[prefix] += 1
+            label = f"{prefix}{kinds[prefix]}"
         else:
             options = [c.name[0].upper() + ch.lower() for ch in c.name[1:] if ch.isalpha()]
             label = next((o for o in options if o not in used),

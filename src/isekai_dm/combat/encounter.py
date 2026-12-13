@@ -89,6 +89,8 @@ class Encounter(ClassFeatures):
         self.rng = rng
         self.board = board  # the battle board, or None for a fight without one
         self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
+        self.offer_squares: dict = {}  # character -> the square the mover was leaving when it provoked
+        self.slows: dict[str, str] = {}  # Slowed creature -> who slowed it (ends at that creature's turn start)
         self.surprised = set(surprised)
         self.nonlethal = nonlethal
         self.combatants = {c.id: c for c in combatants}
@@ -149,6 +151,10 @@ class Encounter(ClassFeatures):
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
+        for slowed_id, slower in list(self.slows.items()):  # Slow lasts until the start of the attacker's next turn
+            if slower == c.id:
+                self.combatants[slowed_id].effects.discard("slowed")
+                del self.slows[slowed_id]
         for sapped_id, sapper in list(self.saps.items()):  # Sap lasts until the start of the sapper's next turn
             if sapper == c.id:
                 self.combatants[sapped_id].effects.discard("sapped")
@@ -178,6 +184,7 @@ class Encounter(ClassFeatures):
 
     def end_turn(self) -> str:
         self.offers.clear()
+        self.offer_squares.clear()
         self.combatants[self.current].effects.discard("steady-aim")
         for key, armed in list(self.vexes.items()):  # Vex lasts until the end of the attacker's next turn
             if key[0] == self.current:
@@ -219,6 +226,7 @@ class Encounter(ClassFeatures):
         setattr(turn, kind, False)
         if kind != "reaction":  # opportunity offers last only until the next action
             self.offers.clear()
+            self.offer_squares.clear()
 
     def is_over(self) -> str | None:
         party = any(c.conscious for c in self.combatants.values() if c.side == "party")
@@ -510,8 +518,8 @@ class Encounter(ClassFeatures):
                     d = self.board.distance_between(caster.id, t.id)
                     if d > p.range_ft:
                         raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({p.range_ft} ft).")
-            within_5ft = p.attack == "melee"
-            if p.attack == "ranged" and self._threatened(caster):
+            within_5ft = bool(resolved) and all(self.board.distance_between(caster.id, t.id) <= 5 for t in resolved)
+            if p.attack == "ranged" and not within_5ft and self._threatened(caster):
                 spell_disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
         hp_before = {t.id: t.hp for t in resolved}
         kind = "bonus_action" if "quickened" in mm_keys else p.casting

@@ -87,7 +87,8 @@ def d20_penalty(c: Combatant) -> int:
 def effective_speed(c: Combatant, base: int) -> int:
     if any(x in c.conditions for x in _SPEED_ZERO):
         return 0
-    return max(0, base - 5 * c.exhaustion)
+    slow = 10 if "slowed" in c.effects else 0  # Slow mastery
+    return max(0, base - 5 * c.exhaustion - slow)
 
 
 def _context(adv: list[str], dis: list[str], **flags) -> RollContext:

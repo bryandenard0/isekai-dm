@@ -259,6 +259,8 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeat
             else:
                 notes.append(f"Push: {a} can push {t} up to 10 feet away (if it's Large or smaller).")
         elif mastery == "slow" and result.hit and dealt:
+            target.effects.add("slowed")
+            self.slows[target.id] = attacker.id
             notes.append(f"Slow: {t}'s Speed drops by 10 feet until the start of {a}'s next turn.")
         return replace(result, notes=result.notes + tuple(notes)) if notes else result
 
@@ -302,6 +304,7 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeat
         if (attacker.id, "light-extra") in self._once_per_turn:
             raise ActionError("The Light property gives only one extra attack per turn.")
         require_can_act(attacker)
+        geo = {"within_5ft": within_5ft, "ranged": ranged, **self._board_kwargs(srd, attacker, target, weapon, ranged)}
         ch = attacker.character
         nick = (ch is not None and (attacker.id, "nick") not in self._once_per_turn
                 and any(w in ch.weapon_masteries and mastery_of_index(srd, w) == "nick" for w in light_before | {index}))
@@ -311,8 +314,8 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeat
             self.use("bonus_action")
         self._once_per_turn.add((attacker.id, "light-extra"))
         add_mod = ch is not None and ch.fighting_style == "two-weapon-fighting"
-        return self._resolve_attack(srd, attacker, target, weapon, within_5ft=within_5ft, ranged=ranged,
-                                    add_ability_to_damage=add_mod, attack_action=False)
+        return self._resolve_attack(srd, attacker, target, weapon, add_ability_to_damage=add_mod, attack_action=False,
+                                    **geo)
 
 
 def mastery_of_index(srd: Srd, index: str) -> str | None:
