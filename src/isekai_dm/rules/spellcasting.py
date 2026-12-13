@@ -55,7 +55,11 @@ def max_slots(srd: Srd, ch: Character) -> dict[int, int]:
 
 
 def slots_left(srd: Srd, ch: Character) -> dict[int, int]:
-    return {n: max(0, count - ch.slots_expended.get(n, 0)) for n, count in max_slots(srd, ch).items()}
+    """Slots left: the class's own minus those expended, plus Font of Magic slots not yet spent."""
+    left = {n: max(0, count - ch.slots_expended.get(n, 0)) for n, count in max_slots(srd, ch).items()}
+    for n, extra in ch.created_slots.items():
+        left[n] = left.get(n, 0) + extra
+    return dict(sorted(left.items()))
 
 
 def expend_slot(srd: Srd, ch: Character, level: int) -> Character:
@@ -65,9 +69,13 @@ def expend_slot(srd: Srd, ch: Character, level: int) -> Character:
         raise SpellError(f"{ch.name} has no level {level} spell slots (slot levels: {have}).")
     if left[level] == 0:
         raise SpellError(f"{ch.name} has no level {level} spell slots left.")
-    spent = dict(ch.slots_expended)
-    spent[level] = spent.get(level, 0) + 1
-    return replace(ch, slots_expended=spent)
+    if max_slots(srd, ch).get(level, 0) - ch.slots_expended.get(level, 0) > 0:  # the class's own slots first
+        spent = dict(ch.slots_expended)
+        spent[level] = spent.get(level, 0) + 1
+        return replace(ch, slots_expended=spent)
+    made = dict(ch.created_slots)
+    made[level] -= 1
+    return replace(ch, created_slots={k: v for k, v in made.items() if v})
 
 
 ARCANE_RECOVERY_MAX_SLOT = 5

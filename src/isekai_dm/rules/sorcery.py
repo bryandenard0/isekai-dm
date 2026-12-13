@@ -59,3 +59,56 @@ def swap_metamagic(known: tuple[str, ...], swap: tuple[str, str]) -> tuple[str, 
     if new in known:
         raise CreationError(f"The Sorcerer already knows {METAMAGIC[new].name}.")
     return tuple(new if k == old else k for k in known)
+
+
+# --- Font of Magic ---------------------------------------------------------------------------
+
+CREATE_SLOT = {1: (2, 2), 2: (3, 3), 3: (5, 5), 4: (6, 7), 5: (7, 9)}  # slot level: (point cost, min Sorcerer level)
+
+
+def _points(srd, ch) -> tuple[int, int]:
+    from isekai_dm.rules.features import max_uses, uses_left
+    from isekai_dm.rules.spellcasting import SpellError
+
+    if "sorcery-points" not in max_uses(srd, ch):
+        raise SpellError(f"{ch.name} doesn't have Font of Magic (Sorcerer level 2).")
+    return uses_left(srd, ch)["sorcery-points"], max_uses(srd, ch)["sorcery-points"]
+
+
+def convert_slot(srd, ch, level: int):
+    """Expend a spell slot to gain Sorcery Points equal to its level (no action). Raises SpellError."""
+    from dataclasses import replace
+
+    from isekai_dm.rules.spellcasting import SpellError, expend_slot
+
+    left, top = _points(srd, ch)
+    if left + level > top:
+        raise SpellError(f"{ch.name} can't have more than {top} Sorcery Points; a level {level} slot would give "
+                         f"{left + level}.")
+    ch = expend_slot(srd, ch, level)
+    spent = dict(ch.resources_spent)
+    spent["sorcery-points"] = spent.get("sorcery-points", 0) - level
+    return replace(ch, resources_spent={k: v for k, v in spent.items() if v})
+
+
+def create_slot(srd, ch, level: int):
+    """Spend Sorcery Points on one spell slot that lasts until a Long Rest. Raises SpellError."""
+    from dataclasses import replace
+
+    from isekai_dm.rules.features import spend
+    from isekai_dm.rules.spellcasting import SpellError
+
+    left, _ = _points(srd, ch)
+    allowed = [lv for lv, (_, min_level) in CREATE_SLOT.items() if ch.level >= min_level]
+    if level not in CREATE_SLOT or ch.level < CREATE_SLOT[level][1]:
+        need = CREATE_SLOT.get(level, (0, None))[1]
+        when = f" (needs Sorcerer level {need})" if need else ""
+        raise SpellError(f"A level {ch.level} Sorcerer creates slots of level "
+                         f"{' or '.join(map(str, allowed))} only; not level {level}{when}.")
+    cost = CREATE_SLOT[level][0]
+    if left < cost:
+        raise SpellError(f"A level {level} slot costs {cost} Sorcery Points; {ch.name} has {left}.")
+    ch = spend(srd, ch, "sorcery-points", cost)
+    made = dict(ch.created_slots)
+    made[level] = made.get(level, 0) + 1
+    return replace(ch, created_slots=made)

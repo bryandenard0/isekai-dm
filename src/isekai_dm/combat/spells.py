@@ -61,7 +61,8 @@ def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: R
 
 def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Combatant], *, slot: int, rng: Rng,
                   within_5ft: bool = False, dodging: dict[str, bool] | None = None,
-                  nonlethal: bool = False, with_slot: bool | None = None, rescue_die: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  nonlethal: bool = False, with_slot: bool | None = None, rescue_die: str | None = None,
+                  dc_bonus: int = 0, advantage_from: tuple[str, ...] = ()) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -77,7 +78,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
-                                 target_dodging=dodging.get(target.id, False))
+                                 target_dodging=dodging.get(target.id, False), advantage_from=advantage_from)
             d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
             hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
             rescue = 0
@@ -98,7 +99,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
                                           bonus + rescue, target.ac, rescue))
     elif p.kind == "save":
-        dc = spell_save_dc(srd, ch)
+        dc = spell_save_dc(srd, ch) + dc_bonus
         if p.dice:
             shared = _damage_roll(srd, caster, p, slot, rng)
         for target in targets:

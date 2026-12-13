@@ -113,7 +113,8 @@ class Encounter(ClassFeatures):
         self.rage_added: dict[str, frozenset[str]] = {}   # resistances each Rage added (removed when it ends)
         self.inspiration: dict[str, tuple[str, str]] = {}  # holder -> (Bard id, Bardic Inspiration die)
         self.turned: dict[str, str] = {}
-        self.wild_forms: dict[str, WildForm] = {}  # Druids in Wild Shape  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
+        self.wild_forms: dict[str, WildForm] = {}  # Druids in Wild Shape
+        self.innate: dict[str, int] = {}  # Sorcerer -> round whose turn start ends Innate Sorcery  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
         self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
@@ -151,6 +152,7 @@ class Encounter(ClassFeatures):
                 notes += self.end_rage(raging_id, f"{raging.name} is Incapacitated.")
         notes += self._turn_undead_lapses()
         notes += self._wild_shape_lapses()
+        notes += self._innate_fades(c.id)
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -465,7 +467,9 @@ class Encounter(ClassFeatures):
         outcomes, shared, spell_notes, dc = resolve_spell(
             srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
             dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
-            with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None)
+            with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
+            dc_bonus=1 if caster.id in self.innate else 0,
+            advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else ())
         notes += spell_notes
         rescued = next((o.rescue for o in outcomes if o.rescue), 0)
         if rescued:
