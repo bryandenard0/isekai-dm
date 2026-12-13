@@ -34,6 +34,11 @@ class CombatAttack:
     extra: tuple[tuple[str, int, str], ...] = ()  # (label, damage, type) from features, e.g. Sneak Attack
     weapon_index: str | None = None
     ability_mod: int = 0
+    rescue: int = 0  # Bardic Inspiration added after a miss
+
+    @property
+    def rescue_used(self) -> bool:
+        return self.rescue > 0
 
 
 @dataclass(frozen=True)
@@ -52,6 +57,7 @@ class AttackMods:
     martial_arts: str | None = None  # Monk Martial Arts die, when Martial Arts applies to this attack
     damage_type: str | None = None   # replaces the weapon's damage type (Sacred Weapon's Radiant)
     ally_adjacent: bool = False    # an ally (not Incapacitated) is within 5 feet of the target
+    rescue_die: str | None = None  # a held Bardic Inspiration die, added only after a miss
 
 
 def with_mods(ctx: RollContext, mods: AttackMods) -> RollContext:
@@ -132,7 +138,7 @@ def _select_damage(act: dict, attacker: Combatant, target: Combatant, mode: Roll
 def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *, within_5ft: bool,
                      ranged: bool, rng: Rng, nonlethal: bool = False, two_handed: bool = False,
                      mods: AttackMods | None = None, damage_hook: DamageHook | None = None,
-                     **context_kwargs) -> CombatAttack:
+                     attack_hook: AttackHook | None = None, **context_kwargs) -> CombatAttack:
     require_can_act(attacker)
     if attacker.character is None:
         raise ActionError(f"{attacker.name} has no character sheet; use a monster action.")
@@ -147,7 +153,7 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
                         auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
                         add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
                         flat_damage=mods.flat_damage, martial_arts=mods.martial_arts,
-                        damage_type=mods.damage_type)
+                        damage_type=mods.damage_type, rescue_die=mods.rescue_die, attack_hook=attack_hook)
     damage = None
     hook_notes: list[str] = []
     if res.hit:
@@ -158,7 +164,7 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
     return CombatAttack(attacker.id, target.id, res.weapon.display_name, res.roll, res.attack_bonus, res.hit,
                         res.critical, damage, ctx, (), mods.notes + tuple(hook_notes), res.extra,
                         res.weapon.rules_index,
-                        res.parts[0][1])
+                        res.parts[0][1], res.rescue)
 
 
 def _monster_action(srd: Srd, attacker: Combatant, action: str) -> dict:
@@ -175,17 +181,21 @@ def _monster_action(srd: Srd, attacker: Combatant, action: str) -> dict:
 
 
 DamageHook = Callable[[list[tuple[int, str]]], tuple[list[tuple[int, str]], list[str]]]
+AttackHook = Callable[[int], int]  # called with the total of an attack that would hit; returns the new total
 
 
 def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str, *, within_5ft: bool,
                    ranged: bool, rng: Rng, nonlethal: bool = False, damage_hook: DamageHook | None = None,
-                   **context_kwargs) -> CombatAttack:
+                   attack_hook: AttackHook | None = None, **context_kwargs) -> CombatAttack:
     require_can_act(attacker)
     act = _monster_action(srd, attacker, action)
     ctx = attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs)
     bonus = act["attack_bonus"] + d20_penalty(attacker)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+    if hit and d20.natural != 20 and attack_hook is not None:  # a natural 20 can't be talked down
+        bonus = attack_hook(d20.total + bonus) - d20.total
+        hit = d20.natural == 20 or d20.total + bonus >= target.ac
     critical = hit and (d20.natural == 20 or ctx.auto_crit)
     damage = None
     extra_riders: list[str] = []

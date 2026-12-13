@@ -105,3 +105,21 @@ def test_ritual_needs_prepared_and_tag(srd, wizard):
         cast_ritual(srd, wizard, "Magic Missile")
     with pytest.raises(SpellError, match="not prepared"):
         cast_ritual(srd, wizard, "Comprehend Languages")
+
+
+def test_explain_potent_cantrip_and_disciple_of_life(srd, wizard3, cleric3, barbarian3):
+    from dataclasses import replace as _replace
+
+    from helpers import fight
+    enc, _, _ = fight(srd, wizard3, [2, 8])
+    names = {"Rin": "Rin", "goblin-1": "Goblin 1"}
+    text = explain_spell(enc.cast(srd, "Fire Bolt", targets=["goblin-1"]), names)
+    assert "Miss. Potent Cantrip: 4 fire damage (half)." in text
+    rin = _replace(wizard3, cantrips=("fire-bolt", "light", "acid-splash"))
+    enc, _, _ = fight(srd, rin, [6, 15])
+    text = explain_spell(enc.cast(srd, "Acid Splash", targets=["goblin-1"]), names)
+    assert "Success: Potent Cantrip: 3 acid damage (half)." in text
+    enc, _, _ = fight(srd, cleric3, [5, 6], allies=[barbarian3])
+    enc.combatants["Goro"].hp = 1
+    text = explain_spell(enc.cast(srd, "Cure Wounds", targets=["Goro"], within_5ft=True), {"Sora": "Sora", "Goro": "Goro"})
+    assert "→ Goro regains 17 HP (Disciple of Life +3)." in text

@@ -10,6 +10,23 @@ from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
 from isekai_dm.srd import Srd
 
 EXPERTISE = "Expertise"
+JACK_OF_ALL_TRADES = "Jack of All Trades"
+THAUMATURGE_SKILLS = ("arcana", "religion")
+
+
+def _check_feature_parts(ch: Character, ability: str, skill_index: str | None) -> list[tuple[str, int]]:
+    """Proficiency, Expertise, Jack of All Trades (Bard 2+) and Thaumaturge parts of an ability check."""
+    parts: list[tuple[str, int]] = []
+    pb = proficiency_bonus(ch.level)
+    if skill_index and skill_index in ch.skill_proficiencies:
+        parts.append((PROFICIENCY, pb))
+        if skill_index in ch.expertise:
+            parts.append((EXPERTISE, pb))
+    elif skill_index and ch.class_index == "bard" and ch.level >= 2:
+        parts.append((JACK_OF_ALL_TRADES, pb // 2))
+    if ch.order == "thaumaturge" and ability == "int" and skill_index in THAUMATURGE_SKILLS:
+        parts.append(("Thaumaturge", max(1, modifier(ch.ability_scores["wis"]))))
+    return parts
 
 PROFICIENCY = "Proficiency"
 
@@ -40,17 +57,31 @@ class AttackResult:
     damage_type: str
     parts: tuple[tuple[str, int], ...]
     extra: tuple[tuple[str, int, str], ...] = ()  # (label, damage, damage type) added on a hit
+    rescue: int = 0  # Bardic Inspiration added after a miss (0 = none used)
 
 
 def _d20(rng: Rng, mode: RollMode) -> RollResult:
     return roll(DiceExpr(1, 20), rng, mode)
 
 
+RESCUE = "Bardic Inspiration"
+
+
+def rescue_roll(rescue_die: str | None, rng: Rng) -> int:
+    """Roll a held Bardic Inspiration die (e.g. "1d6"); 0 when there is none."""
+    return roll(parse(rescue_die), rng).total if rescue_die else 0
+
+
 def _resolve(kind: str, ability: str, skill: str | None, dc: int, parts: list[tuple[str, int]],
-             rng: Rng, mode: RollMode) -> CheckResult:
+             rng: Rng, mode: RollMode, rescue_die: str | None = None) -> CheckResult:
+    """`rescue_die`: rolled and added only if the test failed (Bardic Inspiration)."""
     d20 = _d20(rng, mode)
     bonus = sum(v for _, v in parts)
     total = d20.total + bonus
+    if total < dc and rescue_die:
+        n = rescue_roll(rescue_die, rng)
+        parts = [*parts, (RESCUE, n)]
+        bonus, total = bonus + n, total + n
     return CheckResult(kind, ability, skill, dc, d20, bonus, total, total >= dc, tuple(parts))
 
 
@@ -65,16 +96,14 @@ def saving_throw(ch: Character, ability: str, *, dc: int, rng: Rng, mode: RollMo
 
 
 def ability_check(srd: Srd, ch: Character, ability: str, *, dc: int, rng: Rng, skill: str | None = None,
-                  mode: RollMode = RollMode.NORMAL, extra_parts: tuple[tuple[str, int], ...] = ()) -> CheckResult:
+                  mode: RollMode = RollMode.NORMAL, extra_parts: tuple[tuple[str, int], ...] = (),
+                  rescue_die: str | None = None) -> CheckResult:
     ability = normalize_ability(ability)
     skill_index = srd.skill(skill)["index"] if skill else None
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
-    if skill_index and skill_index in ch.skill_proficiencies:
-        parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
-        if skill_index in ch.expertise:
-            parts.append((EXPERTISE, proficiency_bonus(ch.level)))
+    parts.extend(_check_feature_parts(ch, ability, skill_index))
     parts.extend(extra_parts)
-    return _resolve("check", ability, skill_index, dc, parts, rng, mode)
+    return _resolve("check", ability, skill_index, dc, parts, rng, mode, rescue_die)
 
 
 def _categories(record: dict) -> set[str]:
@@ -120,7 +149,8 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   great_weapon: bool = False, add_ability_to_damage: bool = True,
                   extra_damage: tuple[tuple[str, str, str | None], ...] = (),
                   flat_damage: tuple[tuple[str, int], ...] = (),
-                  martial_arts: str | None = None, damage_type: str | None = None) -> AttackResult:
+                  martial_arts: str | None = None, damage_type: str | None = None,
+                  rescue_die: str | None = None, attack_hook=None) -> AttackResult:
     """One weapon attack. `extra_damage` (label, dice, type or None for the weapon's type) and `flat_damage`
     (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit."""
     ref = resolve_weapon(srd, weapon)
@@ -138,6 +168,16 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     d20 = _d20(rng, mode)
     natural = d20.natural
     hit = natural >= crit_on or (natural != 1 and d20.total + attack_bonus >= target_ac)
+    rescue = 0
+    if not hit and natural != 1 and rescue_die:  # Bardic Inspiration after a miss
+        rescue = rescue_roll(rescue_die, rng)
+        parts.append((RESCUE, rescue))
+        attack_bonus += rescue
+        hit = d20.total + attack_bonus >= target_ac
+    if hit and natural < crit_on and attack_hook is not None:  # Cutting Words can't undo an automatic hit
+        new_total = attack_hook(d20.total + attack_bonus)
+        attack_bonus += new_total - (d20.total + attack_bonus)
+        hit = natural >= crit_on or d20.total + attack_bonus >= target_ac
     critical = hit and (natural >= crit_on or auto_crit)
 
     damage_info = record["damage"]
@@ -166,4 +206,4 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
             extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, kind or damage_type))
         extra.extend((label, n, damage_type) for label, n in flat_damage)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
-                        damage_type, tuple(parts), tuple(extra))
+                        damage_type, tuple(parts), tuple(extra), rescue)

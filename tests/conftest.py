@@ -150,3 +150,65 @@ def ranger3(srd, ranger1):
                   prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry"])
     return level_up(srd, r2, subclass="Hunter", hunters_prey="colossus-slayer",
                     prepared=["Cure Wounds", "Ensnaring Strike", "Goodberry", "Longstrider"])
+
+
+@pytest.fixture
+def mei(srd):
+    return build_character(
+        srd, name="Mei", class_name="Bard", species_name="Human", background_name="Acolyte",
+        scores={"str": 8, "dex": 14, "con": 13, "int": 10, "wis": 12, "cha": 15},
+        background_increase={"cha": 2, "wis": 1}, class_skills=["Performance", "Persuasion", "Deception"],
+        armor="leather-armor", weapons=("Kunai",),
+    )
+
+
+@pytest.fixture
+def mei1(srd, mei):
+    return choose_spells(srd, mei, cantrips=["Vicious Mockery", "Light"],
+                         prepared=["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray"])
+
+
+@pytest.fixture
+def cleric1(srd, sora):
+    c = choose_class_options(srd, sora, order="Protector")
+    return choose_spells(srd, c, cantrips=["Sacred Flame", "Guidance", "Spare the Dying"],
+                         prepared=["Bless", "Cure Wounds", "Guiding Bolt", "Healing Word"])
+
+
+WIZ_BOOK = ["Magic Missile", "Burning Hands", "Shield", "Sleep", "Detect Magic", "Mage Armor"]
+
+
+@pytest.fixture
+def wizard1(srd, rin):
+    return choose_spells(srd, rin, cantrips=["Fire Bolt", "Light", "Mage Hand"],
+                         prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep"], spellbook=WIZ_BOOK)
+
+
+BARD_6 = ["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray", "Thunderwave", "Hold Person"]
+
+
+@pytest.fixture
+def mei3(srd, mei1):
+    b2 = level_up(srd, mei1, expertise=["Performance", "Persuasion"],
+                  prepared=["Healing Word", "Dissonant Whispers", "Charm Person", "Color Spray", "Thunderwave"])
+    return level_up(srd, b2, subclass="College of Lore", bonus_skills=["Arcana", "History", "Nature"],
+                    prepared=BARD_6)
+
+
+CLERIC_5 = ["Bless", "Cure Wounds", "Guiding Bolt", "Healing Word", "Shield of Faith"]
+CLERIC_6 = ["Cure Wounds", "Guiding Bolt", "Healing Word", "Shield of Faith", "Spiritual Weapon", "Prayer of Healing"]
+
+
+@pytest.fixture
+def cleric3(srd, cleric1):
+    c2 = level_up(srd, cleric1, prepared=CLERIC_5)
+    return level_up(srd, c2, subclass="Life Domain", prepared=CLERIC_6)
+
+
+@pytest.fixture
+def wizard3(srd, wizard1):
+    w2 = level_up(srd, wizard1, expertise=["Investigation"], spellbook_add=["Chromatic Orb", "Thunderwave"],
+                  prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep", "Thunderwave"])
+    return level_up(srd, w2, subclass="Evoker", spellbook_add=["Misty Step", "Hold Person"],
+                    savant=["Scorching Ray", "Shatter"],
+                    prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep", "Thunderwave", "Scorching Ray"])

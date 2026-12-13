@@ -70,6 +70,39 @@ def expend_slot(srd: Srd, ch: Character, level: int) -> Character:
     return replace(ch, slots_expended=spent)
 
 
+ARCANE_RECOVERY_MAX_SLOT = 5
+
+
+def arcane_recovery(srd: Srd, ch: Character, slots: dict[int, int]) -> Character:
+    """After a Short Rest, once per Long Rest: regain expended slots (each level 5 or lower) whose levels add
+    up to at most half the Wizard level, rounded up. `slots` maps slot level -> how many to regain."""
+    from isekai_dm.rules.features import spend, uses_left  # features imports this module
+
+    if "arcane-recovery" not in uses_left(srd, ch):
+        raise SpellError(f"{ch.name} doesn't have Arcane Recovery (Wizard).")
+    if uses_left(srd, ch)["arcane-recovery"] == 0:
+        raise SpellError("Arcane Recovery is already used; it returns on a Long Rest.")
+    wanted = {int(k): v for k, v in slots.items() if v}
+    if not wanted or any(v < 0 for v in wanted.values()):
+        raise SpellError("Name at least one expended spell slot to recover.")
+    limit = -(-ch.level // 2)
+    for level, count in sorted(wanted.items()):
+        if level > ARCANE_RECOVERY_MAX_SLOT:
+            raise SpellError(f"Arcane Recovery can't regain a level {level} slot; only level 5 or lower.")
+        if count > ch.slots_expended.get(level, 0):
+            raise SpellError(f"{ch.name} has only {ch.slots_expended.get(level, 0)} level {level} slot(s) "
+                             "expended to regain.")
+    total = sum(level * count for level, count in wanted.items())
+    if total > limit:
+        raise SpellError(f"Arcane Recovery regains up to {limit} levels of slots at Wizard level {ch.level}; "
+                         f"you asked for {total}.")
+    spent = dict(ch.slots_expended)
+    for level, count in wanted.items():
+        spent[level] -= count
+    spent = {k: v for k, v in spent.items() if v}
+    return spend(srd, replace(ch, slots_expended=spent), "arcane-recovery")
+
+
 # --- Choosing and changing spells -------------------------------------------------------------
 
 WIZARD_STARTING_SPELLBOOK = 6
@@ -146,6 +179,8 @@ def choose_spells(srd: Srd, ch: Character, *, cantrips: list[str], prepared: lis
     _check_spells(srd, ch, cantrip_records, cantrip=True, error=CreationError)
     _check_spells(srd, ch, prepared_records, cantrip=False, error=CreationError)
     want_cantrips, want_prepared = row.get("cantrips_known", 0), row.get("prepared_spells", 0)
+    if ch.order in EXTRA_CANTRIP_ORDERS:
+        want_cantrips += 1
     if len(cantrip_records) != want_cantrips:
         raise CreationError(f"A level {ch.level} {class_name} knows {want_cantrips} cantrips; "
                             f"you picked {len(cantrip_records)}.")
@@ -199,10 +234,13 @@ def change_prepared(srd: Srd, ch: Character, prepared: list[str], *, occasion: s
 
 
 def cast_ritual(srd: Srd, ch: Character, spell: str) -> SpellProfile:
-    """Cast a prepared Ritual spell as a ritual: 10 minutes longer, no spell slot. Out of combat only."""
+    """Cast a prepared Ritual spell as a ritual: 10 minutes longer, no spell slot. Out of combat only.
+    A Wizard (Ritual Adept) may also cast any Ritual in the spellbook without preparing it."""
     p = spell_profile(srd, spell)
-    if p.index not in ch.prepared_spells:
-        raise SpellError(f"{p.name} is not prepared, so it can't be cast as a ritual.")
+    adept = ch.class_index == "wizard" and p.index in ch.spellbook
+    if p.index not in ch.prepared_spells and not adept:
+        where = " or in the spellbook" if ch.class_index == "wizard" else ""
+        raise SpellError(f"{p.name} is not prepared{where}, so it can't be cast as a ritual.")
     if not p.ritual:
         raise SpellError(f"{p.name} is not a ritual; it needs a spell slot.")
     return p
@@ -214,7 +252,12 @@ _ALWAYS_PREPARED = (  # (class, subclass or None, from level, spell index)
     ("paladin", None, 2, "divine-smite"),                # Paladin's Smite
     ("paladin", "oath-of-devotion", 3, "protection-from-evil-and-good"),
     ("paladin", "oath-of-devotion", 3, "shield-of-faith"),
+    ("cleric", "life-domain", 3, "aid"),
+    ("cleric", "life-domain", 3, "bless"),
+    ("cleric", "life-domain", 3, "cure-wounds"),
+    ("cleric", "life-domain", 3, "lesser-restoration"),
 )
+EXTRA_CANTRIP_ORDERS = ("thaumaturge", "magician")
 
 
 def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:

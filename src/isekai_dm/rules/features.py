@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from isekai_dm.combat import ActionError
+from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.reskins import resolve_weapon
@@ -29,7 +30,19 @@ LEVEL_CHOICES: dict[tuple[str, int], dict[str, int]] = {
     ("ranger", 1): {"masteries": 1},
     ("ranger", 2): {"fighting_style": 1, "expertise": 1},
     ("ranger", 3): {"subclass": 1, "hunters_prey": 1},
+    ("bard", 2): {"expertise": 2},
+    ("bard", 3): {"subclass": 1},
+    ("cleric", 1): {"order": 1},
+    ("cleric", 3): {"subclass": 1},
+    ("druid", 3): {"subclass": 1},
+    ("sorcerer", 3): {"subclass": 1},
+    ("warlock", 3): {"subclass": 1},
+    ("wizard", 2): {"expertise": 1},  # Scholar
+    ("wizard", 3): {"subclass": 1},
 }
+ORDERS = {"cleric": ("protector", "thaumaturge")}
+ORDER_NAMES = {"cleric": "Divine Order"}
+SCHOLAR_SKILLS = ("arcana", "history", "investigation", "medicine", "nature", "religion")
 
 
 def choices_at(class_index: str, level: int) -> dict[str, int]:
@@ -118,7 +131,7 @@ def _masteries(srd: Srd, ch: Character, names) -> tuple[str, ...]:
 
 
 def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_masteries=(),
-                  fighting_style: str | None = None) -> Character:
+                  fighting_style: str | None = None, order: str | None = None) -> Character:
     """Apply the expertise / mastery / fighting-style choices a class makes at `level`."""
     grants = choices_at(ch.class_index, level)
     cls_name = _class_name(srd, ch)
@@ -131,7 +144,27 @@ def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_m
         raise CreationError(f"A level {level} {cls_name} doesn't get Expertise.")
     if weapon_masteries and "masteries" not in grants:
         raise CreationError(f"A level {level} {cls_name} doesn't pick weapon masteries.")
+    if order is not None and "order" not in grants:
+        raise CreationError(f"A level {level} {cls_name} doesn't choose a Divine Order.")
+    if ch.class_index == "wizard" and expertise:
+        for name in expertise:
+            try:
+                skill = srd.skill(name)
+            except SrdLookupError as e:
+                raise CreationError(str(e)) from e
+            if skill["index"] not in SCHOLAR_SKILLS:
+                raise CreationError("Scholar gives Expertise in Arcana, History, Investigation, Medicine, Nature "
+                                    "or Religion.")
     new = ch
+    if "order" in grants:
+        options = ORDERS[ch.class_index]
+        key = normalize(order or "")
+        if key not in options:
+            raise CreationError(f"A {cls_name} chooses a {ORDER_NAMES[ch.class_index]}: "
+                                f"{' or '.join(o.title() for o in options)}.")
+        new = replace(new, order=key)
+        if key == "protector":
+            new = replace(new, weapon_proficiencies=new.weapon_proficiencies | {"martial-weapons"})
     if "fighting_style" in grants:
         new = replace(new, fighting_style=_fighting_style(srd, ch, fighting_style))
     if "expertise" in grants:
@@ -142,14 +175,14 @@ def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_m
 
 
 def choose_class_options(srd: Srd, ch: Character, *, expertise=(), weapon_masteries=(),
-                         fighting_style: str | None = None) -> Character:
+                         fighting_style: str | None = None, order: str | None = None) -> Character:
     """The level-1 class choices, made once at character creation. Raises CreationError."""
     if ch.level != 1:
         raise CreationError("Class options are chosen at level 1; later choices come with level_up.")
-    if ch.expertise or ch.weapon_masteries or ch.fighting_style:
+    if ch.expertise or ch.weapon_masteries or ch.fighting_style or ch.order:
         raise CreationError(f"{ch.name}'s class options are already chosen.")
     return apply_choices(srd, ch, 1, expertise=expertise, weapon_masteries=weapon_masteries,
-                         fighting_style=fighting_style)
+                         fighting_style=fighting_style, order=order)
 
 
 # --- Limited-use resources -------------------------------------------------------------------
@@ -158,23 +191,28 @@ def choose_class_options(srd: Srd, ch: Character, *, expertise=(), weapon_master
 class ResourceRule:
     key: str
     name: str
-    class_index: str
-    min_level: int
+    classes: dict[str, int]  # class -> first level that has it
     maximum: Callable[[dict, Character], int]  # (class_specific, character) -> max
     short_rest: str  # "one" | "all" | "none"
 
 
+def _cha_min_1(cs: dict, ch: Character) -> int:
+    return max(1, modifier(ch.ability_scores["cha"]))
+
+
 RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
-    ResourceRule("rage", "Rage", "barbarian", 1, lambda cs, ch: cs.get("rage_count", 0), "one"),
-    ResourceRule("second-wind", "Second Wind", "fighter", 1, lambda cs, ch: cs.get("second_wind_uses", 0), "one"),
-    ResourceRule("action-surge", "Action Surge", "fighter", 2, lambda cs, ch: 1, "all"),
-    ResourceRule("focus", "Focus Points", "monk", 2, lambda cs, ch: cs.get("focus_points", 0), "all"),
-    ResourceRule("uncanny-metabolism", "Uncanny Metabolism", "monk", 2, lambda cs, ch: 1, "none"),
-    ResourceRule("lay-on-hands", "Lay on Hands", "paladin", 1, lambda cs, ch: 5 * ch.level, "none"),
-    ResourceRule("paladins-smite", "Paladin's Smite", "paladin", 2, lambda cs, ch: 1, "none"),
-    ResourceRule("channel-divinity", "Channel Divinity", "paladin", 3,
+    ResourceRule("rage", "Rage", {"barbarian": 1}, lambda cs, ch: cs.get("rage_count", 0), "one"),
+    ResourceRule("second-wind", "Second Wind", {"fighter": 1}, lambda cs, ch: cs.get("second_wind_uses", 0), "one"),
+    ResourceRule("action-surge", "Action Surge", {"fighter": 2}, lambda cs, ch: 1, "all"),
+    ResourceRule("focus", "Focus Points", {"monk": 2}, lambda cs, ch: cs.get("focus_points", 0), "all"),
+    ResourceRule("uncanny-metabolism", "Uncanny Metabolism", {"monk": 2}, lambda cs, ch: 1, "none"),
+    ResourceRule("lay-on-hands", "Lay on Hands", {"paladin": 1}, lambda cs, ch: 5 * ch.level, "none"),
+    ResourceRule("paladins-smite", "Paladin's Smite", {"paladin": 2}, lambda cs, ch: 1, "none"),
+    ResourceRule("channel-divinity", "Channel Divinity", {"paladin": 3, "cleric": 2},
                  lambda cs, ch: cs.get("channel_divinity_charges", 0), "one"),
-    ResourceRule("favored-enemy", "Favored Enemy", "ranger", 1, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
+    ResourceRule("favored-enemy", "Favored Enemy", {"ranger": 1}, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
+    ResourceRule("bardic-inspiration", "Bardic Inspiration", {"bard": 1}, _cha_min_1, "none"),
+    ResourceRule("arcane-recovery", "Arcane Recovery", {"wizard": 1}, lambda cs, ch: 1, "none"),
 )}
 
 
@@ -182,7 +220,7 @@ def max_uses(srd: Srd, ch: Character) -> dict[str, int]:
     cs = class_specific(srd, ch)
     out = {}
     for rule in RESOURCES.values():
-        if rule.class_index == ch.class_index and ch.level >= rule.min_level:
+        if ch.class_index in rule.classes and ch.level >= rule.classes[ch.class_index]:
             out[rule.key] = rule.maximum(cs, ch)
     return out
 

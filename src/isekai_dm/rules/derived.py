@@ -37,13 +37,12 @@ def save_bonus(ch: Character, ability: str) -> int:
 
 
 def skill_bonus(srd: Srd, ch: Character, skill: str) -> int:
+    from isekai_dm.rules.resolve import _check_feature_parts
+
     record = srd.skill(skill)
-    bonus = modifier(ch.ability_scores[record["ability_score"]["index"]])
-    if record["index"] in ch.skill_proficiencies:
-        bonus += proficiency_bonus(ch.level)
-        if record["index"] in ch.expertise:
-            bonus += proficiency_bonus(ch.level)
-    return bonus
+    ability = record["ability_score"]["index"]
+    bonus = modifier(ch.ability_scores[ability])
+    return bonus + sum(v for _, v in _check_feature_parts(ch, ability, record["index"]))
 
 
 def speed(srd: Srd, ch: Character) -> int:

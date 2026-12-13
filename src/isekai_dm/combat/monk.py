@@ -187,8 +187,8 @@ def deflect_hook(enc: Encounter, srd: Srd, monk: Combatant, *, redirect_to: str 
     """Deflect Attacks as a damage hook: on a hit with Bludgeoning, Piercing or Slashing damage, spend the
     Monk's Reaction and cut the damage by 1d10 + Dex + Monk level; at 0, optionally redirect it for 1 Focus."""
     def hook(parts: list[tuple[int, str]]) -> tuple[list[tuple[int, str]], list[str]]:
-        if not any(kind in BPS for _, kind in parts):
-            return parts, []
+        if not any(kind in BPS for _, kind in parts) or sum(n for n, _ in parts) <= 0:
+            return parts, []  # nothing left to deflect (e.g. Cutting Words took it all)
         enc.use("reaction", monk.id)
         ch = monk.character
         reduction = roll(DiceExpr(1, 10), enc.rng).total + modifier(ch.ability_scores["dex"]) + ch.level

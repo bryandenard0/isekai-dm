@@ -46,6 +46,7 @@ class Character:
     weapon_masteries: tuple[str, ...] = ()
     hunters_prey: str | None = None
     resources_spent: dict[str, int] = field(default_factory=dict)
+    order: str | None = None  # Cleric Divine Order / Druid Primal Order
 
     def to_dict(self) -> dict:
         d = asdict(self)
