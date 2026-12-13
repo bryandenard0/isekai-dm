@@ -17,6 +17,7 @@ from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
+from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
@@ -81,12 +82,13 @@ def _chain(first, second):
     return both
 
 
-class Encounter(ClassFeatures):
+class Encounter(ClassFeatures, LightFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
-                 board: Board | None = None):
+                 board: Board | None = None, lights=()):
         self.rng = rng
+        self.lights = list(lights)  # torches and other light sources, carried or lying on a square
         self.board = board  # the battle board, or None for a fight without one
         self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
         self.offer_squares: dict = {}  # character -> the square the mover was leaving when it provoked

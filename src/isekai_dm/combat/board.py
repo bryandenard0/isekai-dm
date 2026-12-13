@@ -35,6 +35,7 @@ class Board:
     height: int
     terrain: dict[Square, str] = field(default_factory=dict)
     positions: dict[str, Square] = field(default_factory=dict)
+    ambient: str = "bright"  # the light where no darkness square or light source says otherwise
 
     def square(self, text: str) -> Square:
         """'e5' -> Square(4, 4). Raises BoardError for a malformed or off-board name."""
@@ -63,13 +64,18 @@ class Board:
         return self.distance(self.positions[id_a], self.positions[id_b])
 
 
-def board_from_layout(layout: dict, combatants: list) -> Board:
+AMBIENT = ("bright", "dim", "darkness")
+
+
+def board_from_layout(layout: dict, combatants: list, *, ambient: str = "bright") -> Board:
     """Validate the layout the AI describes for a fight and build the board. Raises BoardError naming the problem."""
     size = layout.get("size")
     if (not isinstance(size, (list, tuple)) or len(size) != 2
             or not all(isinstance(n, int) and MIN_SIZE <= n <= MAX_SIZE for n in size)):
         raise BoardError(f"A board is 8 to 12 squares on each side; the layout says {size}.")
-    board = Board(size[0], size[1])
+    if ambient not in AMBIENT:
+        raise BoardError(f"'{ambient}' isn't a light level; use {', '.join(AMBIENT)}.")
+    board = Board(size[0], size[1], ambient=ambient)
     for kind, names in (layout.get("terrain") or {}).items():
         if kind not in TERRAIN:
             raise BoardError(f"'{kind}' isn't a terrain kind; use {', '.join(TERRAIN)}.")
