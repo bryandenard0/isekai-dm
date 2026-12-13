@@ -11,6 +11,7 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
+from isekai_dm.combat.board import Board
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
@@ -83,8 +84,10 @@ def _chain(first, second):
 class Encounter(ClassFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
-    def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False):
+    def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
+                 board: Board | None = None):
         self.rng = rng
+        self.board = board  # the battle board, or None for a fight without one
         self.surprised = set(surprised)
         self.nonlethal = nonlethal
         self.combatants = {c.id: c for c in combatants}
@@ -101,7 +104,8 @@ class Encounter(ClassFeatures):
         self.round = 1
         self._index = 0
         self.current = self.order[0]
-        self.turns = {i: TurnState() for i in self.order}
+        self.turns = {i: TurnState(movement=effective_speed(self.combatants[i], self.combatants[i].speed))
+                      for i in self.order}
         self.hide_totals = {}
         self.help_marks = {}
         self._slot_spent: set[str] = set()  # who expended a spell slot this turn (one per turn)
