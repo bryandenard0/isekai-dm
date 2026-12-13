@@ -10,6 +10,7 @@ from isekai_dm.combat.bard import BardFeatures
 from isekai_dm.combat.cleric import ClericFeatures
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition
+from isekai_dm.combat.druid import DruidFeatures
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
 from isekai_dm.combat.paladin import PaladinFeatures
@@ -103,7 +104,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
 
 
-class ClassFeatures(BardFeatures, ClericFeatures, MonkFeatures, PaladinFeatures, RangerFeatures):
+class ClassFeatures(BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures):
     """Per-class actions, mixed into Encounter."""
 
     # helpers ------------------------------------------------------------

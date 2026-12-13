@@ -1,0 +1,88 @@
+"""Druid features in a fight: Wild Shape and the Circle of the Land's Land's Aid."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from isekai_dm.combat import ActionError
+from isekai_dm.combat.attack import require_can_act
+from isekai_dm.combat.combatant import Combatant, _speed
+from isekai_dm.rules.abilities import modifier, proficiency_bonus
+from isekai_dm.rules.features import spend, uses_left
+from isekai_dm.srd import Srd, SrdLookupError
+
+PHYSICAL = ("str", "dex", "con")
+
+
+@dataclass
+class WildForm:
+    beast: str
+    saved_ac: int
+    saved_speed: int
+    saved_scores: dict[str, int]
+    saved_saves: dict[str, int]
+
+
+class DruidFeatures:
+    """Druid actions, mixed into Encounter (which provides combatants, turns, rng, use, _get, after_damage)."""
+
+    wild_forms: dict[str, WildForm]
+
+    def wild_shape(self, srd: Srd, form: str) -> str:
+        """Bonus Action: shift into a known Beast form (or into another one while already shifted)."""
+        druid = self.actor
+        ch = druid.character
+        if ch is None or "wild-shape" not in uses_left(srd, ch):
+            raise ActionError(f"{druid.name} doesn't have Wild Shape (Druid level 2).")
+        try:
+            beast = srd.monster(form)
+        except SrdLookupError as e:
+            raise ActionError(str(e)) from e
+        if beast["index"] not in ch.wild_forms:
+            known = ", ".join(srd.monster(f)["name"] for f in ch.wild_forms)
+            raise ActionError(f"{druid.name} doesn't know the {beast['name']} form. Known forms: {known}.")
+        if uses_left(srd, ch)["wild-shape"] == 0:
+            raise ActionError(f"{druid.name} has no Wild Shape left; one use returns on a Short Rest.")
+        require_can_act(druid)
+        self.use("bonus_action")
+        if druid.id in self.wild_forms:
+            self._end_wild_shape(druid)
+        druid.character = ch = spend(srd, ch, "wild-shape")
+        self.wild_forms[druid.id] = WildForm(beast["index"], druid.ac, druid.speed, dict(druid.ability_scores),
+                                             dict(druid.save_bonuses))
+        pb = proficiency_bonus(ch.level)
+        beast_saves = {p["proficiency"]["index"].removeprefix("saving-throw-"): p["value"]
+                       for p in beast.get("proficiencies", []) if p["proficiency"]["index"].startswith("saving-throw-")}
+        for a in PHYSICAL:
+            druid.ability_scores[a] = beast[{"str": "strength", "dex": "dexterity", "con": "constitution"}[a]]
+            own = modifier(druid.ability_scores[a]) + (pb if a in ch.save_proficiencies else 0)
+            druid.save_bonuses[a] = max(own, beast_saves.get(a, modifier(druid.ability_scores[a])))
+        druid.ac = beast["armor_class"][0]["value"]
+        druid.speed = _speed(beast["speed"])
+        druid.temp_hp = max(druid.temp_hp, ch.level)
+        left = uses_left(srd, ch)["wild-shape"]
+        return (f"🐾 {druid.name} shifts into a {beast['name']}: AC {druid.ac}, {druid.temp_hp} temporary HP. "
+                f"({left} Wild Shape left)")
+
+    def leave_wild_shape(self) -> str:
+        """Bonus Action: return to the Druid's own shape."""
+        druid = self.actor
+        if druid.id not in self.wild_forms:
+            raise ActionError(f"{druid.name} isn't in Wild Shape.")
+        self.use("bonus_action")
+        return self._end_wild_shape(druid)
+
+    def _end_wild_shape(self, druid: Combatant) -> str:
+        form = self.wild_forms.pop(druid.id)
+        druid.ac, druid.speed = form.saved_ac, form.saved_speed
+        druid.ability_scores.update({a: form.saved_scores[a] for a in PHYSICAL})
+        druid.save_bonuses.update({a: form.saved_saves[a] for a in PHYSICAL})
+        return f"🐾 {druid.name}'s Wild Shape ends."
+
+    def _wild_shape_lapses(self) -> list[str]:
+        """Wild Shape ends when the Druid drops to 0 HP, dies or is Incapacitated."""
+        notes = []
+        for druid_id in list(self.wild_forms):
+            druid = self.combatants[druid_id]
+            if druid.dead or druid.hp == 0 or "incapacitated" in druid.conditions:
+                notes.append(self._end_wild_shape(druid))
+        return notes

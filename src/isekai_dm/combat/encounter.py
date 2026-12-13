@@ -14,6 +14,7 @@ from isekai_dm.combat.attack import (
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
+from isekai_dm.combat.druid import WildForm
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
@@ -111,7 +112,8 @@ class Encounter(ClassFeatures):
         self.timed_effects: list[dict] = []
         self.rage_added: dict[str, frozenset[str]] = {}   # resistances each Rage added (removed when it ends)
         self.inspiration: dict[str, tuple[str, str]] = {}  # holder -> (Bard id, Bardic Inspiration die)
-        self.turned: dict[str, str] = {}  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
+        self.turned: dict[str, str] = {}
+        self.wild_forms: dict[str, WildForm] = {}  # Druids in Wild Shape  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
         self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
 
     # --- helpers -------------------------------------------------------
@@ -148,6 +150,7 @@ class Encounter(ClassFeatures):
             if raging.dead or "incapacitated" in raging.conditions:
                 notes += self.end_rage(raging_id, f"{raging.name} is Incapacitated.")
         notes += self._turn_undead_lapses()
+        notes += self._wild_shape_lapses()
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -238,7 +241,9 @@ class Encounter(ClassFeatures):
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
-        if attacker.kind == "character":  # check the name before spending the Action
+        if attacker.id in self.wild_forms:  # a Druid in Wild Shape attacks with the Beast's actions
+            _monster_action(srd, attacker, weapon_or_action, self.wild_forms[attacker.id].beast)
+        elif attacker.kind == "character":  # check the name before spending the Action
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
@@ -286,7 +291,10 @@ class Encounter(ClassFeatures):
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
                   "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook,
                   "attack_hook": attack_hook}
-        if attacker.kind == "character":
+        beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
+        if beast is not None:
+            result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, **kwargs)
+        elif attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
             if not add_ability_to_damage:
@@ -310,7 +318,7 @@ class Encounter(ClassFeatures):
                            ("Colossus Slayer", "colossus-slayer")):
             if any(x == label for x, _, _ in result.extra):
                 self._once_per_turn.add((attacker.id, key))
-        if attacker.kind == "character":
+        if attacker.kind == "character" and beast is None:
             result = self._weapon_mastery(srd, attacker, target, result)
             if result.hit and not ranged:
                 self._melee_hits[attacker.id] = (target.id, result.critical)
@@ -385,6 +393,8 @@ class Encounter(ClassFeatures):
             raise SpellError(f"{caster.name} has no spellcasting sheet; monster spells are actions.")
         if "rage" in caster.effects:
             raise SpellError("You can't cast spells while raging.")
+        if caster.id in self.wild_forms:
+            raise SpellError(f"{caster.name} can't cast spells in Wild Shape.")
         p = spell_profile(srd, spell)
         if free:
             self._free_cast_ready(srd, caster, p)
@@ -502,6 +512,7 @@ class Encounter(ClassFeatures):
         if target_id in self.turned and report.taken > 0:  # damage breaks Turn Undead
             rage_notes += self._free_turned(target_id)
         rage_notes += self._turn_undead_lapses()
+        rage_notes += self._wild_shape_lapses()
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
             rage_notes = self.end_rage(target_id, "")
         conc = self.concentration.get(target_id)
