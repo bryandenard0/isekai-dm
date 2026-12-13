@@ -1,11 +1,13 @@
 """Movement on the battle board: moving along the cheapest path, opportunity attacks, reach and ranges."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.board import BoardError, Square, shortest_path
+from isekai_dm.combat.board import DIFFICULT, BoardError, Square, shortest_path, step_cost
 from isekai_dm.combat.conditions import effective_speed
+from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
 
 
@@ -70,13 +72,96 @@ class MovementFeatures:
         cost, path, goal = self._plan_move(mover, to)
         return self._walk(srd, mover, cost, path, goal, confirm=confirm)
 
+    def _provocations(self, srd: Srd, mover, start: Square, path: tuple[Square, ...]) -> list[tuple[int, str]]:
+        """(step index, enemy id) for each enemy whose reach the mover leaves along `path` (each enemy once)."""
+        if self.turns[mover.id].disengaged:
+            return []
+        out: list[tuple[int, str]] = []
+        seen: set[str] = set()
+        prev = start
+        for i, sq in enumerate(path):
+            for cid, at in self.board.positions.items():
+                e = self.combatants[cid]
+                if (cid in seen or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
+                        or not self.turns[cid].reaction):
+                    continue
+                reach = reach_of(srd, e)
+                if self.board.distance(prev, at) <= reach < self.board.distance(sq, at):
+                    seen.add(cid)
+                    out.append((i, cid))
+            prev = sq
+        return out
+
     def _walk(self, srd: Srd, mover, cost: int, path: tuple[Square, ...], goal: Square, *,
               confirm: bool) -> MoveResult:
+        start = self.board.positions[mover.id]
+        self.offers.clear()
+        provoked = self._provocations(srd, mover, start, path)
+        if provoked and not confirm:
+            names = [self.combatants[cid].name for _, cid in provoked]
+            if len(names) == 1:
+                warn = f"{names[0]}'s reach, so it can make an opportunity attack"
+            else:
+                warn = f"{' and '.join(n + "'s" for n in names)} reach, so they can make opportunity attacks"
+            return MoveResult(False, tuple(str(s) for s in path), cost, self.turns[mover.id].movement,
+                              provoked=tuple(cid for _, cid in provoked),
+                              notes=(f"⚠️ Moving to {goal} leaves {warn}. Move anyway, or Disengage first?",))
         turn = self.turns[mover.id]
-        turn.movement -= cost
         turn.moved = True
-        self.board.positions[mover.id] = goal
-        notes = [f"🏃 {mover.name} moves to {goal} ({cost} ft, {turn.movement} ft left)."]
-        if any(self.board.terrain_at(sq) in ("rubble", "water") for sq in path):
+        attacks, offers, walked = [], [], []
+        at_step = {i: [cid for j, cid in provoked if j == i] for i, _ in provoked}
+        for i, sq in enumerate(path):
+            for cid in at_step.get(i, []):  # the attack lands as the mover leaves `prev`
+                reactor = self.combatants[cid]
+                if reactor.kind == "monster":
+                    attacks.append(self._monster_opportunity(srd, reactor, mover))
+                else:
+                    offers.append(cid)
+                    self.offers[cid] = mover.id
+            if mover.hp == 0 or mover.dead:
+                break
+            walked.append(sq)
+            turn.movement -= step_cost(self.board, sq)
+            self.board.positions[mover.id] = sq
+        spent = sum(step_cost(self.board, sq) for sq in walked)
+        where = self.board.positions[mover.id]
+        notes = [f"🏃 {mover.name} moves to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
+        if any(self.board.terrain_at(sq) in DIFFICULT for sq in walked):
             notes.append("Difficult terrain costs double.")
-        return MoveResult(True, tuple(str(s) for s in path), cost, turn.movement, notes=tuple(notes))
+        return MoveResult(True, tuple(str(s) for s in walked), spent, turn.movement,
+                          provoked=tuple(cid for _, cid in provoked), attacks=tuple(attacks), offers=tuple(offers),
+                          notes=tuple(notes))
+
+    def _monster_opportunity(self, srd: Srd, monster, mover):
+        action = next(a["name"] for a in srd.monster(monster.monster_index).get("actions", [])
+                      if "attack_bonus" in a and "Melee" in a.get("desc", ""))
+        return self.attack(srd, mover.id, action, within_5ft=True, ranged=False, attacker_id=monster.id,
+                           reaction=True, _opportunity=True)
+
+    def take_opportunity(self, srd: Srd, reactor_id: str, weapon: str):
+        """Take an offered opportunity attack against the creature that just left this character's reach."""
+        reactor = self._get(reactor_id)
+        if reactor_id not in self.offers:
+            raise ActionError(f"{reactor.name} has no opportunity attack to take right now.")
+        target_id = self.offers[reactor_id]
+        result = self.attack(srd, target_id, weapon, within_5ft=True, ranged=False, attacker_id=reactor_id,
+                             reaction=True, _opportunity=True)
+        self.offers.pop(reactor_id, None)
+        return result
+
+
+REACH_RE = re.compile(r"reach (\d+) ft\.")
+
+
+def reach_of(srd: Srd, c) -> int:
+    """How far a creature's melee attacks reach: 10 ft with a Reach weapon or a long monster reach, else 5."""
+    if c.character is not None:
+        best = 5
+        for w in c.character.weapons:
+            record = srd.equipment(resolve_weapon(srd, w).rules_index)
+            if any(p["index"] == "reach" for p in record.get("properties", [])):
+                best = 10
+        return best
+    reaches = [int(m.group(1)) for a in srd.monster(c.monster_index).get("actions", [])
+               for m in [REACH_RE.search(a.get("desc", ""))] if m]
+    return max(reaches, default=5)

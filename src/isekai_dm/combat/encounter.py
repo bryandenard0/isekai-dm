@@ -88,6 +88,7 @@ class Encounter(ClassFeatures):
                  board: Board | None = None):
         self.rng = rng
         self.board = board  # the battle board, or None for a fight without one
+        self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
         self.surprised = set(surprised)
         self.nonlethal = nonlethal
         self.combatants = {c.id: c for c in combatants}
@@ -176,6 +177,7 @@ class Encounter(ClassFeatures):
         return notes
 
     def end_turn(self) -> str:
+        self.offers.clear()
         self.combatants[self.current].effects.discard("steady-aim")
         for key, armed in list(self.vexes.items()):  # Vex lasts until the end of the attacker's next turn
             if key[0] == self.current:
@@ -215,6 +217,8 @@ class Encounter(ClassFeatures):
         if not getattr(turn, kind):
             raise ActionError(f"You've already used your {_KIND_WORDS[kind]} this turn.")
         setattr(turn, kind, False)
+        if kind != "reaction":  # opportunity offers last only until the next action
+            self.offers.clear()
 
     def is_over(self) -> str | None:
         party = any(c.conscious for c in self.combatants.values() if c.side == "party")
@@ -251,7 +255,7 @@ class Encounter(ClassFeatures):
                ranged: bool, two_handed: bool = False, reckless: bool = False, ally_adjacent: bool = False,
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
                redirect_to: str | None = None, sacred_weapon: bool = False,
-               cutting_words: tuple[str, str] | None = None) -> CombatAttack:
+               cutting_words: tuple[str, str] | None = None, _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
