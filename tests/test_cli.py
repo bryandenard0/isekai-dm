@@ -79,3 +79,15 @@ def test_board_demo_is_reproducible(capsys):
     assert capsys.readouterr().out == first
     for shown in ("    A  B  C", "███", "🏃", "⚠️", "opportunity attack", "Disadvantage:", "party wins"):
         assert shown in first, shown
+
+
+def test_main_survives_a_cp1252_stdout(monkeypatch):
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    fake = io.TextIOWrapper(raw, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", fake)
+    main(["spells"])
+    fake.flush()
+    assert "⚔️" in raw.getvalue().decode("utf-8")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import sys
 from dataclasses import replace
 
 from isekai_dm.combat.combatant import from_character, from_monster
@@ -557,7 +558,15 @@ def _classes(seed: int) -> None:
           "\n💤 The party is knocked out." if winner == "enemy" else "\n⏳ The fight goes on...")
 
 
+def _utf8_stdout() -> None:
+    """Write UTF-8 even where the console or a redirect defaults to another code page (cp1252 on Windows)."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdout()
     parser = argparse.ArgumentParser(prog="isekai-dm", description="Isekai DM rules core.")
     sub = parser.add_subparsers(dest="command", required=True)
     demo = sub.add_parser("demo", help="Build Kaito, show the Status screen, roll a save and an attack.")
