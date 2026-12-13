@@ -107,6 +107,9 @@ class Srd:
     def spells(self) -> list[dict]:
         return list(self._spells.records)
 
+    def monsters(self) -> list[dict]:
+        return list(self._monsters.records)
+
     def levels(self) -> list[dict]:
         return list(self._levels.records)
 

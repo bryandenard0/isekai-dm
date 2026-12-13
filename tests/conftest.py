@@ -212,3 +212,56 @@ def wizard3(srd, wizard1):
     return level_up(srd, w2, subclass="Evoker", spellbook_add=["Misty Step", "Hold Person"],
                     savant=["Scorching Ray", "Shatter"],
                     prepared=["Magic Missile", "Burning Hands", "Shield", "Sleep", "Thunderwave", "Scorching Ray"])
+
+
+CASTER_SCORES = {"str": 8, "dex": 14, "con": 13, "int": 10, "wis": 12, "cha": 15}
+
+
+@pytest.fixture
+def hana_base(srd):
+    return build_character(
+        srd, name="Hana", class_name="Druid", species_name="Elf", background_name="Sage",
+        scores={**CASTER_SCORES, "wis": 15, "cha": 12}, background_increase={"wis": 2, "con": 1},
+        class_skills=["Medicine", "Perception"], armor="leather-armor", shield=True,
+    )
+
+
+@pytest.fixture
+def hana(srd, hana_base):
+    from helpers import HANA_4
+    return choose_spells(srd, choose_class_options(srd, hana_base, order="Magician"),
+                         cantrips=["Produce Flame", "Shillelagh", "Guidance"], prepared=HANA_4)
+
+
+@pytest.fixture
+def hana2(srd, hana):
+    from helpers import HANA_5, HANA_FORMS
+    return level_up(srd, hana, wild_forms=HANA_FORMS, prepared=HANA_5)
+
+
+@pytest.fixture
+def hana3(srd, hana2):
+    from helpers import HANA_6
+    return level_up(srd, hana2, subclass="Circle of the Land", land="arid", prepared=HANA_6)
+
+
+@pytest.fixture
+def ren(srd):
+    from helpers import REN_2
+    base = build_character(
+        srd, name="Ren", class_name="Sorcerer", species_name="Dragonborn", background_name="Acolyte",
+        scores=CASTER_SCORES, background_increase={"cha": 2, "wis": 1}, class_skills=["Arcana", "Persuasion"],
+    )
+    return choose_spells(srd, base, cantrips=["Fire Bolt", "Sorcerous Burst", "Light", "Mage Hand"], prepared=REN_2)
+
+
+@pytest.fixture
+def ren2(srd, ren):
+    from helpers import REN_4
+    return level_up(srd, ren, metamagic=["Quickened Spell", "Transmuted Spell"], prepared=REN_4)
+
+
+@pytest.fixture
+def ren3(srd, ren2):
+    from helpers import REN_6
+    return level_up(srd, ren2, subclass="Draconic Sorcery", prepared=REN_6)

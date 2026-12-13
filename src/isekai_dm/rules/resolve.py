@@ -12,6 +12,7 @@ from isekai_dm.srd import Srd
 EXPERTISE = "Expertise"
 JACK_OF_ALL_TRADES = "Jack of All Trades"
 THAUMATURGE_SKILLS = ("arcana", "religion")
+MAGICIAN_SKILLS = ("arcana", "nature")
 
 
 def _check_feature_parts(ch: Character, ability: str, skill_index: str | None) -> list[tuple[str, int]]:
@@ -26,6 +27,8 @@ def _check_feature_parts(ch: Character, ability: str, skill_index: str | None) -
         parts.append((JACK_OF_ALL_TRADES, pb // 2))
     if ch.order == "thaumaturge" and ability == "int" and skill_index in THAUMATURGE_SKILLS:
         parts.append(("Thaumaturge", max(1, modifier(ch.ability_scores["wis"]))))
+    if ch.order == "magician" and ability == "int" and skill_index in MAGICIAN_SKILLS:
+        parts.append(("Magician", max(1, modifier(ch.ability_scores["wis"]))))
     return parts
 
 PROFICIENCY = "Proficiency"

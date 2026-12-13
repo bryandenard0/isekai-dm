@@ -6,7 +6,7 @@ from dataclasses import replace
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
-from isekai_dm.rules.features import apply_choices, choices_at, feature_indexes
+from isekai_dm.rules.features import LANDS, apply_choices, choices_at, feature_indexes, pick_wild_forms
 from isekai_dm.rules.spellcasting import (
     WIZARD_SPELLS_PER_LEVEL,
     SpellError,
@@ -19,6 +19,9 @@ from isekai_dm.srd import Srd, SrdLookupError, normalize
 MAX_LEVEL_NOW = 3
 HUNTERS_PREY = ("colossus-slayer", "horde-breaker")
 PREPARES_ON_LEVEL_UP = ("paladin", "ranger")
+
+
+DRACONIC_HP_AT_3 = 3
 
 
 def hp_gain(srd: Srd, ch: Character) -> int:
@@ -54,7 +57,8 @@ def _primal_skill(srd: Srd, ch: Character, name: str) -> str:
 def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_style: str | None = None,
              expertise=(), skill: str | None = None, hunters_prey: str | None = None,
              prepared: list[str] | None = None, cantrips: list[str] | None = None,
-             spellbook_add: list[str] | None = None, bonus_skills=(), savant=()) -> Character:
+             spellbook_add: list[str] | None = None, bonus_skills=(), savant=(), wild_forms=(),
+             land: str | None = None) -> Character:
     """The character at the next level. Raises CreationError and leaves `ch` unchanged on any problem."""
     if ch.level >= MAX_LEVEL_NOW:
         raise CreationError("Levels above 3 arrive with a later update.")
@@ -77,6 +81,25 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
         new = replace(new, skill_proficiencies=new.skill_proficiencies | {_primal_skill(srd, ch, skill)})
     elif skill is not None:
         raise CreationError(f"A level {level} {class_name} doesn't pick a new skill.")
+
+    if "wild_forms" in grants:
+        if not wild_forms:
+            raise CreationError(f"At level {level} a {class_name} learns 4 Wild Shape forms; pass `wild_forms`.")
+        new = replace(new, wild_forms=pick_wild_forms(srd, ch, wild_forms))
+    elif wild_forms:
+        raise CreationError(f"A level {level} {class_name} doesn't learn Wild Shape forms.")
+
+    if new.subclass == "circle-of-the-land" and ch.subclass is None:
+        key = normalize(land or "")
+        if key not in LANDS:
+            raise CreationError(f"The Circle of the Land chooses a land: {', '.join(LANDS)}.")
+        new = replace(new, land=key)
+    elif land is not None:
+        raise CreationError("Only a Druid joining the Circle of the Land chooses a land.")
+
+    if new.subclass == "draconic-sorcery":  # Draconic Resilience: +3 HP at level 3, +1 per later level
+        bonus = DRACONIC_HP_AT_3 if ch.subclass is None else 1
+        new = replace(new, max_hp=new.max_hp + bonus, current_hp=new.current_hp + bonus)
 
     if "hunters_prey" in grants:
         key = normalize(hunters_prey or "")

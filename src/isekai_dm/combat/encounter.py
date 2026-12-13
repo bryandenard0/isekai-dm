@@ -26,6 +26,7 @@ from isekai_dm.rules.spellcasting import (
     always_prepared,
     expend_slot,
     is_pact_caster,
+    knows_cantrip,
     max_slots,
     slots_left,
 )
@@ -388,7 +389,7 @@ class Encounter(ClassFeatures):
         if free:
             self._free_cast_ready(srd, caster, p)
         if p.level == 0:
-            if p.index not in ch.cantrips:
+            if not knows_cantrip(srd, ch, p.index):
                 raise SpellError(f"{p.name} is not one of {ch.name}'s cantrips.")
             if slot_level not in (None, 0):
                 raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")

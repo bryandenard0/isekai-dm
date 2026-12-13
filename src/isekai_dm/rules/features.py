@@ -34,14 +34,19 @@ LEVEL_CHOICES: dict[tuple[str, int], dict[str, int]] = {
     ("bard", 3): {"subclass": 1},
     ("cleric", 1): {"order": 1},
     ("cleric", 3): {"subclass": 1},
+    ("druid", 1): {"order": 1},
+    ("druid", 2): {"wild_forms": 4},
     ("druid", 3): {"subclass": 1},
     ("sorcerer", 3): {"subclass": 1},
     ("warlock", 3): {"subclass": 1},
     ("wizard", 2): {"expertise": 1},  # Scholar
     ("wizard", 3): {"subclass": 1},
 }
-ORDERS = {"cleric": ("protector", "thaumaturge")}
-ORDER_NAMES = {"cleric": "Divine Order"}
+ORDERS = {"cleric": ("protector", "thaumaturge"), "druid": ("magician", "warden")}
+ORDER_NAMES = {"cleric": "Divine Order", "druid": "Primal Order"}
+MARTIAL_ORDERS = ("protector", "warden")  # add Martial weapon proficiency (armor training isn't tracked)
+LANDS = ("arid", "polar", "temperate", "tropical")
+WILD_SHAPE_MAX_CR = 0.25
 SCHOLAR_SKILLS = ("arcana", "history", "investigation", "medicine", "nature", "religion")
 
 
@@ -145,7 +150,8 @@ def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_m
     if weapon_masteries and "masteries" not in grants:
         raise CreationError(f"A level {level} {cls_name} doesn't pick weapon masteries.")
     if order is not None and "order" not in grants:
-        raise CreationError(f"A level {level} {cls_name} doesn't choose a Divine Order.")
+        raise CreationError(f"A level {level} {cls_name} doesn't choose a "
+                            f"{ORDER_NAMES.get(ch.class_index, 'Divine Order')}.")
     if ch.class_index == "wizard" and expertise:
         for name in expertise:
             try:
@@ -163,7 +169,7 @@ def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_m
             raise CreationError(f"A {cls_name} chooses a {ORDER_NAMES[ch.class_index]}: "
                                 f"{' or '.join(o.title() for o in options)}.")
         new = replace(new, order=key)
-        if key == "protector":
+        if key in MARTIAL_ORDERS:
             new = replace(new, weapon_proficiencies=new.weapon_proficiencies | {"martial-weapons"})
     if "fighting_style" in grants:
         new = replace(new, fighting_style=_fighting_style(srd, ch, fighting_style))
@@ -213,7 +219,41 @@ RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
     ResourceRule("favored-enemy", "Favored Enemy", {"ranger": 1}, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
     ResourceRule("bardic-inspiration", "Bardic Inspiration", {"bard": 1}, _cha_min_1, "none"),
     ResourceRule("arcane-recovery", "Arcane Recovery", {"wizard": 1}, lambda cs, ch: 1, "none"),
+    ResourceRule("wild-shape", "Wild Shape", {"druid": 2}, lambda cs, ch: cs.get("wild_shape_uses", 0), "one"),
+    ResourceRule("innate-sorcery", "Innate Sorcery", {"sorcerer": 1}, lambda cs, ch: 2, "none"),
+    ResourceRule("sorcery-points", "Sorcery Points", {"sorcerer": 2}, lambda cs, ch: cs.get("sorcery_points", 0),
+                 "none"),
+    ResourceRule("magical-cunning", "Magical Cunning", {"warlock": 2}, lambda cs, ch: 1, "none"),
 )}
+
+
+def wild_shape_forms(srd: Srd) -> frozenset[str]:
+    """Beasts a level 2–3 Druid may learn: Challenge Rating 1/4 or lower, no Fly Speed."""
+    return frozenset(m["index"] for m in srd.monsters() if m.get("type") == "beast"
+                     and m["challenge_rating"] <= WILD_SHAPE_MAX_CR and not (m.get("speed") or {}).get("fly"))
+
+
+def pick_wild_forms(srd: Srd, ch: Character, names) -> tuple[str, ...]:
+    """Validate a Druid's Wild Shape known forms (exactly 4 eligible Beasts, no repeats)."""
+    names = list(names)
+    if len(names) != 4:
+        raise CreationError(f"A level 2 Druid learns 4 Wild Shape forms; you picked {len(names)}.")
+    eligible = wild_shape_forms(srd)
+    picked: list[str] = []
+    for name in names:
+        try:
+            m = srd.monster(name)
+        except SrdLookupError as e:
+            raise CreationError(str(e)) from e
+        if m.get("type") != "beast":
+            raise CreationError(f"{m['name']} isn't a Beast; Wild Shape forms are Beasts.")
+        if m["index"] not in eligible:
+            raise CreationError(f"{m['name']} can't be a Wild Shape form yet: forms need Challenge Rating 1/4 or "
+                                "lower and no Fly Speed.")
+        if m["index"] in picked:
+            raise CreationError(f"{m['name']} is picked twice.")
+        picked.append(m["index"])
+    return tuple(picked)
 
 
 def max_uses(srd: Srd, ch: Character) -> dict[str, int]:

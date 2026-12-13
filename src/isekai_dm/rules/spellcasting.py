@@ -256,10 +256,32 @@ _ALWAYS_PREPARED = (  # (class, subclass or None, from level, spell index)
     ("cleric", "life-domain", 3, "bless"),
     ("cleric", "life-domain", 3, "cure-wounds"),
     ("cleric", "life-domain", 3, "lesser-restoration"),
+    ("sorcerer", "draconic-sorcery", 3, "alter-self"),
+    ("sorcerer", "draconic-sorcery", 3, "chromatic-orb"),
+    ("sorcerer", "draconic-sorcery", 3, "command"),
+    ("sorcerer", "draconic-sorcery", 3, "dragons-breath"),
+    ("warlock", "fiend-patron", 3, "burning-hands"),
+    ("warlock", "fiend-patron", 3, "command"),
+    ("warlock", "fiend-patron", 3, "scorching-ray"),
+    ("warlock", "fiend-patron", 3, "suggestion"),
 )
+LAND_SPELLS = {  # Circle of the Land spells at Druid level 3, by the land chosen
+    "arid": ("blur", "burning-hands", "fire-bolt"),
+    "polar": ("fog-cloud", "hold-person"),
+    "temperate": ("misty-step",),
+    "tropical": ("acid-splash", "ray-of-sickness", "web"),
+}
 EXTRA_CANTRIP_ORDERS = ("thaumaturge", "magician")
 
 
 def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:
-    return tuple(spell for cls, sub, level, spell in _ALWAYS_PREPARED
-                 if ch.class_index == cls and ch.level >= level and (sub is None or ch.subclass == sub))
+    """Spells (and cantrips) a class or subclass always has ready; they don't count against the limits."""
+    spells = [spell for cls, sub, level, spell in _ALWAYS_PREPARED
+              if ch.class_index == cls and ch.level >= level and (sub is None or ch.subclass == sub)]
+    if ch.subclass == "circle-of-the-land" and ch.level >= 3 and ch.land:
+        spells += LAND_SPELLS[ch.land]
+    return tuple(dict.fromkeys(spells))
+
+
+def knows_cantrip(srd: Srd, ch: Character, index: str) -> bool:
+    return index in ch.cantrips or index in always_prepared(srd, ch)
