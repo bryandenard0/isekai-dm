@@ -199,8 +199,10 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeat
         return ([reason] if reason else []) + [f"{c.name}'s Rage ends."]
 
     # Rogue --------------------------------------------------------------
-    def _cunning_action(self: Encounter) -> None:
+    def _cunning_action(self: Encounter, what: str = "") -> None:
         c = self._get(self.current)
+        if c.kind == "monster" and what in ("disengage", "hide") and _has_bonus_action(srd_for(c), c, "Nimble Escape"):
+            return  # a goblin's Nimble Escape: Disengage or Hide as a Bonus Action
         if "rogue-cunning-action" not in c.features:
             raise ActionError(f"{c.name} doesn't have Cunning Action, so this takes an Action.")
 
@@ -282,9 +284,9 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeat
             first = self.combatants[hits[-1]]
             if self.board.distance_between(first.id, target.id) > 5:
                 raise ActionError(f"Cleave's second target must be within 5 feet of {first.name}.")
-            self._geometry(srd, attacker, target, weapon, False)  # and within the weapon's reach
+        geo = {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, attacker, target, weapon, False)}
         self._once_per_turn.add((attacker.id, "cleave"))
-        return self._resolve_attack(srd, attacker, target, weapon, within_5ft=True, ranged=False,
+        return self._resolve_attack(srd, attacker, target, weapon, **geo,
                                     add_ability_to_damage=False, attack_action=False)
 
     def offhand_attack(self: Encounter, srd: Srd, target_id: str, weapon: str, *, within_5ft: bool = True,
@@ -320,3 +322,14 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeat
 
 def mastery_of_index(srd: Srd, index: str) -> str | None:
     return (srd.equipment(index).get("mastery") or {}).get("index")
+
+
+def srd_for(c):
+    """The SRD for a combatant's stat block (the cached default data)."""
+    from isekai_dm.srd import load_srd
+
+    return load_srd()
+
+
+def _has_bonus_action(srd, c, name: str) -> bool:
+    return any(a.get("name") == name for a in (srd.monster(c.monster_index) or {}).get("bonus_actions", []))

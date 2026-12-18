@@ -79,3 +79,26 @@ def test_board_demo_is_reproducible(capsys):
     assert capsys.readouterr().out == first
     for shown in ("    A  B  C", "███", "🏃", "⚠️", "opportunity attack", "Disadvantage:", "party wins"):
         assert shown in first, shown
+
+
+def test_main_survives_a_cp1252_stdout(monkeypatch):
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    fake = io.TextIOWrapper(raw, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", fake)
+    main(["spells"])
+    fake.flush()
+    assert "⚔️" in raw.getvalue().decode("utf-8")
+
+
+def test_night_demo_is_reproducible(capsys):
+    main(["board", "--scene", "night"])
+    first = capsys.readouterr().out
+    main(["board", "--scene", "night"])
+    assert capsys.readouterr().out == first
+    for needle in (" ? ", "(only Kaito sees this)", "hides", "cover from", "👂", "💡", "drops the torch"):
+        assert needle in first, needle
+    assert "spots" in first or "finds" in first
+    assert "party wins" in first or "knocked out" in first

@@ -84,7 +84,9 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                   dc_bonus: int = 0, advantage_from: tuple[str, ...] = (), disadvantage_from: tuple[str, ...] = (),
                   careful: frozenset[str] = frozenset(),
                   heightened: str | None = None, empowered: int = 0, seeking: bool = False,
-                  transmute: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  transmute: str | None = None, cover_bonus: dict[str, int] | None = None,
+                  target_advantage: dict[str, tuple[str, ...]] | None = None,
+                  target_disadvantage: dict[str, tuple[str, ...]] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -115,20 +117,22 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
-                                 target_dodging=dodging.get(target.id, False), advantage_from=advantage_from,
-                                 disadvantage_from=disadvantage_from)
+                                 target_dodging=dodging.get(target.id, False),
+                                 advantage_from=advantage_from + (target_advantage or {}).get(target.id, ()),
+                                 disadvantage_from=disadvantage_from + (target_disadvantage or {}).get(target.id, ()))
+            ac = target.ac + (cover_bonus or {}).get(target.id, 0)
             d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
-            hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+            hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= ac)
             if not hit and seeking:  # Seeking Spell: reroll the first missed attack; the new roll stands
                 seeking = False
                 d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
-                hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= target.ac)
+                hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= ac)
                 notes.append("Seeking Spell: rerolled a missed attack.")
             rescue = 0
             if not hit and d20.natural != 1 and rescue_die:  # Bardic Inspiration, spent once
                 rescue = rescue_roll(rescue_die, rng)
                 rescue_die = None
-                hit = d20.total + bonus + rescue >= target.ac
+                hit = d20.total + bonus + rescue >= ac
             critical = hit and (d20.natural == 20 or ctx.auto_crit)
             report = None
             reasons = ctx.reasons
@@ -143,7 +147,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 report = apply_hit(target, [(max(0, dmg.total) // 2, damage_type)], nonlethal=nonlethal)
                 reasons = (*reasons, POTENT_NOTE)
             outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
-                                          bonus + rescue, target.ac, rescue))
+                                          bonus + rescue, ac, rescue))
     elif p.kind == "save":
         dc = spell_save_dc(srd, ch) + dc_bonus
         if p.dice:

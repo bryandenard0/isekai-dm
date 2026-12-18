@@ -7,7 +7,7 @@ from isekai_dm.combat.board import Square
 
 TERRAIN_CELLS = {"wall": "███", "rubble": " ▒ ", "water": " ≈ ", "darkness": " ▓ ", "fog": " ░ "}
 TERRAIN_KEY = {"wall": "███ wall", "rubble": "▒ rubble", "water": "≈ water", "darkness": "▓ darkness", "fog": "░ fog"}
-EMPTY, DEAD = " · ", " ✝ "
+EMPTY, DEAD, HIDDEN = " · ", " ✝ ", " ? "
 _LETTERS = "ABCDEFGHIJKL"
 
 
@@ -31,28 +31,65 @@ def token_labels(enc) -> dict[str, str]:
     return labels
 
 
-def render_board_text(enc, names: dict[str, str]) -> str:
+def _hidden_spots(enc, viewer: str | None) -> dict[str, Square | None]:
+    """Hidden creatures (other than the viewer) -> the square the other side knows for them, or None."""
+    spots: dict[str, Square | None] = {}
+    known = getattr(enc, "known", {})
+    for cid in getattr(enc, "hide_totals", {}):
+        if cid == viewer or cid not in enc.board.positions:
+            continue
+        side = enc.combatants[cid].side
+        spots[cid] = known.get("enemy" if side == "party" else "party", {}).get(cid)
+    return spots
+
+
+def render_board_text(enc, names: dict[str, str], viewer: str | None = None) -> str:
+    """The public board, or with `viewer` the view only that player gets: their own true square while hidden.
+    A hidden creature shows as '?' where the other side last saw or heard it, and not at all if it was never
+    seen or heard; its HP never shows."""
     board = enc.board
     labels = token_labels(enc)
+    spots = _hidden_spots(enc, viewer)
+    marks = {sq: cid for cid, sq in spots.items() if sq is not None}
     lines = ["   " + "".join(f" {_LETTERS[col]} " for col in range(board.width))]
+    drew_mark = False
     for row in range(board.height):
         cells = []
         for col in range(board.width):
             sq = Square(col, row)
             who = board.occupant(sq)
+            if who is not None and who in spots:
+                who = None  # a hidden creature isn't drawn where it really is
             if who is not None:
                 c = enc.combatants[who]
                 cells.append(DEAD if c.dead else labels[who].ljust(3))
+            elif sq in marks:
+                cells.append(HIDDEN)
+                drew_mark = True
             else:
                 cells.append(TERRAIN_CELLS.get(board.terrain_at(sq), EMPTY))
         lines.append(f"{row + 1:>2} " + "".join(cells))
     lines.append("")
     for c in enc.combatants.values():
         name = names.get(c.id, c.name)
-        lines.append(f"{labels[c.id]} {name} (dead)" if c.dead else f"{labels[c.id]} {name} {c.hp}/{c.max_hp} HP")
-    present = [k for k in TERRAIN_KEY if k in board.terrain.values()]
-    if present:
-        lines.append("Key: " + " · ".join(TERRAIN_KEY[k] for k in present))
+        if c.id in spots:
+            if spots[c.id] is not None:
+                lines.append(f"? {name} (hidden)")
+        elif c.dead:
+            lines.append(f"{labels[c.id]} {name} (dead)")
+        else:
+            hidden = " (hidden)" if c.id == viewer and c.id in getattr(enc, "hide_totals", {}) else ""
+            lines.append(f"{labels[c.id]} {name} {c.hp}/{c.max_hp} HP{hidden}")
+    for light in getattr(enc, "lights", ()):
+        if light.carrier is not None:
+            lines.append(f"🔥 {light.kind}: {names.get(light.carrier, enc.combatants[light.carrier].name)}")
+        elif light.square is not None:
+            lines.append(f"🔥 {light.kind} at {light.square}")
+    key = [TERRAIN_KEY[k] for k in TERRAIN_KEY if k in board.terrain.values()]
+    if drew_mark:
+        key.append("? last seen or heard")
+    if key:
+        lines.append("Key: " + " · ".join(key))
     actor = enc.combatants[enc.current]
     lines.append(f"Turn: {names.get(actor.id, actor.name)} ({enc.turns[actor.id].movement} ft of movement left)")
     return "\n".join(lines)

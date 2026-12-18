@@ -1,0 +1,125 @@
+"""What each creature on the battle board can see: light levels, light sources, darkvision, fog and walls.
+
+Light (2024): a square is bright, dim or in darkness. Dim light is lightly obscured; darkness and fog are
+heavily obscured, and a creature can't see into them. Darkvision, out to its range, sees darkness as dim
+light and dim light as bright; nothing sees through fog."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from isekai_dm.combat import ActionError
+from isekai_dm.combat.board import Square, cover, segment_squares
+from isekai_dm.srd import Srd
+
+LEVELS = ("darkness", "dim", "bright")
+
+
+@dataclass
+class Light:
+    kind: str
+    bright: int
+    dim: int
+    carrier: str | None = None  # a combatant carrying it; the light moves with them
+    square: Square | None = None  # where it lies when no one carries it
+
+
+TORCH = ("torch", 20, 20)  # 2024 Torch: Bright Light 20 ft and Dim Light for an additional 20 ft
+
+
+def torch(carrier: str | None = None, square: Square | None = None) -> Light:
+    return Light(*TORCH, carrier=carrier, square=square)
+
+
+def light_source_square(enc, light: Light) -> Square | None:
+    if light.carrier is not None:
+        return enc.board.positions.get(light.carrier)
+    return light.square
+
+
+def light_at(enc, sq: Square) -> str:
+    """The light level of a square: its base (the board's ambient light, or darkness on a darkness square),
+    raised by any light source that reaches it. Walls block light."""
+    board = enc.board
+    level = "darkness" if board.terrain_at(sq) == "darkness" else board.ambient
+    for light in getattr(enc, "lights", ()):
+        src = light_source_square(enc, light)
+        if src is None:
+            continue
+        d = board.distance(src, sq)
+        if d > light.bright + light.dim:
+            continue
+        if src != sq and cover(board, src, sq).level == "total":
+            continue
+        lit = "bright" if d <= light.bright else "dim"
+        if LEVELS.index(lit) > LEVELS.index(level):
+            level = lit
+    return level
+
+
+_FEET = re.compile(r"(\d+)")
+
+
+def darkvision(srd: Srd, c) -> int:
+    """Darkvision range in feet: a character's species trait (darkvision-60/-120), or a monster's senses."""
+    if c.character is not None:
+        species = srd.species(c.character.species_index) or {}
+        for trait in species.get("traits", []):
+            if trait["index"].startswith("darkvision-"):
+                return int(trait["index"].rsplit("-", 1)[1])
+        return 0
+    if c.monster_index:
+        found = _FEET.search(str((srd.monster(c.monster_index) or {}).get("senses", {}).get("darkvision", "")))
+        return int(found.group(1)) if found else 0
+    return 0
+
+
+def seen_level(enc, srd: Srd, observer_id: str, sq: Square) -> str:
+    """How a square looks to this observer: 'bright', 'dim', 'darkness', or 'obscured' (fog)."""
+    if enc.board.terrain_at(sq) == "fog":
+        return "obscured"
+    level = light_at(enc, sq)
+    observer = enc.combatants[observer_id]
+    reach = darkvision(srd, observer)
+    if reach and level != "bright" and enc.board.distance(enc.board.positions[observer_id], sq) <= reach:
+        level = LEVELS[LEVELS.index(level) + 1]
+    return level
+
+
+def heavily_obscured(enc, srd: Srd, observer_id: str, sq: Square) -> bool:
+    return seen_level(enc, srd, observer_id, sq) in ("darkness", "obscured")
+
+
+def can_see(enc, srd: Srd, observer_id: str, target_id: str, *, ignore_hiding: bool = False) -> bool:
+    """Whether the observer can see the target. `ignore_hiding` sets aside the Invisible condition that
+    hiding gives (the question is then whether the hider is in plain view), but not real invisibility."""
+    observer, target = enc.combatants[observer_id], enc.combatants[target_id]
+    if "blinded" in observer.conditions:
+        return False
+    if "invisible" in target.conditions and not (ignore_hiding and target_id in enc.hide_totals):
+        return False
+    board = enc.board
+    if board is None:
+        return True
+    here, there = board.positions[observer_id], board.positions[target_id]
+    if cover(board, here, there).level == "total":
+        return False
+    if board.terrain_at(here) == "fog" and board.distance(here, there) > 5:
+        return False
+    return not any(heavily_obscured(enc, srd, observer_id, sq) for sq in [*segment_squares(here, there), there])
+
+
+class LightFeatures:
+    """Light sources in a fight. Mixed into the Encounter."""
+
+    def drop_light(self, srd: Srd) -> str:
+        """The current combatant drops a light it carries: free, once per turn (the free object interaction)."""
+        me = self.combatants[self.current]
+        light = next((x for x in self.lights if x.carrier == me.id), None)
+        if light is None:
+            raise ActionError(f"{me.name} isn't carrying a light.")
+        if (me.id, "object-interaction") in self._once_per_turn:
+            raise ActionError(f"{me.name} has already handled an object this turn.")
+        self._once_per_turn.add((me.id, "object-interaction"))
+        light.carrier, light.square = None, self.board.positions[me.id]
+        return f"{me.name} drops the {light.kind} at {light.square}."

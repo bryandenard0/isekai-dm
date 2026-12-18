@@ -11,13 +11,23 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
-from isekai_dm.combat.board import Board
+from isekai_dm.combat.board import COVER_BONUS, Board, BoardError, cover
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
-from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
+from isekai_dm.combat.conditions import (
+    RollContext,
+    add_condition,
+    check_context,
+    d20_penalty,
+    effective_speed,
+    remove_condition,
+)
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
+from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
+from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
+from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
@@ -35,7 +45,7 @@ from isekai_dm.rules.spellcasting import (
     max_slots,
     slots_left,
 )
-from isekai_dm.srd import Srd
+from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
 
 HIDE_DC = 15
@@ -81,12 +91,15 @@ def _chain(first, second):
     return both
 
 
-class Encounter(ClassFeatures):
+class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
-                 board: Board | None = None):
+                 board: Board | None = None, lights=()):
         self.rng = rng
+        self.lights = list(lights)  # torches and other light sources, carried or lying on a square
+        self.taught: set[str] = set()  # teaching tips already given in this fight
+        self.known: dict[str, dict] = {"party": {}, "enemy": {}}  # side -> hidden creature -> square it knows
         self.board = board  # the battle board, or None for a fight without one
         self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
         self.offer_squares: dict = {}  # character -> the square the mover was leaving when it provoked
@@ -172,6 +185,7 @@ class Encounter(ClassFeatures):
         notes += self._turn_undead_lapses()
         notes += self._wild_shape_lapses()
         notes += self._innate_fades(c.id)
+        notes += self._reveal_hidden(load_srd()) if self.board is not None else []
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -240,13 +254,13 @@ class Encounter(ClassFeatures):
     # --- actions -------------------------------------------------------
     def dash(self, bonus: bool = False) -> None:
         if bonus:
-            self._cunning_action()
+            self._cunning_action("dash")
         self.use("bonus_action" if bonus else "action")
         self.turns[self.current].movement += effective_speed(self.actor, self.actor.speed)
 
     def disengage(self, bonus: bool = False) -> None:
         if bonus:
-            self._cunning_action()
+            self._cunning_action("disengage")
         self.use("bonus_action" if bonus else "action")
         self.turns[self.current].disengaged = True
 
@@ -264,19 +278,29 @@ class Encounter(ClassFeatures):
                ally_adjacent: bool | None = None,
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
                redirect_to: str | None = None, sacred_weapon: bool = False,
-               cutting_words: tuple[str, str] | None = None, _opportunity: bool = False) -> CombatAttack:
+               cutting_words: tuple[str, str] | None = None, at: str | None = None,
+               _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
+        `at`: the square guessed for a target the attacker can't see because it is hidden (2024: you attack the
+        location; guess wrong and the attack misses).
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
-        if attacker.id in self.wild_forms:  # a Druid in Wild Shape attacks with the Beast's actions
-            _monster_action(srd, attacker, weapon_or_action, self.wild_forms[attacker.id].beast)
-        elif attacker.kind == "character":  # check the name before spending the Action
-            resolve_weapon(srd, weapon_or_action)
-        else:
-            _monster_action(srd, attacker, weapon_or_action)
+        self._check_attack_name(srd, attacker, weapon_or_action)
+        guessed = False
+        whiff = None  # the guessed square, when the hidden target isn't there
+        if self.board is not None and (at is not None or self._hidden_from(attacker, target)):
+            if at is None:
+                raise ActionError(f"You can't see {target.name}; guess a square with at=.")
+            sq, _ = self._guess_square(srd, attacker, at, weapon_or_action, ranged)
+            if not self._hidden_from(attacker, target) and self.board.positions.get(target.id) != sq:
+                raise ActionError(f"{target.name} is at {self.board.positions[target.id]}, not {sq}.")
+            if self.board.positions.get(target.id) != sq:
+                whiff = sq
+            guessed = self._hidden_from(attacker, target)
         disadvantage: tuple[str, ...] = ()
-        if self.board is not None:  # the board decides distance, reach, range and who stands next to whom
+        board_extra: dict = {}
+        if self.board is not None and whiff is None:  # the board decides distance, reach, range, adjacency
             geo = self._geometry(srd, attacker, target, weapon_or_action, ranged, opportunity=_opportunity)
             for label, given, derived in (("within_5ft", within_5ft, geo.within_5ft),
                                           ("ally_adjacent", ally_adjacent, geo.ally_adjacent)):
@@ -284,13 +308,16 @@ class Encounter(ClassFeatures):
                     raise ActionError(f"The board says {label} is {derived} for this attack, not {given}.")
             within_5ft = geo.within_5ft or _opportunity
             ranged, ally_adjacent, disadvantage = geo.ranged, geo.ally_adjacent, geo.disadvantage
-        elif within_5ft is None or ranged is None:
+            board_extra = {"advantage_from": geo.advantage, "cover_bonus": geo.cover_bonus, "board_notes": geo.notes}
+        elif self.board is None and (within_5ft is None or ranged is None):
             raise ActionError("Say whether the attack is ranged and within 5 feet (no board).")
         ally_adjacent = bool(ally_adjacent)
         if reckless:
             self._check_reckless(attacker)
         if sacred_weapon:
             self._sacred_weapon_ready(srd, attacker, weapon_or_action, ranged=ranged, reaction=reaction)
+        if whiff is not None:  # every check above ran, as for a right guess: no free probe
+            return self._whiff(attacker, whiff, weapon_or_action, reaction=reaction)
         hook = None
         if deflect:
             hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
@@ -313,14 +340,77 @@ class Encounter(ClassFeatures):
         result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
                                       attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,
-                                      disadvantage_from=disadvantage)
+                                      disadvantage_from=disadvantage, **board_extra)
         lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
-        return replace(result, notes=lead + result.notes) if lead else result
+        if lead:
+            result = replace(result, notes=lead + result.notes)
+        tip = self.teach("guess") if guessed else ""
+        return replace(result, notes=(*result.notes, tip)) if tip else result
+
+    def _check_attack_name(self, srd: Srd, attacker: Combatant, weapon: str) -> None:
+        """Check the weapon or action name before anything is spent (raises a lookup error naming it)."""
+        if attacker.id in self.wild_forms:  # a Druid in Wild Shape attacks with the Beast's actions
+            _monster_action(srd, attacker, weapon, self.wild_forms[attacker.id].beast)
+        elif attacker.kind == "character":
+            resolve_weapon(srd, weapon)
+        else:
+            _monster_action(srd, attacker, weapon)
+
+    def _hidden_from(self, attacker: Combatant, target: Combatant) -> bool:
+        """The target is hiding from the attacker's side (its position is a guess for them)."""
+        return target.id in self.hide_totals and target.side != attacker.side
+
+    def _guess_square(self, srd: Srd, attacker: Combatant, at: str, weapon: str, ranged: bool | None):
+        """Check a guessed square: on the board, not a wall, within the weapon's reach or long range."""
+        try:
+            sq = self.board.square(at)
+        except BoardError as e:
+            raise ActionError(str(e)) from e
+        if self.board.terrain_at(sq) == "wall":
+            raise ActionError(f"{sq} is a wall.")
+        if cover(self.board, self.board.positions[attacker.id], sq).level == "total":
+            raise ActionError(f"{sq} is behind total cover from {attacker.name}.")
+        is_ranged, reach, (_, long) = self._attack_shape(srd, attacker, weapon, ranged)
+        d = self.board.distance(self.board.positions[attacker.id], sq)
+        if not is_ranged and d > reach:
+            raise ActionError(f"{sq} is {d} ft away; the {weapon} reaches {reach} ft.")
+        if is_ranged and d > long:
+            raise ActionError(f"{sq} is {d} ft away, past the {weapon}'s long range ({long} ft).")
+        return sq, is_ranged
+
+    def _whiff(self, attacker: Combatant, sq, weapon: str, *, reaction: bool = False) -> CombatAttack:
+        """An attack at a square with no one there: the roll is made (unseen, Disadvantage) and misses."""
+        if reaction and "addled" in attacker.effects:
+            raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
+        self.use("reaction" if reaction else "action", attacker.id)
+        self.turns[attacker.id].attacks_made += 1
+        d20 = roll(DiceExpr(1, 20), self.rng, RollMode.DISADVANTAGE)
+        if attacker.id in self.hide_totals:  # it was still an attack roll
+            self._end_hiding(attacker.id)
+        notes = [f"{attacker.name} attacks {sq}: nothing there."]
+        tip = self.teach("guess")
+        if tip:
+            notes.append(tip)
+        ctx = RollContext(RollMode.DISADVANTAGE, ("Disadvantage: attacking a square without seeing a target.",))
+        return CombatAttack(attacker.id, None, weapon, d20, 0, False, False, None, ctx, (), tuple(notes))
+
+    def attack_square(self, srd: Srd, at: str, weapon: str, **kwargs) -> CombatAttack:
+        """Attack a square whose occupant, if any, the attacker can't see: it resolves against whoever is
+        there, or misses an empty square."""
+        attacker = self._get(kwargs.get("attacker_id") or self.current)
+        self._check_attack_name(srd, attacker, weapon)
+        sq, _ = self._guess_square(srd, attacker, at, weapon, kwargs.get("ranged"))
+        occupant = self.board.occupant(sq)
+        if occupant is not None and occupant != attacker.id and not self.combatants[occupant].dead:
+            return self.attack(srd, occupant, weapon, at=at, **kwargs)
+        return self._whiff(attacker, sq, weapon, reaction=kwargs.get("reaction", False))
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
                         add_ability_to_damage: bool = True, attack_action: bool = True,
-                        damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = ()) -> CombatAttack:
+                        damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = (),
+                        advantage_from: tuple[str, ...] = (), cover_bonus: int = 0,
+                        board_notes: tuple[str, ...] = ()) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         hp_before = target.hp
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
@@ -335,6 +425,10 @@ class Encounter(ClassFeatures):
                   "attack_hook": attack_hook}
         if disadvantage_from:
             kwargs["disadvantage_from"] = disadvantage_from
+        if advantage_from:
+            kwargs["advantage_from"] = advantage_from
+        if cover_bonus:
+            kwargs["cover_bonus"] = cover_bonus
         beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
         if beast is not None:
             result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, **kwargs)
@@ -348,11 +442,12 @@ class Encounter(ClassFeatures):
                                       **kwargs)
         else:
             result = monster_attack(srd, attacker, target, weapon_or_action, **kwargs)
+        if board_notes:
+            result = replace(result, notes=(*board_notes, *result.notes))
         if result.rescue_used:
             result = replace(result, notes=(*result.notes, self._rescue_note(attacker, result.rescue)))
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
-            remove_condition(attacker, "invisible")
-            del self.hide_totals[attacker.id]
+            self._end_hiding(attacker.id)
         attacker.effects.discard("steady-aim")  # Advantage on the next attack only
         if "sapped" in attacker.effects:        # Sap: only the next attack roll has Disadvantage
             attacker.effects.discard("sapped")
@@ -373,8 +468,11 @@ class Encounter(ClassFeatures):
                              + tuple(self._dark_ones_blessing(attacker, target, hp_before)))
         return result
 
-    def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
+    def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int, *,
+                     disadvantage: bool = False) -> CheckResult:
         mode = check_context(c, ability).mode
+        if disadvantage:
+            mode = combine_modes(mode is RollMode.ADVANTAGE, True)
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if c.character is not None:
@@ -411,28 +509,44 @@ class Encounter(ClassFeatures):
             del self.inspiration[c.id]
         return result
 
-    def hide(self, srd: Srd, *, concealed: bool, bonus: bool = False) -> CheckResult:
-        if not concealed:
+    def hide(self, srd: Srd, *, concealed: bool | None = None, bonus: bool = False) -> CheckResult:
+        """The Hide action (or a Bonus Action with Cunning Action). On a board, the board decides whether the
+        hider is out of every enemy's sight; without one, the caller says (`concealed`)."""
+        c = self.actor
+        tip = ""
+        if self.board is not None:
+            ok, why = self.can_hide(srd, c.id)
+            tip = self.teach("hide")  # given with the refusal, if that is where the rule first comes up
+            if not ok:
+                raise ActionError(f"{why} {tip}".rstrip())
+        elif concealed is None:
+            raise ActionError("Say whether the hider has cover or heavy obscurement (no board).")
+        elif not concealed:
             raise ActionError("You need cover or heavy obscurement to hide.")
         if bonus:
-            self._cunning_action()
+            self._cunning_action("hide")
         self.use("bonus_action" if bonus else "action")
-        c = self.actor
+        was_hidden = c.id in self.hide_totals
         result = self._skill_check(srd, c, "dex", "stealth", HIDE_DC)
         if result.success:
             add_condition(c, "invisible")
             self.hide_totals[c.id] = result.total
-        return result
+            if not was_hidden:  # hiding again doesn't tell the other side where you are now
+                self._note_hidden(c.id)
+        return replace(result, notes=(tip,)) if tip else result
 
     def search(self, srd: Srd, hidden_id: str) -> CheckResult:
+        """The Search action: a Wisdom (Perception) check against the hider's Stealth total. Disadvantage when
+        the hider is in dim light, as the searcher sees it."""
         hidden = self._get(hidden_id)
+        dim = self._search_in_dim(srd, self.current, hidden_id)
         self.use("action")
         dc = self.hide_totals.get(hidden_id, 10)
-        result = self._skill_check(srd, self.actor, "wis", "perception", dc)
+        result = self._skill_check(srd, self.actor, "wis", "perception", dc, disadvantage=dim)
         if result.success and hidden_id in self.hide_totals:
-            remove_condition(hidden, "invisible")
-            del self.hide_totals[hidden_id]
-        return result
+            self._end_hiding(hidden.id)
+        tip = self.teach("dim") if dim else ""
+        return replace(result, notes=(tip,)) if tip else result
 
     # --- spells --------------------------------------------------------
     def cast(self, srd: Srd, spell: str, *, targets: list[str], slot_level: int | None = None,
@@ -512,7 +626,12 @@ class Encounter(ClassFeatures):
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
         spell_disadvantage: tuple[str, ...] = ()
-        if self.board is not None:  # range from the board; Self spells (areas) wait for Plan 3b
+        spell_cover: dict = {}  # target id -> Cover, for spell attacks on a board
+        spell_sight: dict = {}  # target id -> (advantage, disadvantage) from who can see whom
+        if self.board is not None:  # range from the board; Self spells (areas) wait for Plan 3c
+            for t in resolved:  # checked first, so no later refusal gives away where it is
+                if t.id in self.hide_totals and t.side != caster.side:
+                    raise SpellError(f"You can't see {t.name}; it's hidden.")
             if p.range_ft:
                 for t in resolved:
                     d = self.board.distance_between(caster.id, t.id)
@@ -521,6 +640,14 @@ class Encounter(ClassFeatures):
             within_5ft = bool(resolved) and all(self.board.distance_between(caster.id, t.id) <= 5 for t in resolved)
             if p.attack == "ranged" and not within_5ft and self._threatened(caster):
                 spell_disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
+            for t in resolved:  # total cover: a spell can't target what it has no line to
+                if t.id != caster.id:
+                    found = self._cover(caster, t)
+                    if found.level == "total":
+                        raise SpellError(f"{t.name} has total cover from {caster.name}.")
+                    if p.kind == "attack":
+                        spell_cover[t.id] = found
+                        spell_sight[t.id] = self._sight(srd, caster, t)
         hp_before = {t.id: t.hp for t in resolved}
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
@@ -532,6 +659,10 @@ class Encounter(ClassFeatures):
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
         notes: list[str] = []
+        for tid, found in spell_cover.items():
+            notes += self._cover_notes(caster, self.combatants[tid], found)
+        if any(adv or dis for adv, dis in spell_sight.values()):
+            notes += [x for x in (self.teach("unseen"),) if x]
         if mm_cost:
             for key in mm_keys:
                 caster.character = ch = spend(srd, ch, "sorcery-points", METAMAGIC[key].cost)
@@ -550,6 +681,9 @@ class Encounter(ClassFeatures):
             dc_bonus=1 if caster.id in self.innate else 0,
             advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
             disadvantage_from=spell_disadvantage,
+            cover_bonus={tid: COVER_BONUS[c.level] for tid, c in spell_cover.items()},
+            target_advantage={tid: adv for tid, (adv, _) in spell_sight.items()},
+            target_disadvantage={tid: dis for tid, (_, dis) in spell_sight.items()},
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
@@ -563,8 +697,7 @@ class Encounter(ClassFeatures):
         if rescued:
             notes.append(self._rescue_note(caster, rescued))
         if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
-            remove_condition(caster, "invisible")  # an attack roll or a Verbal component gives you away
-            del self.hide_totals[caster.id]
+            self._end_hiding(caster.id)  # an attack roll or a Verbal component gives you away
         started = p.concentration and caster.conscious
         if started:
             self.concentration[caster.id] = Concentration(
@@ -602,6 +735,8 @@ class Encounter(ClassFeatures):
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
         c = self._get(target_id)
+        if c.hp == 0 or c.dead:  # a creature that falls is no longer hiding
+            self._end_hiding(c.id)
         rage_notes: list[str] = []
         if target_id in self.turned and report.taken > 0:  # damage breaks Turn Undead
             rage_notes += self._free_turned(target_id)

@@ -6,8 +6,19 @@ from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import _monster_action
-from isekai_dm.combat.board import DIFFICULT, BoardError, Square, shortest_path, step_cost
+from isekai_dm.combat.board import (
+    COVER_BONUS,
+    DIFFICULT,
+    NO_COVER,
+    BoardError,
+    Cover,
+    Square,
+    cover,
+    shortest_path,
+    step_cost,
+)
 from isekai_dm.combat.conditions import effective_speed
+from isekai_dm.combat.sight import can_see
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
 
@@ -86,8 +97,8 @@ class MovementFeatures:
                 e = self.combatants[cid]
                 if (cid in seen or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
                         or "addled" in e.effects or not _has_melee(srd, e)
-                        or not self.turns[cid].reaction):
-                    continue
+                        or not self.turns[cid].reaction or not can_see(self, srd, cid, mover.id)):
+                    continue  # (an Opportunity Attack needs a creature you can see leaving your reach)
                 reach = reach_of(srd, e)
                 if self.board.distance(prev, at) <= reach < self.board.distance(sq, at):
                     seen.add(cid)
@@ -113,6 +124,7 @@ class MovementFeatures:
         turn = self.turns[mover.id]
         turn.moved = True
         attacks, offers, walked = [], [], []
+        spotted: list[str] = []
         at_step = {i: [cid for j, cid in provoked if j == i] for i, _ in provoked}
         for i, sq in enumerate(path):
             for cid in at_step.get(i, []):  # the attack lands as the mover leaves `prev`
@@ -128,11 +140,16 @@ class MovementFeatures:
             walked.append(sq)
             turn.movement -= step_cost(self.board, sq)
             self.board.positions[mover.id] = sq
+            if self.hide_totals and sq != path[-1]:  # crossing open ground gives a hider away on the spot
+                spotted += self._reveal_hidden(srd)
         spent = sum(step_cost(self.board, sq) for sq in walked)
         where = self.board.positions[mover.id]
         notes = [f"🏃 {mover.name} moves to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
         if any(self.board.terrain_at(sq) in DIFFICULT for sq in walked):
             notes.append("Difficult terrain costs double.")
+        notes += spotted + self._reveal_hidden(srd)
+        if walked:
+            notes += self._listen(srd, mover.id)
         return MoveResult(True, tuple(str(s) for s in walked), spent, turn.movement,
                           provoked=tuple(cid for _, cid in provoked), attacks=tuple(attacks), offers=tuple(offers),
                           notes=tuple(notes))
@@ -186,6 +203,13 @@ class Geometry:
     ranged: bool
     ally_adjacent: bool
     disadvantage: tuple[str, ...] = ()
+    advantage: tuple[str, ...] = ()
+    cover: Cover = NO_COVER
+    notes: tuple[str, ...] = ()  # the cover note and any teaching tips, for the attack's notes
+
+    @property
+    def cover_bonus(self) -> int:
+        return COVER_BONUS.get(self.cover.level, 0)
 
 
 class GeometryFeatures:
@@ -254,16 +278,61 @@ class GeometryFeatures:
         ally = any(o.id != attacker.id and o.side == attacker.side and self._can_threaten(o)
                    and o.id in board.positions and board.distance_between(o.id, target.id) <= 5
                    for o in self.combatants.values())
-        return Geometry(dist, dist <= 5, is_ranged, ally, tuple(reasons))
+        found = self._cover(attacker, target)
+        if found.level == "total" and not opportunity:
+            raise ActionError(f"{target.name} has total cover from {attacker.name}.")
+        notes = self._cover_notes(attacker, target, found)
+        advantage, unseen = self._sight(srd, attacker, target)
+        reasons += unseen
+        if advantage or unseen:
+            notes += tuple(x for x in (self.teach("unseen"),) if x)
+        return Geometry(dist, dist <= 5, is_ranged, ally, tuple(reasons), advantage, found, notes)
+
+    def _cover(self, attacker, target) -> Cover:
+        """The cover the target has from the attacker: walls, and the living creatures in between."""
+        board = self.board
+        bodies = frozenset(board.positions[o.id] for o in self.combatants.values()
+                           if o.id not in (attacker.id, target.id) and not o.dead and o.id in board.positions)
+        return cover(board, board.positions[attacker.id], board.positions[target.id], creatures=bodies)
+
+    def _cover_notes(self, attacker, target, found: Cover) -> tuple[str, ...]:
+        if found.level in ("none", "total"):
+            return ()
+        if found.walls:
+            source = f"the wall at {found.walls[0]}"
+        else:
+            blocker = self.combatants[self.board.occupant(found.creatures[0])]
+            hidden = blocker.id in self.hide_totals and blocker.side != attacker.side
+            source = "an unseen creature" if hidden else blocker.name
+        note = f"{target.name} has {found.level} cover from {source}: +{COVER_BONUS[found.level]} AC."
+        return tuple(x for x in (note, self.teach("cover")) if x)
+
+    def _sight(self, srd: Srd, attacker, target) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """(advantage, disadvantage) reasons from who can see whom (2024 Unseen Attackers and Targets).
+        Not added where a condition (Invisible, Blinded) already gives the same thing."""
+        from isekai_dm.combat.sight import can_see
+
+        advantage: tuple[str, ...] = ()
+        disadvantage: tuple[str, ...] = ()
+        if ("invisible" not in target.conditions and "blinded" not in attacker.conditions
+                and not can_see(self, srd, attacker.id, target.id)):
+            disadvantage = (f"{attacker.name} can't see {target.name}",)
+        if ("invisible" not in attacker.conditions and "blinded" not in target.conditions
+                and not can_see(self, srd, target.id, attacker.id)):
+            advantage = (f"{target.name} can't see {attacker.name}",)
+        return advantage, disadvantage
 
     def _board_kwargs(self, srd: Srd, attacker, target, weapon: str, ranged: bool = False) -> dict:
         """For attacks resolved outside attack(): check reach/range on a board (raises before anything is spent)
         and return the derived keyword arguments for _resolve_attack."""
         if self.board is None:
             return {}
+        if target.id in self.hide_totals and target.side != attacker.side:
+            raise ActionError(f"You can't see {target.name}; it's hidden.")
         geo = self._geometry(srd, attacker, target, weapon, ranged)
         return {"within_5ft": geo.within_5ft, "ranged": geo.ranged, "ally_adjacent": geo.ally_adjacent,
-                "disadvantage_from": geo.disadvantage}
+                "disadvantage_from": geo.disadvantage, "advantage_from": geo.advantage,
+                "cover_bonus": geo.cover_bonus, "board_notes": geo.notes}
 
     def push(self, target_id: str, away_from_id: str, feet: int) -> str:
         """Forced movement straight away from a creature, square by square; stops at a wall, a creature or the
@@ -288,7 +357,9 @@ class GeometryFeatures:
         if at == board.positions[target_id]:
             return f"{target.name} is pushed but can't move ({why})."
         board.positions[target_id] = at
-        return f"{target.name} is pushed to {at}."
+        from isekai_dm.srd import load_srd
+
+        return " ".join([f"{target.name} is pushed to {at}.", *self._reveal_hidden(load_srd())])
 
 
 def _has_melee(srd: Srd, c) -> bool:
