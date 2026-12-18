@@ -19,7 +19,7 @@ from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
-from isekai_dm.combat.stealth import StealthFeatures
+from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
 from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
@@ -84,7 +84,7 @@ def _chain(first, second):
     return both
 
 
-class Encounter(ClassFeatures, LightFeatures, StealthFeatures, TeachingFeatures):
+class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,

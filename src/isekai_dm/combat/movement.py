@@ -144,6 +144,8 @@ class MovementFeatures:
         if any(self.board.terrain_at(sq) in DIFFICULT for sq in walked):
             notes.append("Difficult terrain costs double.")
         notes += self._reveal_hidden(srd)
+        if walked:
+            notes += self._listen(srd, mover.id)
         return MoveResult(True, tuple(str(s) for s in walked), spent, turn.movement,
                           provoked=tuple(cid for _, cid in provoked), attacks=tuple(attacks), offers=tuple(offers),
                           notes=tuple(notes))

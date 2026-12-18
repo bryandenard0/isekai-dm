@@ -81,3 +81,41 @@ class StealthFeatures:
             return False
         sq: Square = self.board.positions[hidden_id]
         return seen_level(self, srd, searcher_id, sq) == "dim"
+
+
+HEARING_FT = 30
+
+
+def passive_perception(srd: Srd, c) -> int:
+    """10 + the Perception bonus. A monster's stat block lists it under senses; use that when it does."""
+    if c.character is not None:
+        from isekai_dm.rules.derived import skill_bonus
+
+        return 10 + skill_bonus(srd, c.character, "perception")
+    record = srd.monster(c.monster_index) or {}
+    listed = record.get("senses", {}).get("passive_perception")
+    if listed is not None:
+        return int(listed)
+    skills = {p["proficiency"]["index"]: p["value"] for p in record.get("proficiencies", [])}
+    return 10 + skills.get("skill-perception", (c.ability_scores["wis"] - 10) // 2)
+
+
+class NoiseFeatures:
+    """Hearing hidden creatures move (our reading of the spec's "a ? only if the party heard something")."""
+
+    def _listen(self, srd: Srd, mover_id: str) -> list[str]:
+        """After a hidden creature moves: the first enemy within 30 ft who isn't Deafened and whose passive
+        Perception meets the hide total hears it, and its side learns the square. Hiding doesn't end."""
+        if mover_id not in self.hide_totals:
+            return []
+        mover = self.combatants[mover_id]
+        where = self.board.positions[mover_id]
+        for w in self._watchers(mover):
+            if ("deafened" in w.conditions or self.board.distance(self.board.positions[w.id], where) > HEARING_FT
+                    or passive_perception(srd, w) < self.hide_totals[mover_id]):
+                continue
+            self.known[w.side][mover_id] = where
+            notes = [f"👂 {w.name} hears something near {where}."]
+            tip = self.teach("heard")
+            return notes + ([tip] if tip else [])
+        return []
