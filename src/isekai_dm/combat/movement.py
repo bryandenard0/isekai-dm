@@ -18,6 +18,7 @@ from isekai_dm.combat.board import (
     step_cost,
 )
 from isekai_dm.combat.conditions import effective_speed
+from isekai_dm.combat.sight import can_see
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
 
@@ -96,8 +97,8 @@ class MovementFeatures:
                 e = self.combatants[cid]
                 if (cid in seen or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
                         or "addled" in e.effects or not _has_melee(srd, e)
-                        or not self.turns[cid].reaction):
-                    continue
+                        or not self.turns[cid].reaction or not can_see(self, srd, cid, mover.id)):
+                    continue  # (an Opportunity Attack needs a creature you can see leaving your reach)
                 reach = reach_of(srd, e)
                 if self.board.distance(prev, at) <= reach < self.board.distance(sq, at):
                     seen.add(cid)

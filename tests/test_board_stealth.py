@@ -138,3 +138,28 @@ def test_hide_refusal_teaches_hiding(srd, kaito):
     with pytest.raises(ActionError) as e:
         enc.hide(srd)
     assert str(e.value).endswith("💡 " + TIPS["hide"])
+
+
+def test_goblin_nimble_escape_hide(srd, kaito):
+    enc, _, _ = board_fight(srd, kaito, [20], lay(g1="E1", g2="L8", terrain=COLUMN))
+    enc.current = "goblin-1"
+    enc.turns["goblin-1"].bonus_action = True
+    r = enc.hide(srd, bonus=True)
+    assert r.success and not enc.turns["goblin-1"].bonus_action and enc.turns["goblin-1"].action
+
+
+def test_nimble_escape_is_not_dash(srd, kaito):
+    enc, _, _ = board_fight(srd, kaito, [], lay(g1="E1", g2="L8"))
+    enc.current = "goblin-1"
+    with pytest.raises(ActionError, match="doesn't have Cunning Action"):
+        enc.dash(bonus=True)
+    enc.disengage(bonus=True)
+    assert enc.turns["goblin-1"].disengaged
+
+
+def test_no_opportunity_attack_on_an_unseen_mover(srd, kaito):
+    # Kaito hides in fog next to a goblin, then walks off: the goblin can't see him leave, so no Opportunity Attack.
+    enc, _, _ = board_fight(srd, kaito, [20], lay(g1="B1", g2="L8", terrain={"fog": ["A1", "A2", "A3"]}))
+    assert enc.hide(srd).success
+    res = enc.move(srd, "A3")
+    assert res.moved and res.provoked == () and res.attacks == ()

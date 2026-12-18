@@ -575,8 +575,11 @@ def main(argv: list[str] | None = None) -> int:
     fight.add_argument("--seed", type=int, default=3, help="Random seed, for a repeatable fight.")
     spells = sub.add_parser("spells", help="Mira, Rin (Wizard) and Sora (Cleric) fight three goblins with spells.")
     spells.add_argument("--seed", type=int, default=8, help="Random seed, for a repeatable fight.")
-    board = sub.add_parser("board", help="Goro, Mira and Kaito fight through a ruined gate on the battle board.")
+    board = sub.add_parser("board", help="A fight on the battle board: the ruined gate, or a night ambush.")
     board.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable fight.")
+    board.add_argument("--scene", choices=("gate", "night"), default="gate",
+                       help="gate: Goro, Mira and Kaito at a ruined gate (default). night: Kaito, Rin and Sora "
+                            "in a dark temple courtyard (sight, light and hiding).")
     classes = sub.add_parser("classes", help="Goro, Mira and Kaito level up to 3 and use their class features.")
     classes.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable fight.")
     classes.add_argument("--party", type=int, choices=(1, 2, 3, 4), default=1,
@@ -589,6 +592,9 @@ def main(argv: list[str] | None = None) -> int:
         _fight(args.seed)
     elif args.command == "spells":
         _spells(args.seed)
+    elif args.command == "board" and args.scene == "night":
+        from isekai_dm.cli_night import NIGHT_SEED, night_demo
+        night_demo(NIGHT_SEED if args.seed is None else args.seed)
     elif args.command == "board":
         from isekai_dm.cli_board import BOARD_SEED, board_demo
         board_demo(BOARD_SEED if args.seed is None else args.seed)

@@ -254,13 +254,13 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
     # --- actions -------------------------------------------------------
     def dash(self, bonus: bool = False) -> None:
         if bonus:
-            self._cunning_action()
+            self._cunning_action("dash")
         self.use("bonus_action" if bonus else "action")
         self.turns[self.current].movement += effective_speed(self.actor, self.actor.speed)
 
     def disengage(self, bonus: bool = False) -> None:
         if bonus:
-            self._cunning_action()
+            self._cunning_action("disengage")
         self.use("bonus_action" if bonus else "action")
         self.turns[self.current].disengaged = True
 
@@ -512,7 +512,7 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         elif not concealed:
             raise ActionError("You need cover or heavy obscurement to hide.")
         if bonus:
-            self._cunning_action()
+            self._cunning_action("hide")
         self.use("bonus_action" if bonus else "action")
         result = self._skill_check(srd, c, "dex", "stealth", HIDE_DC)
         if result.success:
