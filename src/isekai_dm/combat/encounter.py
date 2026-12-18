@@ -11,7 +11,7 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
-from isekai_dm.combat.board import COVER_BONUS, Board, BoardError
+from isekai_dm.combat.board import COVER_BONUS, Board, BoardError, cover
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import (
@@ -286,13 +286,9 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
-        if attacker.id in self.wild_forms:  # a Druid in Wild Shape attacks with the Beast's actions
-            _monster_action(srd, attacker, weapon_or_action, self.wild_forms[attacker.id].beast)
-        elif attacker.kind == "character":  # check the name before spending the Action
-            resolve_weapon(srd, weapon_or_action)
-        else:
-            _monster_action(srd, attacker, weapon_or_action)
+        self._check_attack_name(srd, attacker, weapon_or_action)
         guessed = False
+        whiff = None  # the guessed square, when the hidden target isn't there
         if self.board is not None and (at is not None or self._hidden_from(attacker, target)):
             if at is None:
                 raise ActionError(f"You can't see {target.name}; guess a square with at=.")
@@ -300,11 +296,11 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             if not self._hidden_from(attacker, target) and self.board.positions.get(target.id) != sq:
                 raise ActionError(f"{target.name} is at {self.board.positions[target.id]}, not {sq}.")
             if self.board.positions.get(target.id) != sq:
-                return self._whiff(attacker, sq, weapon_or_action, reaction=reaction)
+                whiff = sq
             guessed = self._hidden_from(attacker, target)
         disadvantage: tuple[str, ...] = ()
         board_extra: dict = {}
-        if self.board is not None:  # the board decides distance, reach, range and who stands next to whom
+        if self.board is not None and whiff is None:  # the board decides distance, reach, range, adjacency
             geo = self._geometry(srd, attacker, target, weapon_or_action, ranged, opportunity=_opportunity)
             for label, given, derived in (("within_5ft", within_5ft, geo.within_5ft),
                                           ("ally_adjacent", ally_adjacent, geo.ally_adjacent)):
@@ -313,13 +309,15 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             within_5ft = geo.within_5ft or _opportunity
             ranged, ally_adjacent, disadvantage = geo.ranged, geo.ally_adjacent, geo.disadvantage
             board_extra = {"advantage_from": geo.advantage, "cover_bonus": geo.cover_bonus, "board_notes": geo.notes}
-        elif within_5ft is None or ranged is None:
+        elif self.board is None and (within_5ft is None or ranged is None):
             raise ActionError("Say whether the attack is ranged and within 5 feet (no board).")
         ally_adjacent = bool(ally_adjacent)
         if reckless:
             self._check_reckless(attacker)
         if sacred_weapon:
             self._sacred_weapon_ready(srd, attacker, weapon_or_action, ranged=ranged, reaction=reaction)
+        if whiff is not None:  # every check above ran, as for a right guess: no free probe
+            return self._whiff(attacker, whiff, weapon_or_action, reaction=reaction)
         hook = None
         if deflect:
             hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
@@ -349,6 +347,15 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         tip = self.teach("guess") if guessed else ""
         return replace(result, notes=(*result.notes, tip)) if tip else result
 
+    def _check_attack_name(self, srd: Srd, attacker: Combatant, weapon: str) -> None:
+        """Check the weapon or action name before anything is spent (raises a lookup error naming it)."""
+        if attacker.id in self.wild_forms:  # a Druid in Wild Shape attacks with the Beast's actions
+            _monster_action(srd, attacker, weapon, self.wild_forms[attacker.id].beast)
+        elif attacker.kind == "character":
+            resolve_weapon(srd, weapon)
+        else:
+            _monster_action(srd, attacker, weapon)
+
     def _hidden_from(self, attacker: Combatant, target: Combatant) -> bool:
         """The target is hiding from the attacker's side (its position is a guess for them)."""
         return target.id in self.hide_totals and target.side != attacker.side
@@ -361,6 +368,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             raise ActionError(str(e)) from e
         if self.board.terrain_at(sq) == "wall":
             raise ActionError(f"{sq} is a wall.")
+        if cover(self.board, self.board.positions[attacker.id], sq).level == "total":
+            raise ActionError(f"{sq} is behind total cover from {attacker.name}.")
         is_ranged, reach, (_, long) = self._attack_shape(srd, attacker, weapon, ranged)
         d = self.board.distance(self.board.positions[attacker.id], sq)
         if not is_ranged and d > reach:
@@ -371,6 +380,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
 
     def _whiff(self, attacker: Combatant, sq, weapon: str, *, reaction: bool = False) -> CombatAttack:
         """An attack at a square with no one there: the roll is made (unseen, Disadvantage) and misses."""
+        if reaction and "addled" in attacker.effects:
+            raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
         self.use("reaction" if reaction else "action", attacker.id)
         self.turns[attacker.id].attacks_made += 1
         d20 = roll(DiceExpr(1, 20), self.rng, RollMode.DISADVANTAGE)
@@ -387,6 +398,7 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         """Attack a square whose occupant, if any, the attacker can't see: it resolves against whoever is
         there, or misses an empty square."""
         attacker = self._get(kwargs.get("attacker_id") or self.current)
+        self._check_attack_name(srd, attacker, weapon)
         sq, _ = self._guess_square(srd, attacker, at, weapon, kwargs.get("ranged"))
         occupant = self.board.occupant(sq)
         if occupant is not None and occupant != attacker.id and not self.combatants[occupant].dead:
@@ -514,11 +526,13 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         if bonus:
             self._cunning_action("hide")
         self.use("bonus_action" if bonus else "action")
+        was_hidden = c.id in self.hide_totals
         result = self._skill_check(srd, c, "dex", "stealth", HIDE_DC)
         if result.success:
             add_condition(c, "invisible")
             self.hide_totals[c.id] = result.total
-            self._note_hidden(c.id)
+            if not was_hidden:  # hiding again doesn't tell the other side where you are now
+                self._note_hidden(c.id)
         return replace(result, notes=(tip,)) if tip else result
 
     def search(self, srd: Srd, hidden_id: str) -> CheckResult:
@@ -614,7 +628,10 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         spell_disadvantage: tuple[str, ...] = ()
         spell_cover: dict = {}  # target id -> Cover, for spell attacks on a board
         spell_sight: dict = {}  # target id -> (advantage, disadvantage) from who can see whom
-        if self.board is not None:  # range from the board; Self spells (areas) wait for Plan 3b
+        if self.board is not None:  # range from the board; Self spells (areas) wait for Plan 3c
+            for t in resolved:  # checked first, so no later refusal gives away where it is
+                if t.id in self.hide_totals and t.side != caster.side:
+                    raise SpellError(f"You can't see {t.name}; it's hidden.")
             if p.range_ft:
                 for t in resolved:
                     d = self.board.distance_between(caster.id, t.id)
@@ -643,7 +660,7 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             self._slot_spent.add(caster.id)
         notes: list[str] = []
         for tid, found in spell_cover.items():
-            notes += self._cover_notes(self.combatants[tid], found)
+            notes += self._cover_notes(caster, self.combatants[tid], found)
         if any(adv or dis for adv, dis in spell_sight.values()):
             notes += [x for x in (self.teach("unseen"),) if x]
         if mm_cost:
@@ -718,6 +735,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
         c = self._get(target_id)
+        if c.hp == 0 or c.dead:  # a creature that falls is no longer hiding
+            self._end_hiding(c.id)
         rage_notes: list[str] = []
         if target_id in self.turned and report.taken > 0:  # damage breaks Turn Undead
             rage_notes += self._free_turned(target_id)

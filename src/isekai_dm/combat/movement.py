@@ -124,6 +124,7 @@ class MovementFeatures:
         turn = self.turns[mover.id]
         turn.moved = True
         attacks, offers, walked = [], [], []
+        spotted: list[str] = []
         at_step = {i: [cid for j, cid in provoked if j == i] for i, _ in provoked}
         for i, sq in enumerate(path):
             for cid in at_step.get(i, []):  # the attack lands as the mover leaves `prev`
@@ -139,12 +140,14 @@ class MovementFeatures:
             walked.append(sq)
             turn.movement -= step_cost(self.board, sq)
             self.board.positions[mover.id] = sq
+            if self.hide_totals and sq != path[-1]:  # crossing open ground gives a hider away on the spot
+                spotted += self._reveal_hidden(srd)
         spent = sum(step_cost(self.board, sq) for sq in walked)
         where = self.board.positions[mover.id]
         notes = [f"🏃 {mover.name} moves to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
         if any(self.board.terrain_at(sq) in DIFFICULT for sq in walked):
             notes.append("Difficult terrain costs double.")
-        notes += self._reveal_hidden(srd)
+        notes += spotted + self._reveal_hidden(srd)
         if walked:
             notes += self._listen(srd, mover.id)
         return MoveResult(True, tuple(str(s) for s in walked), spent, turn.movement,
@@ -278,7 +281,7 @@ class GeometryFeatures:
         found = self._cover(attacker, target)
         if found.level == "total" and not opportunity:
             raise ActionError(f"{target.name} has total cover from {attacker.name}.")
-        notes = self._cover_notes(target, found)
+        notes = self._cover_notes(attacker, target, found)
         advantage, unseen = self._sight(srd, attacker, target)
         reasons += unseen
         if advantage or unseen:
@@ -292,13 +295,15 @@ class GeometryFeatures:
                            if o.id not in (attacker.id, target.id) and not o.dead and o.id in board.positions)
         return cover(board, board.positions[attacker.id], board.positions[target.id], creatures=bodies)
 
-    def _cover_notes(self, target, found: Cover) -> tuple[str, ...]:
+    def _cover_notes(self, attacker, target, found: Cover) -> tuple[str, ...]:
         if found.level in ("none", "total"):
             return ()
         if found.walls:
             source = f"the wall at {found.walls[0]}"
         else:
-            source = self.combatants[self.board.occupant(found.creatures[0])].name
+            blocker = self.combatants[self.board.occupant(found.creatures[0])]
+            hidden = blocker.id in self.hide_totals and blocker.side != attacker.side
+            source = "an unseen creature" if hidden else blocker.name
         note = f"{target.name} has {found.level} cover from {source}: +{COVER_BONUS[found.level]} AC."
         return tuple(x for x in (note, self.teach("cover")) if x)
 
@@ -322,6 +327,8 @@ class GeometryFeatures:
         and return the derived keyword arguments for _resolve_attack."""
         if self.board is None:
             return {}
+        if target.id in self.hide_totals and target.side != attacker.side:
+            raise ActionError(f"You can't see {target.name}; it's hidden.")
         geo = self._geometry(srd, attacker, target, weapon, ranged)
         return {"within_5ft": geo.within_5ft, "ranged": geo.ranged, "ally_adjacent": geo.ally_adjacent,
                 "disadvantage_from": geo.disadvantage, "advantage_from": geo.advantage,

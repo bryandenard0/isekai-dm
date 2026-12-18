@@ -26,13 +26,17 @@ class StealthFeatures:
                 if o.side != c.side and o.id in self.board.positions and not o.dead and o.hp > 0
                 and "incapacitated" not in o.conditions]
 
+    def _named(self, c) -> str:
+        """A creature's name, or 'an unseen enemy' while it is hiding (copy never gives a hider away)."""
+        return "an unseen enemy" if c.id in self.hide_totals else c.name
+
     def can_hide(self, srd: Srd, c_id: str) -> tuple[bool, str]:
         """(True, 'Kaito can hide here.') or (False, why not). Changes nothing."""
         c = self.combatants[c_id]
         for w in self._watchers(c):
             if (can_see(self, srd, w.id, c.id, ignore_hiding=True)
                     and self._cover(w, c).level not in ("three-quarters", "total")):
-                why = f"{c.name} can't hide here: {w.name} can see {c.name} clearly."
+                why = f"{c.name} can't hide here: {self._named(w)} can see {c.name} clearly."
                 if any(light.carrier == c.id for light in self.lights):
                     tip = self.teach("torch")
                     why = f"{why} {tip}" if tip else why
@@ -62,7 +66,8 @@ class StealthFeatures:
                         and self._cover(w, hider).level == "none"
                         and seen_level(self, srd, w.id, where) == "bright"):
                     self._end_hiding(hider_id)
-                    notes.append(f"👁️ {w.name} spots {hider.name}.")
+                    notes.append(f"👁️ {self._named(w).capitalize() if w.id in self.hide_totals else w.name} "
+                                 f"spots {hider.name}.")
                     tip = self.teach("spotted")
                     if tip:
                         notes.append(tip)
@@ -115,7 +120,8 @@ class NoiseFeatures:
                     or passive_perception(srd, w) < self.hide_totals[mover_id]):
                 continue
             self.known[w.side][mover_id] = where
-            notes = [f"👂 {w.name} hears something near {where}."]
+            who = "An unseen enemy" if w.id in self.hide_totals else w.name
+            notes = [f"👂 {who} hears something near {where}."]
             tip = self.teach("heard")
             return notes + ([tip] if tip else [])
         return []

@@ -284,9 +284,9 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, BardFeatures, ClericFeat
             first = self.combatants[hits[-1]]
             if self.board.distance_between(first.id, target.id) > 5:
                 raise ActionError(f"Cleave's second target must be within 5 feet of {first.name}.")
-            self._geometry(srd, attacker, target, weapon, False)  # and within the weapon's reach
+        geo = {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, attacker, target, weapon, False)}
         self._once_per_turn.add((attacker.id, "cleave"))
-        return self._resolve_attack(srd, attacker, target, weapon, within_5ft=True, ranged=False,
+        return self._resolve_attack(srd, attacker, target, weapon, **geo,
                                     add_ability_to_damage=False, attack_action=False)
 
     def offhand_attack(self: Encounter, srd: Srd, target_id: str, weapon: str, *, within_5ft: bool = True,
