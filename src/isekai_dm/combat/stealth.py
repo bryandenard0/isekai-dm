@@ -1,0 +1,83 @@
+"""Hiding on the battle board: whether a creature can hide, being spotted, and Search (2024 Hide action).
+
+The engine decides visibility (spec): hiding needs every enemy who can act to be unable to see the hider, or
+to see it only past three-quarters or total cover. A hidden creature is found the moment an enemy sees it
+clearly: no cover, and not in dim light (the spec's reading of when hiding ends)."""
+from __future__ import annotations
+
+from isekai_dm.combat.board import Square
+from isekai_dm.combat.conditions import remove_condition
+from isekai_dm.combat.sight import can_see, seen_level
+from isekai_dm.srd import Srd
+
+SIDES = ("party", "enemy")
+
+
+def other_side(side: str) -> str:
+    return "enemy" if side == "party" else "party"
+
+
+class StealthFeatures:
+    """Mixed into the Encounter (which provides board, combatants, hide_totals, known, teach)."""
+
+    def _watchers(self, c) -> list:
+        """The enemies of `c` on the board who can act."""
+        return [o for o in self.combatants.values()
+                if o.side != c.side and o.id in self.board.positions and not o.dead and o.hp > 0
+                and "incapacitated" not in o.conditions]
+
+    def can_hide(self, srd: Srd, c_id: str) -> tuple[bool, str]:
+        """(True, 'Kaito can hide here.') or (False, why not). Changes nothing."""
+        c = self.combatants[c_id]
+        for w in self._watchers(c):
+            if (can_see(self, srd, w.id, c.id, ignore_hiding=True)
+                    and self._cover(w, c).level not in ("three-quarters", "total")):
+                why = f"{c.name} can't hide here: {w.name} can see {c.name} clearly."
+                if any(light.carrier == c.id for light in self.lights):
+                    tip = self.teach("torch")
+                    why = f"{why} {tip}" if tip else why
+                return False, why
+        return True, f"{c.name} can hide here."
+
+    def _end_hiding(self, c_id: str) -> None:
+        """Hiding is over: the Invisible condition and the hide total go, and no one needs a '?' for it."""
+        if c_id in self.hide_totals:
+            remove_condition(self.combatants[c_id], "invisible")
+            del self.hide_totals[c_id]
+        for side in SIDES:
+            self.known[side].pop(c_id, None)
+
+    def _reveal_hidden(self, srd: Srd) -> list[str]:
+        """After a move, a push or a turn start: an enemy who sees a hidden creature clearly finds it."""
+        if self.board is None:
+            return []
+        notes: list[str] = []
+        for hider_id in list(self.hide_totals):
+            hider = self.combatants[hider_id]
+            if hider_id not in self.board.positions:
+                continue
+            where = self.board.positions[hider_id]
+            for w in self._watchers(hider):
+                if (can_see(self, srd, w.id, hider_id, ignore_hiding=True)
+                        and self._cover(w, hider).level == "none"
+                        and seen_level(self, srd, w.id, where) == "bright"):
+                    self._end_hiding(hider_id)
+                    notes.append(f"👁️ {w.name} spots {hider.name}.")
+                    tip = self.teach("spotted")
+                    if tip:
+                        notes.append(tip)
+                    break
+        return notes
+
+    def _note_hidden(self, c_id: str) -> None:
+        """A successful hide: the other side knows where the hider was last seen."""
+        c = self.combatants[c_id]
+        if self.board is not None and c_id in self.board.positions:
+            self.known[other_side(c.side)][c_id] = self.board.positions[c_id]
+
+    def _search_in_dim(self, srd: Srd, searcher_id: str, hidden_id: str) -> bool:
+        """Searching for a creature in dim light (lightly obscured, as the searcher sees it): Disadvantage."""
+        if self.board is None or hidden_id not in self.board.positions:
+            return False
+        sq: Square = self.board.positions[hidden_id]
+        return seen_level(self, srd, searcher_id, sq) == "dim"

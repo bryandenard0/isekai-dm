@@ -19,6 +19,7 @@ from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
+from isekai_dm.combat.stealth import StealthFeatures
 from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
@@ -37,7 +38,7 @@ from isekai_dm.rules.spellcasting import (
     max_slots,
     slots_left,
 )
-from isekai_dm.srd import Srd
+from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
 
 HIDE_DC = 15
@@ -83,7 +84,7 @@ def _chain(first, second):
     return both
 
 
-class Encounter(ClassFeatures, LightFeatures, TeachingFeatures):
+class Encounter(ClassFeatures, LightFeatures, StealthFeatures, TeachingFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
@@ -91,6 +92,7 @@ class Encounter(ClassFeatures, LightFeatures, TeachingFeatures):
         self.rng = rng
         self.lights = list(lights)  # torches and other light sources, carried or lying on a square
         self.taught: set[str] = set()  # teaching tips already given in this fight
+        self.known: dict[str, dict] = {"party": {}, "enemy": {}}  # side -> hidden creature -> square it knows
         self.board = board  # the battle board, or None for a fight without one
         self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
         self.offer_squares: dict = {}  # character -> the square the mover was leaving when it provoked
@@ -176,6 +178,7 @@ class Encounter(ClassFeatures, LightFeatures, TeachingFeatures):
         notes += self._turn_undead_lapses()
         notes += self._wild_shape_lapses()
         notes += self._innate_fades(c.id)
+        notes += self._reveal_hidden(load_srd()) if self.board is not None else []
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
             if caster.dead or "incapacitated" in caster.conditions:
@@ -365,8 +368,7 @@ class Encounter(ClassFeatures, LightFeatures, TeachingFeatures):
         if result.rescue_used:
             result = replace(result, notes=(*result.notes, self._rescue_note(attacker, result.rescue)))
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
-            remove_condition(attacker, "invisible")
-            del self.hide_totals[attacker.id]
+            self._end_hiding(attacker.id)
         attacker.effects.discard("steady-aim")  # Advantage on the next attack only
         if "sapped" in attacker.effects:        # Sap: only the next attack roll has Disadvantage
             attacker.effects.discard("sapped")
@@ -387,8 +389,11 @@ class Encounter(ClassFeatures, LightFeatures, TeachingFeatures):
                              + tuple(self._dark_ones_blessing(attacker, target, hp_before)))
         return result
 
-    def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int) -> CheckResult:
+    def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int, *,
+                     disadvantage: bool = False) -> CheckResult:
         mode = check_context(c, ability).mode
+        if disadvantage:
+            mode = combine_modes(mode is RollMode.ADVANTAGE, True)
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if c.character is not None:
@@ -425,28 +430,42 @@ class Encounter(ClassFeatures, LightFeatures, TeachingFeatures):
             del self.inspiration[c.id]
         return result
 
-    def hide(self, srd: Srd, *, concealed: bool, bonus: bool = False) -> CheckResult:
-        if not concealed:
+    def hide(self, srd: Srd, *, concealed: bool | None = None, bonus: bool = False) -> CheckResult:
+        """The Hide action (or a Bonus Action with Cunning Action). On a board, the board decides whether the
+        hider is out of every enemy's sight; without one, the caller says (`concealed`)."""
+        c = self.actor
+        tip = ""
+        if self.board is not None:
+            ok, why = self.can_hide(srd, c.id)
+            tip = self.teach("hide")  # given with the refusal, if that is where the rule first comes up
+            if not ok:
+                raise ActionError(f"{why} {tip}".rstrip())
+        elif concealed is None:
+            raise ActionError("Say whether the hider has cover or heavy obscurement (no board).")
+        elif not concealed:
             raise ActionError("You need cover or heavy obscurement to hide.")
         if bonus:
             self._cunning_action()
         self.use("bonus_action" if bonus else "action")
-        c = self.actor
         result = self._skill_check(srd, c, "dex", "stealth", HIDE_DC)
         if result.success:
             add_condition(c, "invisible")
             self.hide_totals[c.id] = result.total
-        return result
+            self._note_hidden(c.id)
+        return replace(result, notes=(tip,)) if tip else result
 
     def search(self, srd: Srd, hidden_id: str) -> CheckResult:
+        """The Search action: a Wisdom (Perception) check against the hider's Stealth total. Disadvantage when
+        the hider is in dim light, as the searcher sees it."""
         hidden = self._get(hidden_id)
+        dim = self._search_in_dim(srd, self.current, hidden_id)
         self.use("action")
         dc = self.hide_totals.get(hidden_id, 10)
-        result = self._skill_check(srd, self.actor, "wis", "perception", dc)
+        result = self._skill_check(srd, self.actor, "wis", "perception", dc, disadvantage=dim)
         if result.success and hidden_id in self.hide_totals:
-            remove_condition(hidden, "invisible")
-            del self.hide_totals[hidden_id]
-        return result
+            self._end_hiding(hidden.id)
+        tip = self.teach("dim") if dim else ""
+        return replace(result, notes=(tip,)) if tip else result
 
     # --- spells --------------------------------------------------------
     def cast(self, srd: Srd, spell: str, *, targets: list[str], slot_level: int | None = None,
@@ -594,8 +613,7 @@ class Encounter(ClassFeatures, LightFeatures, TeachingFeatures):
         if rescued:
             notes.append(self._rescue_note(caster, rescued))
         if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
-            remove_condition(caster, "invisible")  # an attack roll or a Verbal component gives you away
-            del self.hide_totals[caster.id]
+            self._end_hiding(caster.id)  # an attack roll or a Verbal component gives you away
         started = p.concentration and caster.conscious
         if started:
             self.concentration[caster.id] = Concentration(

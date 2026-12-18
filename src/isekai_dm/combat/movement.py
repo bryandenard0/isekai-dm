@@ -143,6 +143,7 @@ class MovementFeatures:
         notes = [f"🏃 {mover.name} moves to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
         if any(self.board.terrain_at(sq) in DIFFICULT for sq in walked):
             notes.append("Difficult terrain costs double.")
+        notes += self._reveal_hidden(srd)
         return MoveResult(True, tuple(str(s) for s in walked), spent, turn.movement,
                           provoked=tuple(cid for _, cid in provoked), attacks=tuple(attacks), offers=tuple(offers),
                           notes=tuple(notes))
@@ -346,7 +347,9 @@ class GeometryFeatures:
         if at == board.positions[target_id]:
             return f"{target.name} is pushed but can't move ({why})."
         board.positions[target_id] = at
-        return f"{target.name} is pushed to {at}."
+        from isekai_dm.srd import load_srd
+
+        return " ".join([f"{target.name} is pushed to {at}.", *self._reveal_hidden(load_srd())])
 
 
 def _has_melee(srd: Srd, c) -> bool:

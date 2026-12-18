@@ -45,6 +45,7 @@ class CheckResult:
     total: int
     success: bool
     parts: tuple[tuple[str, int], ...]
+    notes: tuple[str, ...] = ()  # teaching tips and other lines to show with the check
 
 
 @dataclass(frozen=True)
