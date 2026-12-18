@@ -11,10 +11,17 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
-from isekai_dm.combat.board import COVER_BONUS, Board
+from isekai_dm.combat.board import COVER_BONUS, Board, BoardError
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
-from isekai_dm.combat.conditions import add_condition, check_context, d20_penalty, effective_speed, remove_condition
+from isekai_dm.combat.conditions import (
+    RollContext,
+    add_condition,
+    check_context,
+    d20_penalty,
+    effective_speed,
+    remove_condition,
+)
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.sight import LightFeatures
@@ -271,8 +278,11 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
                ally_adjacent: bool | None = None,
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
                redirect_to: str | None = None, sacred_weapon: bool = False,
-               cutting_words: tuple[str, str] | None = None, _opportunity: bool = False) -> CombatAttack:
+               cutting_words: tuple[str, str] | None = None, at: str | None = None,
+               _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
+        `at`: the square guessed for a target the attacker can't see because it is hidden (2024: you attack the
+        location; guess wrong and the attack misses).
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
@@ -282,6 +292,16 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             resolve_weapon(srd, weapon_or_action)
         else:
             _monster_action(srd, attacker, weapon_or_action)
+        guessed = False
+        if self.board is not None and (at is not None or self._hidden_from(attacker, target)):
+            if at is None:
+                raise ActionError(f"You can't see {target.name}; guess a square with at=.")
+            sq, _ = self._guess_square(srd, attacker, at, weapon_or_action, ranged)
+            if not self._hidden_from(attacker, target) and self.board.positions.get(target.id) != sq:
+                raise ActionError(f"{target.name} is at {self.board.positions[target.id]}, not {sq}.")
+            if self.board.positions.get(target.id) != sq:
+                return self._whiff(attacker, sq, weapon_or_action, reaction=reaction)
+            guessed = self._hidden_from(attacker, target)
         disadvantage: tuple[str, ...] = ()
         board_extra: dict = {}
         if self.board is not None:  # the board decides distance, reach, range and who stands next to whom
@@ -324,7 +344,54 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
                                       attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,
                                       disadvantage_from=disadvantage, **board_extra)
         lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
-        return replace(result, notes=lead + result.notes) if lead else result
+        if lead:
+            result = replace(result, notes=lead + result.notes)
+        tip = self.teach("guess") if guessed else ""
+        return replace(result, notes=(*result.notes, tip)) if tip else result
+
+    def _hidden_from(self, attacker: Combatant, target: Combatant) -> bool:
+        """The target is hiding from the attacker's side (its position is a guess for them)."""
+        return target.id in self.hide_totals and target.side != attacker.side
+
+    def _guess_square(self, srd: Srd, attacker: Combatant, at: str, weapon: str, ranged: bool | None):
+        """Check a guessed square: on the board, not a wall, within the weapon's reach or long range."""
+        try:
+            sq = self.board.square(at)
+        except BoardError as e:
+            raise ActionError(str(e)) from e
+        if self.board.terrain_at(sq) == "wall":
+            raise ActionError(f"{sq} is a wall.")
+        is_ranged, reach, (_, long) = self._attack_shape(srd, attacker, weapon, ranged)
+        d = self.board.distance(self.board.positions[attacker.id], sq)
+        if not is_ranged and d > reach:
+            raise ActionError(f"{sq} is {d} ft away; the {weapon} reaches {reach} ft.")
+        if is_ranged and d > long:
+            raise ActionError(f"{sq} is {d} ft away, past the {weapon}'s long range ({long} ft).")
+        return sq, is_ranged
+
+    def _whiff(self, attacker: Combatant, sq, weapon: str, *, reaction: bool = False) -> CombatAttack:
+        """An attack at a square with no one there: the roll is made (unseen, Disadvantage) and misses."""
+        self.use("reaction" if reaction else "action", attacker.id)
+        self.turns[attacker.id].attacks_made += 1
+        d20 = roll(DiceExpr(1, 20), self.rng, RollMode.DISADVANTAGE)
+        if attacker.id in self.hide_totals:  # it was still an attack roll
+            self._end_hiding(attacker.id)
+        notes = [f"{attacker.name} attacks {sq}: nothing there."]
+        tip = self.teach("guess")
+        if tip:
+            notes.append(tip)
+        ctx = RollContext(RollMode.DISADVANTAGE, ("Disadvantage: attacking a square without seeing a target.",))
+        return CombatAttack(attacker.id, None, weapon, d20, 0, False, False, None, ctx, (), tuple(notes))
+
+    def attack_square(self, srd: Srd, at: str, weapon: str, **kwargs) -> CombatAttack:
+        """Attack a square whose occupant, if any, the attacker can't see: it resolves against whoever is
+        there, or misses an empty square."""
+        attacker = self._get(kwargs.get("attacker_id") or self.current)
+        sq, _ = self._guess_square(srd, attacker, at, weapon, kwargs.get("ranged"))
+        occupant = self.board.occupant(sq)
+        if occupant is not None and occupant != attacker.id and not self.combatants[occupant].dead:
+            return self.attack(srd, occupant, weapon, at=at, **kwargs)
+        return self._whiff(attacker, sq, weapon, reaction=kwargs.get("reaction", False))
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
