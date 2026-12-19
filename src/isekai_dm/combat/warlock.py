@@ -42,6 +42,28 @@ class WarlockFeatures:
         if (DARK_ONES_BLESSING not in attacker.features or attacker.character is None or hp_before <= 0
                 or target.hp > 0 or target.side == attacker.side):
             return []
-        gain = max(1, modifier(attacker.ability_scores["cha"]) + attacker.character.level)
-        attacker.temp_hp = max(attacker.temp_hp, gain)
-        return [f"😈 Dark One's Blessing: {attacker.name} gains {gain} temporary HP."]
+        return self._bless(attacker, target)
+
+    def _bless(self, warlock: Combatant, target: Combatant) -> list[str]:
+        """Grant the blessing once per creature dropped (the kill and the nearby trigger can both see it)."""
+        blessed = self.__dict__.setdefault("_blessed", set())
+        key = (warlock.id, target.id, self._drops.get(target.id, 0))  # once per drop, from either trigger
+        if key in blessed:
+            return []
+        blessed.add(key)
+        gain = max(1, modifier(warlock.ability_scores["cha"]) + warlock.character.level)
+        warlock.temp_hp = max(warlock.temp_hp, gain)
+        return [f"😈 Dark One's Blessing: {warlock.name} gains {gain} temporary HP."]
+
+    def _blessings_nearby(self, target: Combatant) -> list[str]:
+        """On a board, a Fiend Warlock also gains the blessing when anyone drops an enemy within 10 ft of it."""
+        board = self.board
+        if board is None or target.id not in board.positions:
+            return []
+        notes: list[str] = []
+        for w in self.combatants.values():
+            if (DARK_ONES_BLESSING in w.features and w.character is not None and not w.dead
+                    and w.side != target.side and w.id in board.positions
+                    and board.distance_between(w.id, target.id) <= 10):
+                notes += self._bless(w, target)
+        return notes

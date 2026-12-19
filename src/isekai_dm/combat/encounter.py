@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.area_spells import ZONE_SPELLS, AreaSpellFeatures
 from isekai_dm.combat.attack import (
     CombatAttack,
     _monster_action,
@@ -31,6 +32,7 @@ from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
+from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.features import spend, uses_left
 from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.reskins import resolve_weapon
@@ -91,13 +93,26 @@ def _chain(first, second):
     return both
 
 
-class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures):
+
+def _wants_distant(metamagic) -> bool:
+    """Whether this casting asks for Distant Spell (unknown option names are refused later, by check_metamagic)."""
+    for name in metamagic or {}:
+        try:
+            if metamagic_key(name) == "distant":
+                return True
+        except CreationError:
+            continue
+    return False
+
+class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
                  board: Board | None = None, lights=()):
         self.rng = rng
         self.lights = list(lights)  # torches and other light sources, carried or lying on a square
+        self.zones: list = []
+        self._drops: dict[str, int] = {}  # Fog Cloud and Darkness on the board (sight.Zone), while their casters concentrate
         self.taught: set[str] = set()  # teaching tips already given in this fight
         self.known: dict[str, dict] = {"party": {}, "enemy": {}}  # side -> hidden creature -> square it knows
         self.board = board  # the battle board, or None for a fight without one
@@ -269,7 +284,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         self.turns[self.current].dodging = True
 
     def help_attack(self, target_id: str) -> None:
-        self._get(target_id)
+        """Help (assist an attack): an enemy within 5 feet of the helper."""
+        self._require_within(self.actor, self._get(target_id), 5, "Help")
         self.use("action")
         self.help_marks[target_id] = self.current
 
@@ -327,6 +343,7 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             bard = self._cutting_words_ready(srd, *cutting_words)
             if bard.id == attacker.id:
                 raise ActionError("Cutting Words answers someone else's attack, not your own.")
+            self._require_within(bard, attacker, 60, "Cutting Words", srd=srd, see=True)
             attack_hook, cw_damage = self._cutting_words(srd, bard, cutting_words[1], cw_notes)
             if cw_damage is not None:
                 hook = cw_damage if hook is None else _chain(cw_damage, hook)
@@ -549,14 +566,18 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         return replace(result, notes=(tip,)) if tip else result
 
     # --- spells --------------------------------------------------------
-    def cast(self, srd: Srd, spell: str, *, targets: list[str], slot_level: int | None = None,
+    def cast(self, srd: Srd, spell: str, *, targets: list[str] | None = None, slot_level: int | None = None,
              within_5ft: bool = False, caster_id: str | None = None, free: bool = False,
-             metamagic: dict | None = None) -> SpellResult:
+             metamagic: dict | None = None, at: str | None = None, aim: str | None = None) -> SpellResult:
         """Cast a prepared spell or known cantrip. Every check runs before anything is spent.
-        `free`: a Ranger's Hunter's Mark through Favored Enemy, with no spell slot.
+        `at` / `aim`: on a battle board, where an area spell goes (a square, or a direction from the caster);
+        the area then picks the targets. `free`: a Ranger's Hunter's Mark through Favored Enemy, with no slot.
         `metamagic`: Sorcerer options, e.g. {"quickened": True, "heightened": "goblin-1", "careful": ["Mei"],
         "transmuted": "cold"}."""
         caster = self._get(caster_id or self.current)
+        targets = list(targets or [])
+        if (at is not None or aim is not None) and self.board is None:
+            raise SpellError("at= and aim= need a battle board.")
         ch = caster.character
         if caster.kind != "character" or ch is None:
             raise SpellError(f"{caster.name} has no spellcasting sheet; monster spells are actions.")
@@ -607,12 +628,30 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):
             raise SpellError("A creature is listed twice; name each target once.")
+        area_mode = self.board is not None and p.area is not None and p.kind == "save"
+        area_cast = None
+        named = list(targets)
+        # the area is placed before Metamagic is checked, so Careful and Heightened can name who it caught;
+        # Distant's longer range counts here, and check_metamagic still refuses it if the caster lacks it
+        reach = self._spell_range(caster, p, distant=_wants_distant(metamagic))
+        if area_mode:
+            squares, origin, aimed = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
+            area_cast = self._area_catch(caster, p, squares, origin, aimed)
+            targets = self._area_targets(p, area_cast, targets)
+            area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
         mm_keys, mm_cost = check_metamagic(srd, ch, p, metamagic, targets) if metamagic else ((), 0)
         mm = {metamagic_key(k): v for k, v in (metamagic or {}).items()}
         if "quickened" in mm_keys and caster.id in self._slot_spent:
             raise SpellError("Quickened Spell can't be used after casting a level 1+ spell this turn.")
+        zone_place = light_place = None
+        if self.board is not None and p.index in ZONE_SPELLS:
+            zone_place = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
+        elif self.board is not None and p.index == "light" and aim is None:
+            light_place = self._place_light(caster, p, at, reach)
+        elif not area_mode and (aim is not None or (at is not None and p.index != "light")):
+            raise SpellError(f"{p.name} has no area to place; name its targets instead.")
         if p.kind in ("attack", "save", "heal", "auto_damage"):
-            if not targets:
+            if not targets and not area_mode:
                 raise SpellError(f"{p.name} needs a target.")
             if p.kind in ("attack", "auto_damage"):
                 limit = projectile_count(p, slot_level=slot, character_level=ch.level)
@@ -621,6 +660,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             else:
                 limit = None
             if limit is not None and len(targets) > limit:
+                if area_mode and not named:
+                    raise SpellError(f"{p.name} catches {len(targets)} creatures; choose up to {limit} with targets=.")
                 if limit == 1:
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
@@ -628,15 +669,15 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         spell_disadvantage: tuple[str, ...] = ()
         spell_cover: dict = {}  # target id -> Cover, for spell attacks on a board
         spell_sight: dict = {}  # target id -> (advantage, disadvantage) from who can see whom
-        if self.board is not None:  # range from the board; Self spells (areas) wait for Plan 3c
+        if self.board is not None and not area_mode:  # range from the board; areas placed themselves above
             for t in resolved:  # checked first, so no later refusal gives away where it is
                 if t.id in self.hide_totals and t.side != caster.side:
                     raise SpellError(f"You can't see {t.name}; it's hidden.")
-            if p.range_ft:
+            if reach:
                 for t in resolved:
                     d = self.board.distance_between(caster.id, t.id)
-                    if d > p.range_ft:
-                        raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({p.range_ft} ft).")
+                    if d > reach:
+                        raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({reach} ft).")
             within_5ft = bool(resolved) and all(self.board.distance_between(caster.id, t.id) <= 5 for t in resolved)
             if p.attack == "ranged" and not within_5ft and self._threatened(caster):
                 spell_disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
@@ -658,7 +699,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         elif slot:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
-        notes: list[str] = []
+        notes: list[str] = ([*area_cast.notes, *area_cover_notes, *(x for x in (self.teach("area"),) if x)]
+                            if area_cast else [])
         for tid, found in spell_cover.items():
             notes += self._cover_notes(caster, self.combatants[tid], found)
         if any(adv or dis for adv, dis in spell_sight.values()):
@@ -674,7 +716,7 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         if p.concentration and caster.id in self.concentration:  # starting another ends the first
             ended = self.concentration[caster.id].spell
             notes += self.end_concentration(caster.id, f"{caster.name} starts concentrating on {p.name}.")
-        outcomes, shared, spell_notes, dc = resolve_spell(
+        outcomes, shared, spell_notes, dc = ([], None, [p.rules_text], None) if area_mode and not resolved else resolve_spell(
             srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
             dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
             with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
@@ -684,6 +726,7 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             cover_bonus={tid: COVER_BONUS[c.level] for tid, c in spell_cover.items()},
             target_advantage={tid: adv for tid, (adv, _) in spell_sight.items()},
             target_disadvantage={tid: dis for tid, (_, dis) in spell_sight.items()},
+            save_bonus=area_bonus if area_mode else None,
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
@@ -693,6 +736,12 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
             outcomes = [replace(o, notes=tuple(self.push(o.target_id, caster.id, 10)
                                                if n.endswith(" is pushed 10 feet away.") else n for n in o.notes))
                         for o in outcomes]
+        if self.board is not None and p.index == "light":
+            notes += self._shine_light(caster, p, light_place)
+        if area_mode and "pushed 10 feet away from you" in p.rules_text:  # Thunderwave
+            outcomes = [replace(o, notes=(*o.notes, self.push(o.target_id, caster.id, 10)))
+                        if o.save is not None and not o.save.success and not self.combatants[o.target_id].dead
+                        else o for o in outcomes]
         rescued = next((o.rescue for o in outcomes if o.rescue), 0)
         if rescued:
             notes.append(self._rescue_note(caster, rescued))
@@ -704,6 +753,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
                 caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
                 p.save_ability, dc, p.repeat_save, extended="extended" in mm_keys)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
+            if zone_place is not None:
+                notes += self._open_zone(srd, caster, p, zone_place[0], zone_place[1])
             if p.index == "hunters-mark" and resolved:
                 notes += self._place_mark(srd, caster, resolved[0])
         if p.ends_next_turn and not p.concentration:
@@ -730,7 +781,8 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
                 remove_condition(target, cond)
         caster = self.combatants[caster_id]
         notes = [reason] if reason else []
-        return [*notes, f"🔮 {caster.name}'s concentration breaks: {conc.name} ends."]
+        return [*notes, f"🔮 {caster.name}'s concentration breaks: {conc.name} ends.",
+                *self._close_zones(caster_id, conc.spell)]
 
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
@@ -744,6 +796,9 @@ class Encounter(ClassFeatures, LightFeatures, StealthFeatures, NoiseFeatures, Te
         rage_notes += self._wild_shape_lapses()
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
             rage_notes = self.end_rage(target_id, "")
+        if report.dropped_to_zero:
+            self._drops[c.id] = self._drops.get(c.id, 0) + 1  # Dark One's Blessing counts each drop once
+            rage_notes += self._blessings_nearby(c)
         conc = self.concentration.get(target_id)
         if conc is None:
             return rage_notes

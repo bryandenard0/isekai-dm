@@ -36,6 +36,7 @@ class PaladinFeatures:
             raise ActionError("Lay on Hands restores at least 1 HP (or cures Poisoned).")
         if target.dead:
             raise ActionError(f"{target.name} is dead; Lay on Hands can't help.")
+        self._require_within(c, target, 5, "Lay on Hands")
         if cure_poison and "poisoned" not in target.conditions:
             raise ActionError(f"{target.name} isn't Poisoned.")
         cost_asked = amount + (LAY_ON_HANDS_CURE_COST if cure_poison else 0)

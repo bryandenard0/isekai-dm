@@ -35,6 +35,9 @@ def beast_skill(srd: Srd, beast: str, skill: str | None) -> int | None:
                  if p["proficiency"]["index"] == key), None)
 
 
+LANDS_AID_RANGE = 60
+
+
 class DruidFeatures:
     """Druid actions, mixed into Encounter (which provides combatants, turns, rng, use, _get, after_damage)."""
 
@@ -76,9 +79,39 @@ class DruidFeatures:
         return (f"🐾 {druid.name} shifts into a {beast['name']}: AC {druid.ac}, {druid.temp_hp} temporary HP. "
                 f"({left} Wild Shape left)")
 
-    def lands_aid(self, srd: Srd, target_ids: list[str], heal_id: str | None) -> list[str]:
+    def _lands_aid_area(self, druid, creatures: list, at: str | None) -> None:
+        """Land's Aid on a board: a 10-foot-radius Sphere centered within 60 ft, with a clear line to it; every
+        creature named must be in the Sphere and not shielded from its center by walls."""
+        from isekai_dm.combat.areas import area_squares
+        from isekai_dm.combat.board import BoardError, cover
+
+        board = self.board
+        if board is None:
+            if at is not None:
+                raise ActionError("at= needs a battle board.")
+            return
+        if at is None:
+            raise ActionError("Land's Aid fills a 10-foot-radius Sphere: place it with at= (a square within 60 ft).")
+        try:
+            point = board.square(at)
+        except BoardError as e:
+            raise ActionError(str(e)) from None
+        here = board.positions[druid.id]
+        d = board.distance(here, point)
+        if d > LANDS_AID_RANGE:
+            raise ActionError(f"{point} is {d} ft away, out of Land's Aid's range ({LANDS_AID_RANGE} ft).")
+        if point != here and cover(board, here, point).level == "total":
+            raise ActionError(f"There's no clear line from {druid.name} to {point}.")
+        squares = area_squares(board, "sphere", 10, origin=point)
+        for c in creatures:
+            sq = board.positions.get(c.id)
+            if sq is None or sq not in squares or (sq != point and cover(board, point, sq).level == "total"):
+                raise ActionError(f"{c.name} isn't in the Sphere.")
+
+    def lands_aid(self, srd: Srd, target_ids: list[str], heal_id: str | None, *, at: str | None = None) -> list[str]:
         """Magic action, one Wild Shape use: 2d6 Necrotic to chosen creatures (Con save for half), and one
-        creature regains 2d6 HP. Allowed in Wild Shape (it isn't a spell)."""
+        creature regains 2d6 HP. Allowed in Wild Shape (it isn't a spell). On a board, `at` centers its
+        10-foot-radius Sphere within 60 ft, and every creature named must be in it."""
         druid = self.actor
         ch = druid.character
         if ch is None or LANDS_AID not in druid.features:
@@ -91,6 +124,7 @@ class DruidFeatures:
         healed = self._get(heal_id) if heal_id is not None else None
         if healed is not None and healed.dead:
             raise ActionError(f"{healed.name} is dead; Land's Aid can't heal them.")
+        self._lands_aid_area(druid, targets + ([healed] if healed is not None else []), at)
         require_can_act(druid)
         if not self.turns[druid.id].action:
             raise ActionError("You've already used your action this turn.")

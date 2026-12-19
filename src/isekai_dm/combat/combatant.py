@@ -118,8 +118,10 @@ class SaveResult:
 
 def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False,
                    rescue_die: str | None = None, advantage_from: tuple[str, ...] = (),
-                   disadvantage_from: tuple[str, ...] = ()) -> SaveResult:
-    """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty."""
+                   disadvantage_from: tuple[str, ...] = (), bonus: int = 0,
+                   bonus_from: tuple[str, ...] = ()) -> SaveResult:
+    """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty.
+    `bonus`: a flat addition such as cover against an area (`bonus_from` names it for the reasons)."""
     from isekai_dm.combat.conditions import d20_penalty, save_context  # conditions imports this module
 
     ability = normalize_ability(ability)
@@ -128,10 +130,11 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
     if ctx.auto_fail:
         return SaveResult(c.id, ability, dc, None, 0, False, True, ctx.reasons)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
-    total = d20.total + c.save_bonuses[ability] + d20_penalty(c)
+    total = d20.total + c.save_bonuses[ability] + d20_penalty(c) + bonus
+    reasons = (*ctx.reasons, f"+{bonus} from {' and '.join(bonus_from)}") if bonus and bonus_from else ctx.reasons
     rescue = 0
     if total < dc and rescue_die:  # Bardic Inspiration after a failed save
         from isekai_dm.rules.resolve import rescue_roll
         rescue = rescue_roll(rescue_die, rng)
         total += rescue
-    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, ctx.reasons, rescue)
+    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue)

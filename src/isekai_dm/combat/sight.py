@@ -2,11 +2,14 @@
 
 Light (2024): a square is bright, dim or in darkness. Dim light is lightly obscured; darkness and fog are
 heavily obscured, and a creature can't see into them. Darkvision, out to its range, sees darkness as dim
-light and dim light as bright; nothing sees through fog."""
+light and dim light as bright; nothing sees through fog.
+
+Spells add zones on top of the terrain: Fog Cloud's fog, and Darkness's magical darkness, which darkvision
+can't see through and only magical light (the Light cantrip) can brighten."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.board import Square, cover, segment_squares
@@ -22,6 +25,27 @@ class Light:
     dim: int
     carrier: str | None = None  # a combatant carrying it; the light moves with them
     square: Square | None = None  # where it lies when no one carries it
+    magical: bool = False  # the Light cantrip: it can brighten magical darkness
+    caster_id: str | None = None  # who cast it, for a magical light
+
+
+@dataclass
+class Zone:
+    """A spell's effect on squares: 'fog' (Fog Cloud) or 'magical-darkness' (Darkness)."""
+    kind: str
+    squares: frozenset[Square] = field(default_factory=frozenset)
+    caster_id: str = ""
+    spell: str = ""  # the spell's index
+    name: str = ""   # the spell's name, for the legend
+
+
+def in_zone(enc, sq: Square, kind: str) -> bool:
+    return any(z.kind == kind and sq in z.squares for z in getattr(enc, "zones", ()))
+
+
+def is_fog(enc, sq: Square) -> bool:
+    """Fog terrain, or a Fog Cloud."""
+    return enc.board.terrain_at(sq) == "fog" or in_zone(enc, sq, "fog")
 
 
 TORCH = ("torch", 20, 20)  # 2024 Torch: Bright Light 20 ft and Dim Light for an additional 20 ft
@@ -29,6 +53,20 @@ TORCH = ("torch", 20, 20)  # 2024 Torch: Bright Light 20 ft and Dim Light for an
 
 def torch(carrier: str | None = None, square: Square | None = None) -> Light:
     return Light(*TORCH, carrier=carrier, square=square)
+
+
+LIGHT_SPELL = ("light", 20, 20)  # 2024 Light: Bright Light in a 20-foot radius and Dim Light for 20 feet more
+
+
+def lit_squares(enc, light: Light) -> set[Square]:
+    """The squares this light reaches (bright or dim): within its range, with no wall's total cover."""
+    board = enc.board
+    src = light_source_square(enc, light)
+    if src is None:
+        return set()
+    reach = light.bright + light.dim
+    return {sq for sq in (Square(c, r) for c in range(board.width) for r in range(board.height))
+            if board.distance(src, sq) <= reach and (sq == src or cover(board, src, sq).level != "total")}
 
 
 def light_source_square(enc, light: Light) -> Square | None:
@@ -39,12 +77,14 @@ def light_source_square(enc, light: Light) -> Square | None:
 
 def light_at(enc, sq: Square) -> str:
     """The light level of a square: its base (the board's ambient light, or darkness on a darkness square),
-    raised by any light source that reaches it. Walls block light."""
+    raised by any light source that reaches it. Walls block light. Magical darkness stays dark except where a
+    magical light reaches it."""
     board = enc.board
-    level = "darkness" if board.terrain_at(sq) == "darkness" else board.ambient
+    magic_dark = in_zone(enc, sq, "magical-darkness")
+    level = "darkness" if magic_dark or board.terrain_at(sq) == "darkness" else board.ambient
     for light in getattr(enc, "lights", ()):
         src = light_source_square(enc, light)
-        if src is None:
+        if src is None or (magic_dark and not light.magical):
             continue
         d = board.distance(src, sq)
         if d > light.bright + light.dim:
@@ -76,12 +116,12 @@ def darkvision(srd: Srd, c) -> int:
 
 def seen_level(enc, srd: Srd, observer_id: str, sq: Square) -> str:
     """How a square looks to this observer: 'bright', 'dim', 'darkness', or 'obscured' (fog)."""
-    if enc.board.terrain_at(sq) == "fog":
+    if is_fog(enc, sq):
         return "obscured"
     level = light_at(enc, sq)
     observer = enc.combatants[observer_id]
     reach = darkvision(srd, observer)
-    if reach and level != "bright" and enc.board.distance(enc.board.positions[observer_id], sq) <= reach:
+    if reach and level != "bright" and not in_zone(enc, sq, "magical-darkness") and enc.board.distance(enc.board.positions[observer_id], sq) <= reach:
         level = LEVELS[LEVELS.index(level) + 1]
     return level
 
@@ -104,13 +144,53 @@ def can_see(enc, srd: Srd, observer_id: str, target_id: str, *, ignore_hiding: b
     here, there = board.positions[observer_id], board.positions[target_id]
     if cover(board, here, there).level == "total":
         return False
-    if board.terrain_at(here) == "fog" and board.distance(here, there) > 5:
+    if is_fog(enc, here) and board.distance(here, there) > 5:
         return False
     return not any(heavily_obscured(enc, srd, observer_id, sq) for sq in [*segment_squares(here, there), there])
 
 
 class LightFeatures:
     """Light sources in a fight. Mixed into the Encounter."""
+
+    def _place_light(self, caster, p, at: str | None, reach: int | None = None) -> Square | None:
+        """Where a Light spell goes: None for an object the caster carries, or a square within reach (Touch).
+        Raises SpellError before anything is spent."""
+        from isekai_dm.combat.board import BoardError
+        from isekai_dm.combat.reach import possessive
+        from isekai_dm.rules.spellcasting import SpellError
+
+        if at is None:
+            return None
+        reach = p.range_ft if reach is None else reach
+        try:
+            sq = self.board.square(at)
+        except BoardError as e:
+            raise SpellError(str(e)) from None
+        if self.board.terrain_at(sq) == "wall":
+            raise SpellError(f"{sq} is a wall; Light needs an object to shine from.")
+        d = self.board.distance(self.board.positions[caster.id], sq)
+        if d > reach:
+            raise SpellError(f"{sq} is {d} ft away, out of {possessive(p.name)} range ({reach} ft).")
+        return sq
+
+    def _shine_light(self, caster, p, where: Square | None) -> list[str]:
+        """The Light spell takes hold; casting it again ends the caster's earlier one."""
+        self.lights = [x for x in self.lights if not (x.magical and x.caster_id == caster.id and x.kind == "light")]
+        self.lights.append(Light(*LIGHT_SPELL, carrier=caster.id if where is None else None, square=where,
+                                 magical=True, caster_id=caster.id))
+        thing = f"{caster.name}'s gear" if where is None else f"the object at {where}"
+        return [(f"✨ {caster.name}'s {p.name}: {thing} sheds Bright Light for {LIGHT_SPELL[1]} ft and Dim Light "
+                f"for {LIGHT_SPELL[2]} ft more.")]
+
+    def _dispel_lights(self, squares: frozenset[Square], caster, spell_name: str) -> list[str]:
+        """Darkness dispels any Light (a spell of level 2 or lower) whose light overlaps its area."""
+        notes = []
+        for light in list(self.lights):
+            if light.magical and light.kind == "light" and lit_squares(self, light) & squares:
+                self.lights.remove(light)
+                owner = self.combatants[light.caster_id].name if light.caster_id else "a"
+                notes.append(f"{caster.name}'s {spell_name} snuffs out {owner}'s Light.")
+        return notes
 
     def drop_light(self, srd: Srd) -> str:
         """The current combatant drops a light it carries: free, once per turn (the free object interaction)."""

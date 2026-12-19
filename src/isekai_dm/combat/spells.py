@@ -86,7 +86,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                   heightened: str | None = None, empowered: int = 0, seeking: bool = False,
                   transmute: str | None = None, cover_bonus: dict[str, int] | None = None,
                   target_advantage: dict[str, tuple[str, ...]] | None = None,
-                  target_disadvantage: dict[str, tuple[str, ...]] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  target_disadvantage: dict[str, tuple[str, ...]] | None = None,
+                  save_bonus: dict[str, tuple[int, str]] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -159,8 +160,9 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 outcomes.append(TargetOutcome(target.id, None, False, save, None, 0, (), save.reasons))
                 continue
             hard = ("Heightened Spell",) if target.id == heightened else ()
+            extra, why = (save_bonus or {}).get(target.id, (0, ""))
             save = combatant_save(target, p.save_ability, dc, rng, dodging=dodging.get(target.id, False),
-                                  disadvantage_from=hard)
+                                  disadvantage_from=hard, bonus=extra, bonus_from=(why,) if why else ())
             report, added, target_notes = None, [], list(save.reasons)
             amount = 0
             if shared is not None:
