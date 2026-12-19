@@ -128,3 +128,31 @@ def test_importing_the_client_does_not_import_anthropic():
     code = "import sys, isekai_dm.ai.client, isekai_dm.bot.core; print('anthropic' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=True)
     assert out.stdout.strip() == "False"
+
+
+def test_structured_output_request():
+    from isekai_dm.ai.client import json_result
+    response = SimpleNamespace(content=[_block(type="text", text='{"summary": "ok"}')], stop_reason="end_turn",
+                               model="claude-haiku-5-5",
+                               usage=SimpleNamespace(input_tokens=1, output_tokens=1, cache_creation_input_tokens=0,
+                                                     cache_read_input_tokens=0))
+    messages = _StubMessages(response)
+    schema = {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"],
+              "additionalProperties": False}
+    r = AnthropicClient("sk-x", sdk=_stub_sdk(messages)).respond(
+        _request(model="claude-haiku-5-5", tools=[], output_schema=schema))
+    call = messages.calls[0]
+    assert call["output_config"] == {"effort": "low", "format": {"type": "json_schema", "schema": schema}}
+    assert "tools" not in call
+    assert r.json() == {"summary": "ok"}
+    assert json_result({"a": 1}, Usage(3, 4)).json() == {"a": 1}
+
+
+def test_bad_json_is_a_client_error():
+    with pytest.raises(DMClientError, match="not valid JSON"):
+        text_result("{not json").json()
+
+
+def test_bible_setting():
+    assert Settings.from_env({}).bible_max_chars == 12_000
+    assert Settings.from_env({"BIBLE_MAX_CHARS": "500"}).bible_max_chars == 500
