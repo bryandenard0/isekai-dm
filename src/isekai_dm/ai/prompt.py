@@ -1,4 +1,5 @@
-"""DM prompts, in cache order: tools, the DM rules, the world primer (cache breakpoint), then one user turn.
+"""DM prompts, in cache order: tools, the DM rules, the world primer and the world bible (each a cache
+breakpoint), then one user turn.
 
 Everything up to the breakpoint is identical on every call, so later calls read it from the prompt cache. The user turn
 holds what changes: the party, the story so far and the new messages. No clock, ids or timestamps anywhere."""
@@ -21,9 +22,14 @@ class MemberView:
     present: bool
 
 
-def system_blocks(rules: str, primer: str) -> list[dict]:
-    return [{"type": "text", "text": rules},
-            {"type": "text", "text": f"# World primer\n\n{primer}", "cache_control": dict(CACHE)}]
+def system_blocks(rules: str, primer: str, bible: str = "") -> list[dict]:
+    """The DM rules, the primer (cache breakpoint), and the world bible when there is one (its own breakpoint: it
+    changes only when a session's facts are written or an admin edits it)."""
+    blocks = [{"type": "text", "text": rules},
+              {"type": "text", "text": f"# World primer\n\n{primer}", "cache_control": dict(CACHE)}]
+    if bible:
+        blocks.append({"type": "text", "text": bible, "cache_control": dict(CACHE)})
+    return blocks
 
 
 def party_lines(members: list[MemberView]) -> list[str]:
@@ -60,7 +66,8 @@ def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bo
 
 
 def build_request(*, model: str, max_tokens: int, effort: str, rules: str, primer: str, tools: list[dict],
-                  party: list[str], log: list[str], batch: list[str], opening: bool = False) -> DMRequest:
+                  party: list[str], log: list[str], batch: list[str], opening: bool = False,
+                  bible: str = "") -> DMRequest:
     return DMRequest(model=model, max_tokens=max_tokens, effort=effort, tools=tools,
-                     system=system_blocks(rules, primer),
+                     system=system_blocks(rules, primer, bible),
                      messages=[{"role": "user", "content": turn_text(party, log, batch, opening=opening)}])

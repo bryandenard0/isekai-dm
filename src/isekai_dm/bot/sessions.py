@@ -86,6 +86,9 @@ def _close(store, server: str, party: dict, session: dict, now: float, paused_af
     text = f"{head} Played: {', '.join(players)} · {count} message{'s' if count != 1 else ''}."
     store.append_log(server, party["name"], now, "session", "bot", text)
     store.delete_session(server, party["name"])
+    # the DM's worker writes the summary, journals and world facts on the next tick (Plan 6b)
+    store.save_wrapup(server, party["name"], {"party": party["name"], "started": session["started"], "ended": now,
+                                              "players": list(session["players"]), "tries": 0})
     return text
 
 

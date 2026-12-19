@@ -193,3 +193,15 @@ def test_live_check_without_a_key(capsys, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)                             # no .env here
     assert main(["bot", "--live-check"]) == 2
     assert "Set ANTHROPIC_API_KEY (see .env.example)." in capsys.readouterr().err
+
+
+def test_story_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "story"]) == 0
+    first = capsys.readouterr().out
+    main(["bot", "--dry-run", "story"])
+    assert capsys.readouterr().out == first
+    for needle in ("📖 Session summary", "📜 Previously on…", "STORY ─ Kaito", "/admin lore list",
+                   "Another party's account of The Ferryman was kept.", "✏️", "# World bible"):
+        assert needle in first, needle
+    assert first.index("📖 Session summary: Rin") < first.index("📖 Session summary: Kaito")   # Embers finish first
+    assert first.index("📜 Previously on…") < first.index("Morning on Lantern Quay")

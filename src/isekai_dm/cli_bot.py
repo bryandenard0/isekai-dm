@@ -6,7 +6,16 @@ import os
 import random
 import sys
 
-from isekai_dm.ai.client import DMClientError, DMRequest, DMResult, ScriptedClient, Usage, text_result, tool_result
+from isekai_dm.ai.client import (
+    DMClientError,
+    DMRequest,
+    DMResult,
+    ScriptedClient,
+    Usage,
+    json_result,
+    text_result,
+    tool_result,
+)
 from isekai_dm.ai.pricing import price_cents
 from isekai_dm.bot.admin import record_spend
 from isekai_dm.bot.config import MissingToken, Settings, load_dotenv
@@ -297,6 +306,132 @@ def dm_dry_run(seed: int = DM_SEED) -> None:
     cmd("a1", "admin_spend", "admin spend", admin=True)
 
 
+STORY_PEOPLE = {"u1": "Kaito", "u2": "Mira", "u3": "Rin", "a1": "Yuki"}
+EMBERS_THREAD = "thread-embers"
+HELPER = Usage(3_000, 600)
+
+
+def story_script() -> list[DMResult]:
+    """Two parties' evenings and the chronicler's wrap-ups, scripted: no API key, nothing spent for real."""
+    return [
+        text_result("Fog over Lantern Quay. Kaito, Mira: a ferry bell rings where no ferry should be.", COLD),
+        text_result("Rin, the river road is empty but for a lantern swinging on a post.", WARM),
+        text_result("A grey ferry noses out of the fog. Its ferryman holds out a hand, palm up, and says nothing. "
+                    "He looks at Kaito a long moment, then nods.", WARM),
+        text_result("An old man rows up, smiling. \"Free for the girl with sparks in her pockets,\" he says.", WARM),
+        json_result({"summary": "Rin met a smiling ferryman on the river road who carried her for free.",
+                     "journals": [{"character": "Rin", "journal": "Rin arrived in Aetheris and took the river "
+                                                                 "road, where a kindly ferryman carried her free."}],
+                     "facts": [{"kind": "person", "name": "The Ferryman",
+                                "text": "An old river ferryman. Kind; carries Rin for free."}]}, HELPER),
+        json_result({"summary": "Kaito and Mira found a silent ferryman at Lantern Quay. He took Kaito's coin "
+                                "and seemed to know him.",
+                     "journals": [{"character": "Kaito", "journal": "Kaito woke in Aetheris and took the guild's "
+                                                                   "first job at Lantern Quay. A silent ferryman "
+                                                                   "seemed to know him."},
+                                  {"character": "Mira", "journal": "Mira followed Kaito to Lantern Quay, shield "
+                                                                  "up, and kept the lantern lit."}],
+                     "facts": [{"kind": "person", "name": "The Ferryman",
+                                "text": "Silent; takes coins, never words. Seems to know Kaito."},
+                               {"kind": "place", "name": "Lantern Quay",
+                                "text": "Foggy harbor quay of storehouses; a ferry bell rings there at night."}]},
+                    HELPER),
+        text_result("Morning on Lantern Quay. The ferry is gone, but a coin sits on the mooring post, warm.", WARM),
+    ]
+
+
+def story_dry_run(seed: int = DM_SEED) -> None:
+    """Story memory: two parties finish sessions, the first to finish sets the record, journals, admin lore, and
+    "Previously on…" the next evening."""
+    clock = DemoClock()
+    clock.now = DM_START
+    client = ScriptedClient(story_script())
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=client)
+    threads = {"Lanterns": THREAD, "Embers": EMBERS_THREAD}
+    where = {THREAD: "#Lanterns thread", EMBERS_THREAD: "#Embers thread"}
+
+    def show(replies: list[Reply], who: str | None = None) -> None:
+        for r in replies:
+            head = f"   [{where[r.channel]}] " if r.channel else "   "
+            text = r.text
+            for pid, name in STORY_PEOPLE.items():
+                text = text.replace(f"<@{pid}>", f"@{name}")
+            for i, line in enumerate(text.split("\n")):
+                print(f"{head if i == 0 else '   '}{line}")
+            if r.thread:
+                core.thread_created(SERVER, r.thread, threads[r.thread])
+            if r.ephemeral and who:
+                print(f"   (only {who} sees this)")
+
+    def cmd(player: str, command: str, label: str, admin: bool = False, **args) -> None:
+        who = STORY_PEOPLE[player]
+        print(f"{who}{' (admin)' if admin else ''}: /{label}")
+        show(core.command(SERVER, player, command, is_admin=admin, **args), who)
+
+    def say(player: str, thread: str, text: str) -> None:
+        clock.now += 2
+        print(f"{STORY_PEOPLE[player]} in {where[thread]}: {text}")
+        show(core.message(SERVER, player, thread, text))
+
+    def wait(seconds: float = 5) -> None:
+        clock.now += seconds
+        show(core.tick([SERVER]))
+
+    print("=== Two parties play the same evening ===")
+    for player, name in (("u1", "Kaito"), ("u2", "Mira"), ("u3", "Rin")):
+        core.command(SERVER, player, "pregen", name=name)
+    print("(Kaito, Mira and Rin have taken ready-made characters.)")
+    cmd("u1", "party_create", "party create Lanterns", name="Lanterns")
+    core.command(SERVER, "u1", "party_invite", invitee="u2")
+    core.command(SERVER, "u2", "party_join", name="Lanterns")
+    cmd("u3", "party_create", "party create Embers", name="Embers")
+    core.command(SERVER, "u2", "here")
+    cmd("u1", "session_start", "session start")
+    wait(1)
+    cmd("u3", "session_start", "session start")
+    wait(1)
+    say("u1", THREAD, "I ring the bell back.")
+    say("u2", THREAD, "Shield up. Lantern high.")
+    say("u1", THREAD, "I hold out a coin.")
+    wait()
+    say("u3", EMBERS_THREAD, "I wave at the boat.")
+    say("u3", EMBERS_THREAD, "Hello? Can you take me across?")
+    say("u3", EMBERS_THREAD, "I don't have any money...")
+    wait()
+    print()
+    print("=== Embers finish first, so their account of the Ferryman sets the record ===")
+    clock.now += 20 * 60
+    cmd("u3", "session_end", "session end")
+    wait(1)
+    cmd("u1", "session_end", "session end")
+    wait(1)
+    print("   (the Lanterns party log notes:)")
+    for e in core.store.read_log(SERVER, "Lanterns"):
+        if e.kind == "note":
+            print(f"   📝 {e.text}")
+    print()
+    print("=== Journals and the world bible ===")
+    cmd("u2", "journal", "journal Kaito", name="Kaito")
+    cmd("a1", "admin_lore_list", "admin lore list", admin=True)
+    cmd("a1", "admin_lore_edit", "admin lore edit Lantern Quay", admin=True, name="Lantern Quay",
+        text="Foggy harbor quay of storehouses. The guild posts its first jobs for newcomers here.")
+    print()
+    print("=== The next evening: Previously on… ===")
+    clock.now += 24 * 3600
+    core.command(SERVER, "u2", "here")
+    cmd("u1", "session_start", "session start")
+    wait(1)
+    print()
+    print("=== What the DM read for that opening (the world bible block, then the story so far) ===")
+    last = client.requests[-1]
+    print(last.system[2]["text"])
+    print()
+    print(last.messages[0]["content"].split("## The story so far\n")[1].split("\n\nOpen the session")[0])
+    print()
+    print("=== The month's spend ===")
+    cmd("a1", "admin_spend", "admin spend", admin=True)
+
+
 class _Recording:
     def __init__(self, inner) -> None:
         self.inner, self.results = inner, []
@@ -308,8 +443,8 @@ class _Recording:
 
 
 def live_check() -> int:
-    """One real opening scene for a two-character party, twice, printing tokens, cache reads and the cost.
-    Opt-in only: it spends real money (about 5 cents)."""
+    """One real opening scene for a two-character party, twice, then one real wrap-up, printing tokens, cache reads
+    and the cost. Opt-in only: it spends real money (about 5 cents)."""
     settings = Settings.from_env({**load_dotenv(), **os.environ})
     if not settings.anthropic_api_key:
         print("Set ANTHROPIC_API_KEY (see .env.example).", file=sys.stderr)
@@ -344,7 +479,22 @@ def live_check() -> int:
         print(f"tokens: {u.input_tokens} in, {u.output_tokens} out, {u.cache_write_tokens} cache write, "
               f"{u.cache_read_tokens} cache read · {price_cents(settings.dm_model, u)}¢")
         print()
-    if client.results[-1].usage.cache_read_tokens == 0:
+    print("=== A real wrap-up of that scene ===")
+    for player, text in (("u1", "I look around."), ("u2", "I stay close to Kaito."), ("u1", "Let's find the guild.")):
+        core.message(SERVER, player, THREAD, text)
+        clock.now += 1
+    core.command(SERVER, "u1", "session_end")
+    posts = core.dm.wrapup(SERVER, "Lanterns")
+    print("\n".join(posts) or "(no summary: see the party log)")
+    if len(client.results) < 3:
+        print("The wrap-up call failed.", file=sys.stderr)
+        return 1
+    r = client.results[-1]
+    print(r.text)
+    print(f"tokens: {r.usage.input_tokens} in, {r.usage.output_tokens} out · "
+          f"{price_cents(settings.helper_model, r.usage)}¢")
+    print()
+    if client.results[1].usage.cache_read_tokens == 0:
         print("No cache reads on the second call: the rules and primer may be shorter than the model's minimum "
               "cacheable prefix. Caching starts working as the primer grows.")
     return 0

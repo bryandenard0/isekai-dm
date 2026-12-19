@@ -30,8 +30,15 @@ CREATE TABLE IF NOT EXISTS spend (
     note TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS admin_requests (
     server TEXT NOT NULL, request_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, request_id));
+CREATE TABLE IF NOT EXISTS world_bible (
+    server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS journals (
+    server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS wrapups (
+    server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
-TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests")
+TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
+          "journals", "wrapups")
 
 
 @dataclass(frozen=True)
@@ -52,6 +59,11 @@ class SpendEntry:
 
 def _key(name: str) -> str:
     return name.strip().lower()
+
+
+def _name_key(name: str) -> str:
+    """World-bible and journal names: case folded, runs of spaces collapsed."""
+    return " ".join(name.split()).casefold()
 
 
 class SqlStore:
@@ -175,6 +187,49 @@ class SqlStore:
     def requests(self, server: str) -> list[dict]:
         rows = self._exec("SELECT data FROM admin_requests WHERE server = ? ORDER BY request_id", (server,))
         return [json.loads(r[0]) for r in rows]
+
+    # --- the world bible and journals -------------------------------------------------------
+    def save_entry(self, server: str, entry: dict) -> None:
+        self._exec("INSERT INTO world_bible (server, name_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, name_key) DO UPDATE SET data = excluded.data",
+                   (server, _name_key(entry["name"]), json.dumps(entry)))
+
+    def load_entry(self, server: str, name: str) -> dict | None:
+        rows = self._exec("SELECT data FROM world_bible WHERE server = ? AND name_key = ?", (server, _name_key(name)))
+        return json.loads(rows[0][0]) if rows else None
+
+    def entries(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM world_bible WHERE server = ? ORDER BY name_key", (server,))
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_entry(self, server: str, name: str) -> None:
+        self._exec("DELETE FROM world_bible WHERE server = ? AND name_key = ?", (server, _name_key(name)))
+
+    def save_journal(self, server: str, character: str, data: dict) -> None:
+        self._exec("INSERT INTO journals (server, name_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, name_key) DO UPDATE SET data = excluded.data",
+                   (server, _name_key(character), json.dumps(data)))
+
+    def load_journal(self, server: str, character: str) -> dict | None:
+        rows = self._exec("SELECT data FROM journals WHERE server = ? AND name_key = ?", (server, _name_key(character)))
+        return json.loads(rows[0][0]) if rows else None
+
+    # --- session wrap-ups waiting to run (own table: the DM's worker thread owns them) -----------
+    def save_wrapup(self, server: str, party: str, data: dict) -> None:
+        self._exec("INSERT INTO wrapups (server, party_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, party_key) DO UPDATE SET data = excluded.data",
+                   (server, _key(party), json.dumps(data)))
+
+    def load_wrapup(self, server: str, party: str) -> dict | None:
+        rows = self._exec("SELECT data FROM wrapups WHERE server = ? AND party_key = ?", (server, _key(party)))
+        return json.loads(rows[0][0]) if rows else None
+
+    def wrapups(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM wrapups WHERE server = ? ORDER BY party_key", (server,))
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_wrapup(self, server: str, party: str) -> None:
+        self._exec("DELETE FROM wrapups WHERE server = ? AND party_key = ?", (server, _key(party)))
 
     # --- spend --------------------------------------------------------------------------------
     def record_spend(self, server: str, at: float, kind: str, cents: int, note: str) -> None:

@@ -8,6 +8,7 @@ import logging
 import discord
 from discord import app_commands
 
+from isekai_dm.bot.bible import KINDS
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
 
@@ -246,7 +247,36 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def admin_spend(interaction: discord.Interaction) -> None:
         await run(interaction, "admin_spend")
 
-    for cmd in (character, party, session, here, status, credits, admin):
+    @app_commands.command(name="journal", description="A character's story so far (yours, or anyone's by name)")
+    async def journal(interaction: discord.Interaction, name: str | None = None) -> None:
+        await run(interaction, "journal", name=name)
+
+    lore = app_commands.Group(name="lore", description="The world bible: what play has established", parent=admin)
+    kinds = [app_commands.Choice(name=k, value=k) for k in KINDS]
+
+    @lore.command(name="add", description="Add an entry to the world bible")
+    @app_commands.choices(kind=kinds)
+    async def lore_add(interaction: discord.Interaction, kind: app_commands.Choice[str], name: str, text: str) -> None:
+        await run(interaction, "admin_lore_add", kind=kind.value, name=name, text=text)
+
+    @lore.command(name="edit", description="Rewrite an entry (admins can overwrite any entry)")
+    async def lore_edit(interaction: discord.Interaction, name: str, text: str) -> None:
+        await run(interaction, "admin_lore_edit", name=name, text=text)
+
+    @lore.command(name="remove", description="Remove an entry")
+    async def lore_remove(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_lore_remove", name=name)
+
+    @lore.command(name="list", description="List the world bible, or one kind of entry")
+    @app_commands.choices(kind=kinds)
+    async def lore_list(interaction: discord.Interaction, kind: app_commands.Choice[str] | None = None) -> None:
+        await run(interaction, "admin_lore_list", kind=kind.value if kind else None)
+
+    @lore.command(name="show", description="Show one entry and where it came from")
+    async def lore_show(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_lore_show", name=name)
+
+    for cmd in (character, party, session, here, status, credits, journal, admin):
         tree.add_command(cmd)
     return tree
 

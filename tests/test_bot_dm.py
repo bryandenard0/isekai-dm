@@ -51,9 +51,9 @@ class _Failing:
         raise DMClientError("APIConnectionError: down")
 
 
-def _dm(srd, store, client, **settings):
+def _dm(srd, store, client, at=NOW + 60, **settings):
     return DM(client=client, srd=srd, store=store, settings=Settings(**settings), rules="RULES", primer="PRIMER",
-              clock=lambda: NOW + 60, rng=random.Random(7))
+              clock=lambda: at, rng=random.Random(7))
 
 
 def _turn(dm, lines=("Kaito: I open the trapdoor.",)):
@@ -164,3 +164,141 @@ def test_trim_to_sentence():
     assert trim_to_sentence("One. Two! Three and") == "One. Two!"
     assert trim_to_sentence("No stop at all") == "No stop at all…"
     assert trim_to_sentence("“Wait,” she says. Then") == "“Wait,” she says."
+
+
+def test_the_dm_reads_the_world_bible(srd, world):
+    from isekai_dm.bot.bible import record_fact
+    record_fact(world, "g", "person", "The Ferryman", "Takes coins, never words.", "party:Embers", NOW)
+    client = ScriptedClient([text_result("one", WARM), text_result("two", WARM)])
+    dm = _dm(srd, world, client)
+    _turn(dm)
+    _turn(dm, ["Mira: hello"])
+    first, second = client.requests
+    assert "- The Ferryman: Takes coins, never words." in first.system[2]["text"]
+    assert first.system == second.system                       # unchanged bible, unchanged cached blocks
+
+
+def test_dm_rules_mention_the_bible():
+    from isekai_dm.ai.primer import dm_rules
+    assert "world bible" in dm_rules()
+
+
+# --- Plan 6b: the wrap-up ---------------------------------------------------------------------
+from isekai_dm.ai.client import json_result
+from isekai_dm.bot.dm import LOST_PAGE_TEXT
+from isekai_dm.bot.sessions import end_session, record_message
+
+LATER = NOW + 1_000
+HELPER = Usage(3_000, 600)       # 0.03 + 0.03 = 0.06 cents on Haiku 5.5: 1 cent
+
+
+def _chat(store, n=3, start=NOW):
+    for i in range(n):
+        at = start + 10 + i
+        record_message(store, "g", "Lanterns", "u1", at)
+        store.append_log("g", "Lanterns", at, "chat", "u1", f"Line {i}.")
+    store.append_log("g", "Lanterns", start + 20, "dm", "bot", "The Ferryman waits.")
+
+
+def _wrapup_json(**kw):
+    base = {"summary": "Kaito met the Ferryman at Lantern Quay.",
+            "journals": [{"character": "Kaito", "journal": "Kaito crossed the river."},
+                         {"character": "Mira", "journal": "Mira kept watch."}],
+            "facts": [{"kind": "person", "name": "The Ferryman", "text": "Silent; likes Kaito."},
+                      {"kind": "place", "name": "Lantern Quay", "text": "Fog and storehouses."}]}
+    return {**base, **kw}
+
+
+def test_session_end_queues_a_wrapup(srd, world):
+    _chat(world)
+    end_session(world, "g", "u1", NOW + 100)
+    [w] = world.wrapups("g")
+    assert w["party"] == "Lanterns" and w["started"] == NOW and w["ended"] == NOW + 100
+    assert w["players"] == ["u1", "u2"] and w["tries"] == 0
+
+
+def test_a_wrapup_writes_summary_journals_and_facts(srd, world):
+    from isekai_dm.bot.bible import record_fact
+    record_fact(world, "g", "place", "Lantern Quay", "An older account.", "party:Embers", NOW)
+    _chat(world)
+    end_session(world, "g", "u1", NOW + 100)
+    client = ScriptedClient([json_result(_wrapup_json(), HELPER)])
+    posts = _dm(srd, world, client, at=LATER).wrapup("g", "Lanterns")
+    assert posts == ["📖 Session summary: Kaito met the Ferryman at Lantern Quay."]
+    req = client.requests[0]
+    assert req.model == "claude-haiku-5-5" and req.output_schema is not None
+    text = req.messages[0]["content"]
+    assert "Kaito: Line 0." in text and "DM: The Ferryman waits." in text and "Lantern Quay" in text
+    log = world.read_log("g", "Lanterns")
+    assert [e.kind for e in log[-2:]] == ["summary", "note"]
+    assert log[-2].text == "Kaito met the Ferryman at Lantern Quay."
+    assert log[-1].text == "Another party's account of Lantern Quay was kept."
+    assert world.load_journal("g", "Kaito") == {"text": "Kaito crossed the river.", "sessions": 1}
+    assert world.load_journal("g", "Mira") == {"text": "Mira kept watch.", "sessions": 1}
+    assert world.load_entry("g", "The Ferryman")["source"] == "party:Lanterns"
+    assert world.load_entry("g", "Lantern Quay")["text"] == "An older account."
+    assert world.wrapups("g") == []
+    assert month_totals(world, "g", NOW)["ai"] == (1, 1)
+
+
+def test_a_short_session_is_not_summarized(srd, world):
+    _chat(world, n=2)
+    end_session(world, "g", "u1", NOW + 100)
+    client = ScriptedClient([])
+    assert _dm(srd, world, client, at=LATER).wrapup("g", "Lanterns") == []
+    assert world.read_log("g", "Lanterns")[-1].text == "Nothing to summarize: fewer than 3 messages."
+    assert world.wrapups("g") == [] and client.requests == []
+
+
+def test_no_wrapup_over_the_cap_or_offline(srd, world):
+    from isekai_dm.ai.client import OfflineClient
+    _chat(world)
+    end_session(world, "g", "u1", NOW + 100)
+    assert _dm(srd, world, OfflineClient(), at=LATER).wrapup("g", "Lanterns") == []
+    assert world.read_log("g", "Lanterns")[-1].text == "No summary: the DM is not connected."
+    start_session(world, "g", "u1", NOW + 200)
+    _chat(world, start=NOW + 200)
+    end_session(world, "g", "u1", NOW + 300)
+    record_spend(world, "g", "ai", 2000, "earlier", NOW)
+    assert _dm(srd, world, ScriptedClient([]), at=LATER).wrapup("g", "Lanterns") == []
+    assert world.read_log("g", "Lanterns")[-1].text == "No summary: this month's AI budget is spent."
+
+
+def test_failures_retry_then_give_up(srd, world):
+    _chat(world)
+    end_session(world, "g", "u1", NOW + 100)
+    client = ScriptedClient([json_result({"summary": 3}, HELPER), json_result({}, HELPER)])
+    dm = _dm(srd, world, client, at=LATER)
+    assert dm.wrapup("g", "Lanterns") == [LOST_PAGE_TEXT]
+    assert world.wrapups("g")[0]["tries"] == 1
+    assert dm.wrapup("g", "Lanterns") == [LOST_PAGE_TEXT]
+    dm.client = _Failing()
+    assert dm.wrapup("g", "Lanterns") == []
+    assert world.wrapups("g") == []
+    assert world.read_log("g", "Lanterns")[-1].text == "The session's summary was skipped after 3 tries."
+    assert month_totals(world, "g", NOW)["ai"] == (2, 2)       # the failed call spends nothing
+
+
+# --- Plan 6b: previously on -------------------------------------------------------------------
+def test_an_opening_after_a_summary_starts_with_previously_on(srd, world):
+    world.append_log("g", "Lanterns", NOW + 1, "chat", "u1", "An old line.")
+    world.append_log("g", "Lanterns", NOW + 2, "summary", "bot", "The first night: a gate.")
+    world.append_log("g", "Lanterns", NOW + 3, "chat", "u1", "Between sessions.")
+    world.append_log("g", "Lanterns", NOW + 4, "summary", "bot", "The second night: the Ferryman.")
+    world.append_log("g", "Lanterns", NOW + 5, "session", "bot", "Session started with Kaito, Mira.")
+    client = ScriptedClient([text_result("The river again.", WARM), text_result("Onward.", WARM)])
+    dm = _dm(srd, world, client)
+    assert dm.opening("g", "Lanterns") == ["📜 Previously on… The second night: the Ferryman.", "The river again."]
+    text = client.requests[0].messages[0]["content"]
+    story = text.split("## The story so far\n")[1]
+    assert story.startswith("Previously: The first night: a gate.\nPreviously: The second night: the Ferryman.\n")
+    assert "An old line." not in text and "Between sessions." not in text
+    assert "(Session started with Kaito, Mira.)" in text and "📜" not in text
+    _turn(dm, ["Kaito: Onward!"])
+    later = client.requests[1].messages[0]["content"]
+    assert "Previously: The second night" in later and "DM: The river again." in later
+
+
+def test_a_first_session_has_no_recap(srd, world):
+    client = ScriptedClient([text_result("Dawn.", WARM)])
+    assert _dm(srd, world, client).opening("g", "Lanterns") == ["Dawn."]

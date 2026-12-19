@@ -49,6 +49,16 @@ In party threads, the DM narrates with Claude (Sonnet 5.5 by default). The rules
 - **Check the key.** `isekai-dm bot --live-check` makes two real opening-scene calls and prints the tokens, the prompt-cache reads and the cost of each (a few cents).
 - **Cost.** Every call is priced and recorded; `/admin spend` shows the month. The DM stops for the month at `MONTHLY_AI_CAP_USD`, and a session stops at `SESSION_TOKEN_BUDGET` tokens. `DM_MODEL`, `DM_EFFORT`, `DM_MAX_TOKENS` and `DM_LOG_LINES` tune the rest (see `.env.example`).
 
+### Story memory
+
+When a session ends (with `/session end` or a pause), a small helper model (`HELPER_MODEL`, Haiku 5.5 by default) reads the session and writes three things:
+
+- **A summary**, posted in the party thread as "📖 Session summary". The next session opens with "📜 Previously on…", and the DM reads the last two summaries.
+- **Journals.** Each character's story so far, updated every session. `/journal` shows yours; `/journal name` shows anyone's. Only you see the reply.
+- **The world bible.** The places, people, factions, events and items the session established, kept per server. The DM reads it with every prompt. The first party to finish a session sets the record: a later party's different account is noted in its log and not saved. Admins manage it with `/admin lore add|edit|remove|list|show`. The primer stays the canon; the bible holds what play has added. `BIBLE_MAX_CHARS` caps how much the DM reads (the newest entries are kept).
+
+Sessions with fewer than 3 messages are not summarized, and none are when the month's AI budget is spent. A failed wrap-up is retried up to 3 times. `isekai-dm bot --dry-run story` shows two parties, the record, journals, admin lore and "Previously on…" offline.
+
 ## Attribution
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
