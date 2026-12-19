@@ -23,6 +23,7 @@ packages = ["src/isekai_dm"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/isekai_dm/srd/data" = "isekai_dm/srd/data"
+"src/isekai_dm/gifts/data" = "isekai_dm/gifts/data"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

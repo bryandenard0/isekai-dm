@@ -58,6 +58,7 @@ class Character:
     familiar: str | None = None
     familiar_source: str | None = None  # "wild-companion" | "find-familiar" | "pact-of-the-chain"
     created_slots: dict[int, int] = field(default_factory=dict)  # Font of Magic slots (gone on a Long Rest)
+    gift_quest_done: bool = False  # the A or S Gift quest is complete: its drawback is lessened (never removed)
 
     def to_dict(self) -> dict:
         d = asdict(self)

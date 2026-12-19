@@ -1,4 +1,4 @@
-"""Command-line demos of the rules core: `isekai-dm demo`, `fight`, `spells` and `classes --party 1|2|3|4` and `board`."""
+"""Command-line demos of the rules core: `isekai-dm demo`, `fight`, `spells` and `classes --party 1|2|3|4`, `board` and `gifts`."""
 from __future__ import annotations
 
 import argparse
@@ -586,6 +586,12 @@ def main(argv: list[str] | None = None) -> int:
     classes.add_argument("--party", type=int, choices=(1, 2, 3, 4), default=1,
                          help="1: Goro, Mira and Kaito (default). 2: Lin, Aria and Fen. 3: Mei, Sora and Rin. "
                               "4: Hana, Ren and Akira.")
+    gifts = sub.add_parser("gifts", help="Gifts: roll three offers for a new character and use the Gift in a fight, "
+                                         "or rebuild the 1,000-Gift library (build).")
+    gifts.add_argument("action", nargs="?", choices=("demo", "build"), default="demo",
+                       help="demo (default): offers, Status screen and a fight. build: regenerate the library.")
+    gifts.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable demo.")
+    gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
     args = parser.parse_args(argv)
     if args.command == "demo":
         _demo(args.seed)
@@ -602,6 +608,16 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "board":
         from isekai_dm.cli_board import BOARD_SEED, board_demo
         board_demo(BOARD_SEED if args.seed is None else args.seed)
+    elif args.command == "gifts" and args.action == "build":
+        from pathlib import Path
+
+        from isekai_dm.gifts.generate import DATA_PATH, summary_lines, write_library
+        out = Path(args.out) if args.out else DATA_PATH
+        print("\n".join(summary_lines(write_library(out).summary)))
+        print(f"Wrote {out.name}.")
+    elif args.command == "gifts":
+        from isekai_dm.cli_gifts import GIFTS_SEED, gifts_demo
+        gifts_demo(GIFTS_SEED if args.seed is None else args.seed)
     elif args.command == "classes":
         if args.party == 4:
             from isekai_dm.cli_wild import PARTY_4_SEED, classes_wild
