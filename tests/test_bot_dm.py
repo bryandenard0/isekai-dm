@@ -277,3 +277,28 @@ def test_failures_retry_then_give_up(srd, world):
     assert world.wrapups("g") == []
     assert world.read_log("g", "Lanterns")[-1].text == "The session's summary was skipped after 3 tries."
     assert month_totals(world, "g", NOW)["ai"] == (2, 2)       # the failed call spends nothing
+
+
+# --- Plan 6b: previously on -------------------------------------------------------------------
+def test_an_opening_after_a_summary_starts_with_previously_on(srd, world):
+    world.append_log("g", "Lanterns", NOW + 1, "chat", "u1", "An old line.")
+    world.append_log("g", "Lanterns", NOW + 2, "summary", "bot", "The first night: a gate.")
+    world.append_log("g", "Lanterns", NOW + 3, "chat", "u1", "Between sessions.")
+    world.append_log("g", "Lanterns", NOW + 4, "summary", "bot", "The second night: the Ferryman.")
+    world.append_log("g", "Lanterns", NOW + 5, "session", "bot", "Session started with Kaito, Mira.")
+    client = ScriptedClient([text_result("The river again.", WARM), text_result("Onward.", WARM)])
+    dm = _dm(srd, world, client)
+    assert dm.opening("g", "Lanterns") == ["📜 Previously on… The second night: the Ferryman.", "The river again."]
+    text = client.requests[0].messages[0]["content"]
+    story = text.split("## The story so far\n")[1]
+    assert story.startswith("Previously: The first night: a gate.\nPreviously: The second night: the Ferryman.\n")
+    assert "An old line." not in text and "Between sessions." not in text
+    assert "(Session started with Kaito, Mira.)" in text and "📜" not in text
+    _turn(dm, ["Kaito: Onward!"])
+    later = client.requests[1].messages[0]["content"]
+    assert "Previously: The second night" in later and "DM: The river again." in later
+
+
+def test_a_first_session_has_no_recap(srd, world):
+    client = ScriptedClient([text_result("Dawn.", WARM)])
+    assert _dm(srd, world, client).opening("g", "Lanterns") == ["Dawn."]

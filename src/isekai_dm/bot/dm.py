@@ -77,15 +77,24 @@ class DM:
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
         # chat from `since` on is the batch itself (or the next one), so it is not repeated as story
         entries = [e for e in self.store.read_log(server, party_name)
-                   if since is None or e.kind != "chat" or e.at < since]
+                   if (since is None or e.kind != "chat" or e.at < since) and e.kind != "recap"]
+        summaries = [e for e in entries if e.kind == "summary"]
+        story = []
+        if summaries:      # the last two summaries stand in for everything before them
+            last = max(i for i, e in enumerate(entries) if e.kind == "summary")
+            story = [f"Previously: {e.text}" for e in summaries[-2:]]
+            entries = entries[last + 1:]
+        story += log_lines(entries, names, self.settings.dm_log_lines)
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
                                 tools=[CHECK_TOOL], party=party_lines(members),
-                                log=log_lines(entries, names, self.settings.dm_log_lines), batch=batch,
+                                log=story, batch=batch,
                                 opening=opening,
                                 bible=bible_text(self.store.entries(server), self.settings.bible_max_chars))
 
         posts: list[str] = []
+        if opening and summaries:
+            posts += self._post(server, party_name, ["recap"], [f"📜 Previously on… {summaries[-1].text}"])
         rounds = 0
         while True:
             try:
