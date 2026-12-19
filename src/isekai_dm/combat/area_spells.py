@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from isekai_dm.combat.areas import DIRECTIONS, SELF_SHAPES, area_squares, describe_area, parse_aim
-from isekai_dm.combat.board import BoardError, Square, cover
+from isekai_dm.combat.board import COVER_BONUS, BoardError, Square, cover
 from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd.spell_profiles import SpellProfile
 
@@ -90,6 +90,24 @@ class AreaSpellFeatures:
         else:
             head = f"{p.name} catches no one."
         return AreaCast(squares, origin, tuple(caught), (head, *notes))
+
+    def _area_save_cover(self, p: SpellProfile, area: AreaCast,
+                         targets: list[str]) -> tuple[dict[str, tuple[int, str]], list[str]]:
+        """Dexterity saves against an area add the cover walls give from its point of origin."""
+        bonus: dict[str, tuple[int, str]] = {}
+        notes: list[str] = []
+        if p.save_ability != "dex":
+            return bonus, notes
+        for tid in targets:
+            at = self.board.positions[tid]
+            found = cover(self.board, area.origin, at) if at != area.origin else None
+            if found is None or found.level not in COVER_BONUS or not COVER_BONUS[found.level]:
+                continue
+            n = COVER_BONUS[found.level]
+            bonus[tid] = (n, f"{found.level} cover")
+            notes.append(f"{self.combatants[tid].name} has {found.level} cover from the wall at {found.walls[0]}: "
+                         f"+{n} to its Dexterity save.")
+        return bonus, notes
 
     def _area_targets(self, p: SpellProfile, area: AreaCast, named: list[str]) -> list[str]:
         """The creatures the spell affects: everyone caught, or for 'of your choice' spells the named ones."""

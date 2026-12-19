@@ -622,6 +622,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             squares, origin, aimed = self._place_area(srd, caster, p, at=at, aim=aim)
             area_cast = self._area_catch(caster, p, squares, origin, aimed)
             targets = self._area_targets(p, area_cast, targets)
+            area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
         elif at is not None or aim is not None:
             raise SpellError(f"{p.name} has no area to place; name its targets instead.")
         if p.kind in ("attack", "save", "heal", "auto_damage"):
@@ -671,7 +672,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         elif slot:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
-        notes: list[str] = [*area_cast.notes, *(x for x in (self.teach("area"),) if x)] if area_cast else []
+        notes: list[str] = ([*area_cast.notes, *area_cover_notes, *(x for x in (self.teach("area"),) if x)]
+                            if area_cast else [])
         for tid, found in spell_cover.items():
             notes += self._cover_notes(caster, self.combatants[tid], found)
         if any(adv or dis for adv, dis in spell_sight.values()):
@@ -697,6 +699,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             cover_bonus={tid: COVER_BONUS[c.level] for tid, c in spell_cover.items()},
             target_advantage={tid: adv for tid, (adv, _) in spell_sight.items()},
             target_disadvantage={tid: dis for tid, (_, dis) in spell_sight.items()},
+            save_bonus=area_bonus if area_mode else None,
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,

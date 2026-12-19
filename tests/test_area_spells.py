@@ -124,3 +124,49 @@ def test_thunderwave_pushes_on_fail(srd, rin_areas):
     assert [o.target_id for o in r.outcomes] == ["goblin-1"]
     assert str(enc.board.positions["goblin-1"]) == "E4"
     assert any(n.startswith("Goblin Warrior is pushed to E4.") for n in r.outcomes[0].notes)
+
+
+# --- Task 4: Dexterity saves take cover from the area's point of origin ---------------------------------
+
+def test_save_bonus_counts(srd):
+    from isekai_dm.combat.combatant import combatant_save, from_monster
+    from isekai_dm.rules.dice import FixedRng
+
+    gob = from_monster(srd, "goblin-warrior", combatant_id="goblin-1")
+    plain = combatant_save(gob, "dex", 15, FixedRng([10]))
+    helped = combatant_save(gob, "dex", 15, FixedRng([10]), bonus=2, bonus_from=("half cover",))
+    assert helped.total == plain.total + 2
+    assert "+2 from half cover" in helped.reasons
+
+
+def test_half_cover_dex_save(srd, rin_areas):
+    # D3 is a wall: from B4, two of the four lines to E3's corners cross it, so E3 has half cover
+    enc, _, _ = board_fight(srd, rin_areas, [3, 3, 3, 10, 10], lay(g1="E3", g2="E5", g3="J8",
+                                                                      terrain={"wall": ["D3"]}), monsters=GOBS)
+    r = enc.cast(srd, "burning-hands", aim="E")
+    first = next(o for o in r.outcomes if o.target_id == "goblin-1")
+    second = next(o for o in r.outcomes if o.target_id == "goblin-2")
+    assert first.save.total == second.save.total + 2
+    assert "Goblin Warrior has half cover from the wall at D3: +2 to its Dexterity save." in r.notes
+
+
+def test_cover_only_for_dex(srd, rin_areas):
+    enc, _, _ = board_fight(srd, rin_areas, [4, 4, 10, 10], lay(g1="D3", g2="D5", g3="J8",
+                                                                terrain={"wall": ["C3"]}), monsters=GOBS)
+    r = enc.cast(srd, "thunderwave", aim="E")
+    assert not any(" cover from " in n for n in r.notes)
+    assert len({o.save.total for o in r.outcomes}) == 1
+
+
+def test_cover_traced_from_sphere_center(srd, rin_areas, monkeypatch):
+    # a Dexterity-save Shatter bursts at F6; the wall at E4 stands between F6 and D4, not between Rin (B4) and D4
+    real = encounter_module.spell_profile
+    monkeypatch.setattr(encounter_module, "spell_profile",
+                        lambda s, name: replace(real(s, name), save_ability="dex") if "shatter" in name
+                        else real(s, name))
+    enc, _, _ = board_fight(srd, rin_areas, [3, 3, 3, 10, 10], lay(g1="D4", g2="H8", g3="J1",
+                                                                  terrain={"wall": ["E4"]}), monsters=GOBS)
+    r = enc.cast(srd, "shatter", at="F6")
+    near, far = r.outcomes
+    assert near.save.total == far.save.total + 2
+    assert "Goblin Warrior has half cover from the wall at E4: +2 to its Dexterity save." in r.notes
