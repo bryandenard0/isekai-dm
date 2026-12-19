@@ -126,3 +126,18 @@ def test_gifts_build_prints_summary(capsys, tmp_path):
     assert "Kept: C 500 · B 300 · A 150 · S 50" in text
     assert "Rejected as over budget" in text
     assert json.loads(out.read_text(encoding="utf-8")) == json.loads(DATA_PATH.read_text(encoding="utf-8"))
+
+
+def test_gifts_demo_is_reproducible(capsys):
+    assert main(["gifts"]) == 0
+    first = capsys.readouterr().out
+    main(["gifts"])
+    assert capsys.readouterr().out == first
+    for needle in ("Kept: C 500 · B 300 · A 150 · S 50", "Rejected as over budget", "🌀 Offer 1 · ", "🌀 Offer 2 · ",
+                   "🌀 Offer 3 · ", "STATUS ─ Hana", "🌀 Gift:", "Drawback:", "💡 Gifts are this world's house rules",
+                   "return to the pool"):
+        assert needle in first, needle
+    assert first.count(" · Rank ") >= 3
+    fight = first.split("Roll for Initiative")[1]
+    assert "🌀 " in fight and "Drawback" in fight
+    assert "party wins" in first or "knocked out" in first

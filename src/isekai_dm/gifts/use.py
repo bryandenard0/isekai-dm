@@ -12,7 +12,7 @@ from isekai_dm.combat.conditions import add_condition, effective_speed, remove_c
 from isekai_dm.combat.hp import apply_hit, grant_temp_hp, heal
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.library import gift
-from isekai_dm.gifts.model import Gift, effect_value, sense_bonus
+from isekai_dm.gifts.model import Gift, drawback_text, effect_value, sense_bonus
 from isekai_dm.gifts.parts import EFFECTS, MAX_GIFT_EXHAUSTION, THEMES, TRIGGERS
 from isekai_dm.rules.abilities import proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, parse, roll
@@ -195,6 +195,12 @@ class GiftFeatures:
             if r > BAD_ROLL:
                 return [f"Drawback: {first} d20 = {r}, no more."]
             return [f"Drawback: {first} d20 = {r}: {self._exhaust(c, 1)}"]
+        if g.rank == "B":  # standing: already applied; remind once per fight
+            reminded = self.__dict__.setdefault("_gift_reminded", set())
+            if c.id in reminded:
+                return []
+            reminded.add(c.id)
+            return [f"Drawback (always on): {drawback_text(g)}"]
         if d == "vulnerable":
             kind = theme.opposite
             if kind not in c.vulnerabilities:
