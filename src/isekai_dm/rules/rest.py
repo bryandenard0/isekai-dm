@@ -7,6 +7,7 @@ from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import Rng
 from isekai_dm.rules.features import short_rest_resources
+from isekai_dm.rules.gift_uses import GIFT_KEY, character_gift, gift_recharge
 from isekai_dm.srd import Srd
 
 
@@ -44,6 +45,9 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng) -> RestResult:
         notes += ("Pact Magic spell slots restored.",)
     resources, restored = short_rest_resources(srd, ch)
     notes += tuple(restored)
+    if resources.get(GIFT_KEY) and gift_recharge(ch) == "Short Rest":
+        del resources[GIFT_KEY]
+        notes += (f"🌀 {character_gift(ch).name}: uses restored.",)
     new = replace(ch, current_hp=hp, hit_dice_spent=spent, slots_expended=slots, resources_spent=resources)
     return RestResult(new, hp - ch.current_hp, tuple(rolls), notes)
 
@@ -58,8 +62,10 @@ def long_rest(ch: Character) -> RestResult:
     notes = ("Hit points and Hit Point Dice fully restored.",)
     if ch.slots_expended:
         notes += ("Spell slots restored.",)
-    if any(ch.resources_spent.values()):
+    if any(v for k, v in ch.resources_spent.items() if k != GIFT_KEY):
         notes += ("Class features restored.",)
+    if ch.resources_spent.get(GIFT_KEY):
+        notes += (f"🌀 {character_gift(ch).name}: uses restored.",)
     if ch.exhaustion:
         notes += (f"Exhaustion drops to level {new.exhaustion}.",)
     return RestResult(new, ch.max_hp - ch.current_hp, (), notes)
