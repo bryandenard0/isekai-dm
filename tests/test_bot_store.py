@@ -130,3 +130,21 @@ def test_update_session_is_one_step_across_threads():
         t.join()
     assert store.load_session("g", "P") == {"messages": 400, "tokens": 200}
     assert store.update_session("g", "missing", lambda s: None) is None
+
+
+def test_world_bible_and_journals(store):
+    assert store.entries("s1") == [] and store.load_entry("s1", "Kaela") is None
+    entry = {"kind": "person", "name": "Kaela  Voss", "text": "A ferrywoman.", "source": "party:Lanterns", "at": 1.0}
+    store.save_entry("s1", entry)
+    assert store.load_entry("s1", "kaela voss") == entry
+    store.save_entry("s1", {**entry, "text": "Owes Kaito a favor."})
+    assert [e["text"] for e in store.entries("s1")] == ["Owes Kaito a favor."]
+    store.save_entry("s1", {**entry, "name": "Aldmere", "kind": "place"})
+    assert [e["name"] for e in store.entries("s1")] == ["Aldmere", "Kaela  Voss"]
+    assert store.entries("s2") == []
+    store.delete_entry("s1", "KAELA VOSS")
+    assert [e["name"] for e in store.entries("s1")] == ["Aldmere"]
+    assert store.load_journal("s1", "Kaito") is None
+    store.save_journal("s1", "Kaito", {"text": "Kaito arrived.", "sessions": 1})
+    assert store.load_journal("s1", "kaito") == {"text": "Kaito arrived.", "sessions": 1}
+    assert store.load_journal("s2", "Kaito") is None
