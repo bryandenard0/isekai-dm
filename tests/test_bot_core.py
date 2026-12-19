@@ -451,3 +451,70 @@ def test_cancel_closes_the_void(core):
     assert core.store.load_creation("g", "u5") is None
     [r] = core.command("g", "u5", "reincarnate_cancel")
     assert r.text == "You don't have a White Void open. Use /reincarnate."
+
+
+def _walk_to(core, step, player="u5"):
+    """Press through the button steps (Rogue, Criminal, Human) and type through the typed ones up to `step`."""
+    _r, posts = _void(core, player)
+    for label in ("Rogue", "Criminal", "Human", "Use this"):
+        posts = _press(core, posts, label, player)[1:]
+    from isekai_dm.bot.void import skill_choice
+    count = skill_choice(core.srd, core.store.load_creation("g", player))[0]
+    for b in posts[-1].buttons[:count]:
+        core.button("g", player, b.custom_id)
+    posts = core.button("g", player, f"isekai:void:g:{player}:skills:done")[1:]
+    posts = _press(core, posts, "Take it", player)[1:]
+    posts = core.button("g", player, posts[-1].buttons[0].custom_id)[1:]
+    for text in ("Haru", "Tall, with a scar.", "A clerk.", "A truck.", "My brother."):
+        if core.store.load_creation("g", player)["step"] == step:
+            return posts
+        posts = core.message("g", player, "v1", text)
+    return posts
+
+
+def test_typed_answers_and_questions(core):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result
+    _void(core)
+    assert core.message("g", "u5", "v1", "What's a Rogue for?") == []          # a question at a button step
+    assert core.message("g", "u6", "v1", "Hello?") == []                       # not their void: ignored
+    core.dm.client = ScriptedClient([text_result("Rogues sneak and strike.", Usage(100, 50),
+                                                 model="claude-haiku-5-5")])
+    turns, _ = core.due(["g"])
+    [turn] = turns
+    assert turn.void == "u5" and turn.lines == ("What's a Rogue for?",)
+    [r] = core.run(turn)
+    assert r.channel == "v1" and r.text == "✨ Rogues sneak and strike."
+    req = core.dm.client.requests[0]
+    assert req.model == core.settings.helper_model and "Rogue: Sneaky, precise" in req.messages[0]["content"]
+    assert core.store.spend_since("g", 0)[0].note == "void question u5"
+    assert core.due(["g"])[0] == []
+
+
+def test_the_name_step_takes_the_message(core):
+    posts = _walk_to(core, "name")
+    assert posts[-1].text == "What is your name in this world? Type it here."
+    [bad] = core.message("g", "u5", "v1", "X")
+    assert bad.text.startswith("Names are 2 to 24 letters")
+    out = core.message("g", "u5", "v1", "Haru")
+    assert out[-1].text.startswith("Haru. How do you look?")
+    out = core.message("g", "u5", "v1", "Tall, with a scar.")
+    assert out[0].text.startswith("Kept. When portraits arrive, the artist will draw from this.")
+    assert out[-1].text.endswith("Who were you in your old life?")
+
+
+def test_ten_questions_then_trust_yourself(core):
+    _void(core)
+    for i in range(10):
+        assert core.message("g", "u5", "v1", f"Question {i}?") == []
+    [r] = core.message("g", "u5", "v1", "One more?")
+    assert r.text == "The goddess smiles. 'You know enough to choose. Trust yourself.'"
+    turns, _ = core.due(["g"])
+    assert len(turns[0].lines) == 10
+
+
+def test_offline_goddess_is_silent(core):
+    _void(core)
+    core.message("g", "u5", "v1", "What's a Bard?")
+    turns, _ = core.due(["g"])
+    [r] = core.run(turns[0])
+    assert r.text == "The goddess smiles but says nothing. (The DM is not connected yet.)"

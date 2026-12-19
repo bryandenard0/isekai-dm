@@ -10,9 +10,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from isekai_dm.ai.client import AnthropicClient, DMClient, OfflineClient
+from isekai_dm.ai.client import AnthropicClient, DMClient, DMClientError, OfflineClient
 from isekai_dm.ai.pricing import check_model
 from isekai_dm.ai.primer import dm_rules, load_primer
+from isekai_dm.ai.void_ai import LOST, NO_MORE_QUESTIONS, SILENT, question_request
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -55,7 +56,7 @@ from isekai_dm.bot.sessions import (
     record_message,
     start_session,
 )
-from isekai_dm.bot.void import VoidOpen, cancel, open_void, press
+from isekai_dm.bot.void import TYPED, VoidOpen, answer, ask, by_thread, cancel, open_void, press, take_asks
 from isekai_dm.bot.void import load as load_creation
 from isekai_dm.bot.void import set_thread as set_void_thread
 from isekai_dm.bot.void_text import chosen_text, screen
@@ -135,6 +136,8 @@ class Turn:
     since: float | None = None
     opening: bool = False
     wrapup: bool = False
+    void: str | None = None      # a White Void turn for this player: questions (lines) and the draft
+    draft: bool = False
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -274,6 +277,37 @@ class BotCore:
     def _void_next(self, server: str, player: str, step: str, c: dict) -> list[Reply]:
         """What the goddess says after a step is done."""
         return self._void_posts(server, player, c, lead=chosen_text(self.srd, step, c))
+
+    def _void_message(self, server: str, player: str, c: dict, text: str) -> list[Reply]:
+        """At a typed step a message is the answer; at any other step it's a question for the goddess."""
+        step = c["step"]
+        if step in TYPED:
+            try:
+                c = answer(self.store, server, player, text)
+            except BotError as e:
+                return [Reply(str(e), channel=c["thread"])]
+            lead = "Kept. When portraits arrive, the artist will draw from this." if step == "appearance" else ""
+            return self._void_posts(server, player, c, lead=lead)
+        if not ask(self.store, server, player, text):
+            return [Reply(NO_MORE_QUESTIONS, channel=c["thread"])]
+        return []
+
+    def _void_turn(self, turn: Turn) -> list[Reply]:
+        """Answer the player's questions (and, from Task 6, draft the backstory). Runs on the worker thread."""
+        c = load_creation(self.store, turn.server, turn.void)
+        if c is None:
+            return []
+        out = []
+        step_text = screen(self.srd, c).text
+        for question in turn.lines:
+            request = question_request(model=self.settings.helper_model, step_text=step_text, question=question)
+            try:
+                result = self.dm.helper(turn.server, request, f"void question {turn.void}")
+            except DMClientError:
+                out += _replies(LOST, channel=turn.thread)
+                continue
+            out += _replies(f"✨ {result.text}" if result is not None else SILENT, channel=turn.thread)
+        return out
 
     def thread_created(self, server: str, party_name: str, thread_id: str) -> None:
         set_thread(self.store, server, party_name, thread_id)
@@ -472,6 +506,9 @@ class BotCore:
     def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:
         """A message in a channel the bot can read. Saved and batched in a party thread with a session; else ignored.
         Never answers directly: the batch reply comes from tick()."""
+        creation = by_thread(self.store, server, thread_id)
+        if creation is not None:
+            return self._void_message(server, player, creation, text) if creation["player"] == player else []
         party = party_by_thread(self.store, server, thread_id)
         if party is None or player not in party["members"]:
             return []
@@ -508,6 +545,11 @@ class BotCore:
                 turns.append(Turn(server, job["party"], party.get("thread") or "", wrapup=True))
         turns += self._openings
         self._openings = []
+        for server in servers:                       # questions waiting in a White Void
+            for c in self.store.creations(server):
+                asks = take_asks(self.store, server, c["player"]) if c.get("thread") else []
+                if asks:
+                    turns.append(Turn(server, "", c["thread"], tuple(asks), void=c["player"]))
         for batch in self.batcher.due(now):
             server, party_name = self._where.pop(batch.thread)
             if active_session(self.store, server, party_name) is not None:
@@ -516,6 +558,8 @@ class BotCore:
 
     def run(self, turn: Turn) -> list[Reply]:
         """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
+        if turn.void:
+            return self._void_turn(turn)
         if turn.wrapup:
             posts = self.dm.wrapup(turn.server, turn.party)
             if not turn.thread:                      # the party is gone: its records are still written

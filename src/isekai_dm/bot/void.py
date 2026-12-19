@@ -22,6 +22,7 @@ ANSWER_WORDS = 120
 APPEARANCE_WORDS = 80
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z' -]{0,22}[A-Za-z]$")
 PASSED = "That choice has passed."
+MAX_QUESTIONS = 10
 
 
 class VoidOpen(BotError):
@@ -55,7 +56,8 @@ def open_void(store, server: str, player: str, now: float) -> dict:
         raise BotError("Your sibling claim is still with the admins. Withdraw it with /character withdraw first.")
     c = {"player": player, "thread": None, "step": "class", "class": None, "background": None, "species": None,
          "scores": None, "increase": None, "skills": [], "swap": [], "offers": [], "gift": None, "name": None,
-         "appearance": None, "answers": [], "draft": None, "redrafted": False, "questions": 0, "started": now}
+         "appearance": None, "answers": [], "draft": None, "redrafted": False, "questions": 0, "asks": [], "draft_tries": 0,
+         "started": now}
     store.save_creation(server, player, c)
     return c
 
@@ -194,6 +196,26 @@ def answer(store, server: str, player: str, text: str) -> dict:
     _advance(c)
     store.save_creation(server, player, c)
     return c
+
+
+def ask(store, server: str, player: str, text: str) -> bool:
+    """A question for the goddess, queued for the next void turn. False once the creation's 10 are used."""
+    c = _need(store, server, player)
+    if c["questions"] >= MAX_QUESTIONS:
+        return False
+    c["questions"] += 1
+    c["asks"].append(" ".join(text.split()))
+    store.save_creation(server, player, c)
+    return True
+
+
+def take_asks(store, server: str, player: str) -> list[str]:
+    c = store.load_creation(server, player)
+    if c is None or not c.get("asks"):
+        return []
+    asks, c["asks"] = c["asks"], []
+    store.save_creation(server, player, c)
+    return asks
 
 
 def set_draft(store, server: str, player: str, draft: dict) -> dict:
