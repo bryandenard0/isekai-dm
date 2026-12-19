@@ -13,7 +13,18 @@ from datetime import UTC, datetime
 from isekai_dm.ai.client import AnthropicClient, DMClient, DMClientError, OfflineClient
 from isekai_dm.ai.pricing import check_model
 from isekai_dm.ai.primer import dm_rules, load_primer
-from isekai_dm.ai.void_ai import LOST, NO_MORE_QUESTIONS, SILENT, question_request
+from isekai_dm.ai.void_ai import (
+    DRAFT_TRIES,
+    LOST,
+    NO_MORE_QUESTIONS,
+    NO_PEN,
+    SILENT,
+    DraftError,
+    draft_request,
+    offline_draft,
+    question_request,
+    validate_draft,
+)
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -56,7 +67,18 @@ from isekai_dm.bot.sessions import (
     record_message,
     start_session,
 )
-from isekai_dm.bot.void import TYPED, VoidOpen, answer, ask, by_thread, cancel, open_void, press, take_asks
+from isekai_dm.bot.void import (
+    TYPED,
+    VoidOpen,
+    answer,
+    ask,
+    by_thread,
+    cancel,
+    open_void,
+    press,
+    set_draft,
+    take_asks,
+)
 from isekai_dm.bot.void import load as load_creation
 from isekai_dm.bot.void import set_thread as set_void_thread
 from isekai_dm.bot.void_text import chosen_text, screen
@@ -307,7 +329,29 @@ class BotCore:
                 out += _replies(LOST, channel=turn.thread)
                 continue
             out += _replies(f"✨ {result.text}" if result is not None else SILENT, channel=turn.thread)
+        if turn.draft:
+            out += self._draft(turn.server, turn.void, c)
         return out
+
+    def _draft(self, server: str, player: str, c: dict) -> list[Reply]:
+        """Draft the backstory, goal and unfinished thing. A failure is retried once on the next tick; then, like
+        offline or over the cap, the answers become the backstory."""
+        request = draft_request(model=self.settings.helper_model, answers=c["answers"], cls=c["class"],
+                                background=c["background"], species=c["species"])
+        lead = ""
+        try:
+            result = self.dm.helper(server, request, f"void draft {player}")
+            draft = validate_draft(result.json()) if result is not None else None
+        except (DMClientError, DraftError):
+            c["draft_tries"] = c.get("draft_tries", 0) + 1
+            if c["draft_tries"] < DRAFT_TRIES:
+                self.store.save_creation(server, player, c)
+                return []
+            draft = None
+        if draft is None:
+            draft, lead = offline_draft(c["answers"]), NO_PEN
+        c = set_draft(self.store, server, player, draft)
+        return self._void_posts(server, player, c, lead=lead)
 
     def thread_created(self, server: str, party_name: str, thread_id: str) -> None:
         set_thread(self.store, server, party_name, thread_id)
@@ -547,9 +591,12 @@ class BotCore:
         self._openings = []
         for server in servers:                       # questions waiting in a White Void
             for c in self.store.creations(server):
-                asks = take_asks(self.store, server, c["player"]) if c.get("thread") else []
-                if asks:
-                    turns.append(Turn(server, "", c["thread"], tuple(asks), void=c["player"]))
+                if not c.get("thread"):
+                    continue
+                asks = take_asks(self.store, server, c["player"])
+                draft = c["step"] == "draft" and c["draft"] is None
+                if asks or draft:
+                    turns.append(Turn(server, "", c["thread"], tuple(asks), void=c["player"], draft=draft))
         for batch in self.batcher.due(now):
             server, party_name = self._where.pop(batch.thread)
             if active_session(self.store, server, party_name) is not None:

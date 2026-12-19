@@ -58,6 +58,9 @@ def chosen_text(srd: Srd, step: str, c: dict) -> str:
     if step == "background":
         return (f"{c['background']} it is. Your background raises your ability scores and gives you two skills and "
                 "a feat.")
+    if step == "draft":
+        return ("Then it's yours. If it ever stops fitting, rewrite any of it with /character story."
+                if c.get("chose_own") else "Then it's yours.")
     if step == "species":
         return f"{c['species']} it is. Your species sets your size and speed and gives you its traits."
     return ""

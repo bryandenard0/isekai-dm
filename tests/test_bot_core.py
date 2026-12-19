@@ -518,3 +518,44 @@ def test_offline_goddess_is_silent(core):
     turns, _ = core.due(["g"])
     [r] = core.run(turns[0])
     assert r.text == "The goddess smiles but says nothing. (The DM is not connected yet.)"
+
+
+DRAFT_JSON = '{"backstory": "You kept the books.", "goal": "Find your brother.", "unfinished": "A missed call."}'
+
+
+def _haiku(*texts):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result
+    return ScriptedClient([text_result(t, Usage(200, 100), model="claude-haiku-5-5") for t in texts])
+
+
+def test_the_draft_after_the_third_answer(core):
+    posts = _walk_to(core, "draft")
+    assert posts[-1].text.endswith("The goddess writes your story…") and not posts[-1].buttons
+    core.dm.client = _haiku(DRAFT_JSON)
+    [turn] = core.due(["g"])[0]
+    assert turn.draft and turn.lines == ()
+    out = core.run(turn)
+    assert "Goal: Find your brother." in out[-1].text
+    assert [b.label for b in out[-1].buttons] == ["Keep it", "Redraft (once)", "I'll write my own"]
+    assert "A clerk." in core.dm.client.requests[0].messages[0]["content"]
+    [edit] = _press(core, out, "Redraft (once)")
+    assert edit.edit and edit.text == "The goddess writes your story…" and not edit.buttons
+    core.dm.client = _haiku(DRAFT_JSON)
+    out = core.run(core.due(["g"])[0][0])
+    assert [b.label for b in out[-1].buttons] == ["Keep it", "I'll write my own"]
+
+
+def test_bad_json_retries_once_then_keeps_the_answers(core):
+    _walk_to(core, "draft")
+    core.dm.client = _haiku("not json", "still not json")
+    assert core.run(core.due(["g"])[0][0]) == []
+    out = core.run(core.due(["g"])[0][0])
+    assert out[0].text.startswith("The goddess can't put pen to paper right now.")
+    assert core.store.load_creation("g", "u5")["draft"]["backstory"] == "A clerk. A truck. My brother."
+
+
+def test_offline_draft(core):
+    _walk_to(core, "draft")
+    out = core.run(core.due(["g"])[0][0])
+    assert out[0].text.startswith("The goddess can't put pen to paper right now. I kept your answers")
+    assert out[-1].buttons[0].label == "Keep it"

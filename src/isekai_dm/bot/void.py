@@ -119,8 +119,9 @@ def press(srd: Srd, store, server: str, player: str, step: str, value: str, rng:
         _advance(c)
     elif step == "draft":
         if value == "redraft" and not c["redrafted"] and c["draft"] is not None:
-            c["redrafted"], c["draft"] = True, None
+            c["redrafted"], c["draft"], c["draft_tries"] = True, None, 0
         elif value in ("keep", "own") and c["draft"] is not None:
+            c["chose_own"] = value == "own"
             _advance(c)
         else:
             raise BotError(PASSED)
