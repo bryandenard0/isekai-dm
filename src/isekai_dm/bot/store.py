@@ -36,13 +36,15 @@ CREATE TABLE IF NOT EXISTS journals (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
 CREATE TABLE IF NOT EXISTS profiles (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS fights (
+    server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 CREATE TABLE IF NOT EXISTS creations (
     server TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, player));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
-          "journals", "wrapups", "profiles", "creations")
+          "journals", "wrapups", "profiles", "creations", "fights")
 
 
 @dataclass(frozen=True)
@@ -236,6 +238,23 @@ class SqlStore:
             change(profile)
             self.save_profile(server, name, profile)
             return profile
+
+    # --- fights (Plan 8a) -------------------------------------------------------------------
+    def save_fight(self, server: str, party: str, data: dict) -> None:
+        self._exec("INSERT INTO fights (server, party_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, party_key) DO UPDATE SET data = excluded.data",
+                   (server, _key(party), json.dumps(data)))
+
+    def load_fight(self, server: str, party: str) -> dict | None:
+        rows = self._exec("SELECT data FROM fights WHERE server = ? AND party_key = ?", (server, _key(party)))
+        return json.loads(rows[0][0]) if rows else None
+
+    def fights(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM fights WHERE server = ? ORDER BY party_key", (server,))
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_fight(self, server: str, party: str) -> None:
+        self._exec("DELETE FROM fights WHERE server = ? AND party_key = ?", (server, _key(party)))
 
     # --- the White Void (Plan 7) -----------------------------------------------------------
     def save_creation(self, server: str, player: str, data: dict) -> None:
