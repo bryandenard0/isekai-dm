@@ -297,3 +297,52 @@ def test_a_pause_queues_a_wrapup(core):
     assert core.store.wrapups("g") == []          # offline: noted in the log, not retried
     assert core.store.read_log("g", "Lanterns")[-1].text in ("No summary: the DM is not connected.",
                                                             "Nothing to summarize: fewer than 3 messages.")
+
+
+# --- Plan 6b: journals and admin lore ------------------------------------------------------------
+def test_journal(core):
+    core.command("g", "u1", "pregen", name="Kaito")
+    core.command("g", "u2", "pregen", name="Mira")
+    [r] = core.command("g", "u1", "journal")
+    assert r.ephemeral and r.text == "Kaito's story hasn't been written yet. It begins when a session ends."
+    core.store.save_journal("g", "Kaito", {"text": "Kaito fell through a floor and lived.", "sessions": 2})
+    [r] = core.command("g", "u1", "journal")
+    assert r.ephemeral and r.code and "STORY ─ Kaito · 2 sessions" in r.text and "fell through a floor" in r.text
+    [r] = core.command("g", "u2", "journal", name="kaito")
+    assert "STORY ─ Kaito" in r.text
+    [r] = core.command("g", "u2", "journal", name="Nobody")
+    assert r.ephemeral and r.text == "There's no character called Nobody on this server."
+    [r] = core.command("g", "u7", "journal")
+    assert r.ephemeral and "/character pregen" in r.text
+
+
+def test_admin_lore_commands(core):
+    [r] = core.command("g", "u1", "admin_lore_list")
+    assert r.ephemeral and "isekai-admin role" in r.text
+    [r] = core.command("g", "a1", "admin_lore_list", is_admin=True)
+    assert r.ephemeral and r.text == "The world bible is empty. Sessions add to it when they end."
+    [r] = core.command("g", "a1", "admin_lore_add", is_admin=True, kind="place", name="Lantern Quay",
+                       text="Fog and storehouses.")
+    assert r.ephemeral and r.text == "📜 Added Lantern Quay (place)."
+    assert core.store.load_entry("g", "lantern quay")["source"] == "admin:a1"
+    [r] = core.command("g", "a1", "admin_lore_add", is_admin=True, kind="place", name="lantern quay", text="x")
+    assert r.text == "Lantern Quay already exists; use /admin lore edit."
+    [r] = core.command("g", "a1", "admin_lore_edit", is_admin=True, name="Lantern Quay", text="Rebuilt.")
+    assert r.text == "✏️ Lantern Quay now reads: Rebuilt."
+    [r] = core.command("g", "a1", "admin_lore_show", is_admin=True, name="lantern quay")
+    assert r.text == "Lantern Quay (place, from admin:a1)\nRebuilt."
+    core.command("g", "a1", "admin_lore_add", is_admin=True, kind="person", name="Aya", text="A guide.")
+    [r] = core.command("g", "a1", "admin_lore_list", is_admin=True)
+    assert r.text == "📚 World bible · 2 entries\nPlaces\n- Lantern Quay: Rebuilt.\nPeople\n- Aya: A guide."
+    [r] = core.command("g", "a1", "admin_lore_list", is_admin=True, kind="person")
+    assert r.text == "📚 World bible · 1 entry\nPeople\n- Aya: A guide."
+    [r] = core.command("g", "a1", "admin_lore_remove", is_admin=True, name="Aya")
+    assert r.text == "🗑️ Removed Aya." and core.store.load_entry("g", "Aya") is None
+
+
+def test_a_long_lore_list_splits(core):
+    for i in range(40):
+        core.command("g", "a1", "admin_lore_add", is_admin=True, kind="event", name=f"Event {i:02d}",
+                     text="Something happened that the whole town still talks about. " * 4)
+    replies = core.command("g", "a1", "admin_lore_list", is_admin=True)
+    assert len(replies) > 1 and all(len(r.text) <= 2000 and r.ephemeral for r in replies)

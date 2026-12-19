@@ -124,7 +124,8 @@ def test_the_command_tree(core):
     assert _names(bot.tree.get_commands()) == {
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
         "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
-        "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend"}
+        "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
+        "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show"}
 
 
 def test_replies_map_to_response_then_followups():
@@ -272,3 +273,12 @@ def test_a_stale_press_edits_and_answers_privately(core):
     asyncio.run(ClaimButton.from_parts("deny", "7", "claim-1").callback(again))
     assert again.sent[0][0] == "edit" and again.sent[0][1].endswith("✅ Approved by <@9>.")
     assert again.sent[1] == ("followup", "That claim was already settled: Approved by <@9>.", True)
+
+
+def test_lore_kind_is_a_choice_list(core):
+    bot = IsekaiBot(core, Settings())
+    admin = next(c for c in bot.tree.get_commands() if c.name == "admin")
+    lore = next(c for c in admin.commands if c.name == "lore")
+    add = next(c for c in lore.commands if c.name == "add")
+    kind = next(p for p in add.parameters if p.name == "kind")
+    assert [c.value for c in kind.choices] == ["place", "person", "faction", "event", "item"]

@@ -28,6 +28,7 @@ from isekai_dm.bot.admin import (
     withdraw_claim,
 )
 from isekai_dm.bot.batching import Batcher, batch_lines
+from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.dm import DM
 from isekai_dm.bot.parties import (
@@ -255,6 +256,57 @@ class BotCore:
 
     def _cmd_admin_gifts(self, server, player):
         return _replies(switched_off_text(self.store, server), ephemeral=True)
+
+    def _cmd_admin_lore_add(self, server, player, kind: str, name: str, text: str):
+        entry = admin_add(self.store, server, player, kind, name, text, self.clock())
+        return [Reply(f"📜 Added {entry['name']} ({entry['kind']}).", ephemeral=True)]
+
+    def _cmd_admin_lore_edit(self, server, player, name: str, text: str):
+        entry = admin_edit(self.store, server, player, name, text, self.clock())
+        return [Reply(f"✏️ {entry['name']} now reads: {entry['text']}", ephemeral=True)]
+
+    def _cmd_admin_lore_remove(self, server, player, name: str):
+        entry = admin_remove(self.store, server, name)
+        return [Reply(f"🗑️ Removed {entry['name']}.", ephemeral=True)]
+
+    def _cmd_admin_lore_show(self, server, player, name: str):
+        e = find_entry(self.store, server, name)
+        return _replies(f"{e['name']} ({e['kind']}, from {e['source']})\n{e['text']}", ephemeral=True)
+
+    def _cmd_admin_lore_list(self, server, player, kind: str | None = None):
+        entries = self.store.entries(server)
+        if kind:
+            kind = kind.strip().lower()
+            if kind not in KINDS:
+                raise LoreError(f"Kind must be one of: {', '.join(KINDS)}.")
+            entries = [e for e in entries if e["kind"] == kind]
+        if not entries:
+            return [Reply("The world bible is empty. Sessions add to it when they end." if not kind
+                          else f"No {HEADINGS[kind].lower()} in the world bible yet.", ephemeral=True)]
+        lines = [f"📚 World bible · {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}"]
+        for k in KINDS:
+            group = [e for e in entries if e["kind"] == k]
+            if group:
+                lines += [HEADINGS[k], *(f"- {e['name']}: {e['text']}" for e in group)]
+        return _replies("\n".join(lines), ephemeral=True)
+
+    def _cmd_journal(self, server, player, name: str | None = None):
+        if name:
+            found = self.store.character_named(server, name)
+            if found is None:
+                raise BotError(f"There's no character called {name.strip()} on this server.")
+            ch = found[1]
+        else:
+            ch = self.store.character_of(server, player)
+            if ch is None:
+                raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+        journal = self.store.load_journal(server, ch.name)
+        if not journal:
+            return [Reply(f"{ch.name}'s story hasn't been written yet. It begins when a session ends.",
+                          ephemeral=True)]
+        n = journal.get("sessions", 0)
+        return _replies(f"STORY ─ {ch.name} · {n} session{'s' if n != 1 else ''}\n\n{journal['text']}",
+                        ephemeral=True, code=True)
 
     def _cmd_admin_spend(self, server, player):
         now = self.clock()
