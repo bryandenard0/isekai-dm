@@ -14,7 +14,9 @@ from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import (
     claim_buttons,
     claim_sibling,
+    decide,
     gift_switch,
+    outcome_text,
     pending_text,
     request_text,
     require_admin,
@@ -232,7 +234,34 @@ class BotCore:
         return [Reply(f"📅 {month} · {spend_text(self.store, server, self.settings, now)}", ephemeral=True)]
 
     def _cmd_admin_claims(self, server, player):
-        return [Reply("No open claims.", ephemeral=True)]
+        open_ = [r for r in self.store.requests(server) if r["status"] == "pending"]
+        if not open_:
+            return [Reply("No open claims.", ephemeral=True)]
+        return [Reply(request_text(r), ephemeral=True, buttons=claim_buttons(server, r["id"])) for r in open_]
+
+    # --- buttons -----------------------------------------------------------------------------
+    def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False) -> list[Reply]:
+        """An Approve or Deny press in the admin channel. Admin rights and the request's state are checked on every
+        press, so a decision is applied once."""
+        try:
+            _prefix, action, target_server, request_id = custom_id.split(":", 3)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target_server != server:
+            return [Reply("That request belongs to another server.", ephemeral=True)]
+        try:
+            require_admin(is_admin, self.settings)
+            request = self.store.load_request(server, request_id)
+            if request is None:
+                raise BotError("That request no longer exists.")
+            if request["status"] != "pending":
+                settled = outcome_text(request)
+                return [Reply(f"{request_text(request)}\n{settled}", edit=True),
+                        Reply(f"That claim was already settled: {settled[2:].strip()}", ephemeral=True)]
+            dm = decide(self.store, self.srd, server, player, request, approve=(action == "approve"))
+        except (BotError, GiftError) as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply(f"{request_text(request)}\n{outcome_text(request)}", edit=True), Reply(dm, dm=request["player"])]
 
     # --- party chat --------------------------------------------------------------------------
     def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:

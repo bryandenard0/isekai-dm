@@ -3,6 +3,7 @@
 Admin rights belong to a Discord role; the adapter reads it and passes is_admin, and every admin action checks it."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from isekai_dm.bot import BotError
@@ -154,3 +155,38 @@ def pending_text(store, server: str, player: str) -> str | None:
     if store.load_pool(server).claim_status(player) is None:
         return None
     return f"{CONSIDERING} Withdraw it with /character withdraw to take three offers instead."
+
+
+OUTCOMES = {"approved": "✅ Approved by <@{by}>.", "denied": "❌ Denied by <@{by}>.",
+            "withdrawn": "↩️ Withdrawn by the player."}
+
+
+def outcome_text(request: dict) -> str:
+    return OUTCOMES[request["status"]].format(by=request["by"])
+
+
+def decide(store, srd, server: str, admin: str, request: dict, approve: bool) -> str:
+    """Apply an admin's decision on a pending sibling claim and return the player's DM. Checks the name, the
+    bloodline cap and the Gift switch again, since things may have changed while the goddess considered."""
+    pool = store.load_pool(server)
+    if not approve:
+        pool.deny(request["id"])
+        store.save_pool(server, pool)
+        request.update(status="denied", by=admin)
+        store.save_request(server, request)
+        return "The goddess denies the claim. Take three offers with /character pregen."
+    ch = build_pregen(srd, request["character"])
+    if store.character_named(server, ch.name) is not None:
+        raise BotError(f"{ch.name} is already played on this server now. Deny the claim so the player can choose again.")
+    g = pool.approve(request["id"])
+    store.save_character(server, request["player"], replace(ch, gift_id=g.id))
+    store.save_pool(server, pool)
+    request.update(status="approved", by=admin)
+    store.save_request(server, request)
+    dm = (f"The goddess agrees: {ch.name} is {request['sibling_of']}'s sibling and carries {g.name}. "
+          "Check /status.")
+    family = pool.family_quest(g.id)
+    if family and g.quest:
+        others = [n for n in family if n != ch.name]
+        dm += f"\n🩸 Family quest, shared with {', '.join(others)}: {g.quest}"
+    return dm

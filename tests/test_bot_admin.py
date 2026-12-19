@@ -171,3 +171,85 @@ def test_withdraw_then_take_offers(core):
     assert "Mira wakes" in r.text
     [r] = core.command("g", "u2", "withdraw")
     assert r.ephemeral and "no claim" in r.text
+
+
+# --- Task 5: approve and deny -------------------------------------------------------------------
+
+def _claim(core, name="Mei", of="Kaito"):
+    core.command("g", "u1", "pregen", name="Kaito")
+    core.command("g", "u2", "sibling", name=name, of=of)
+
+
+def test_approve_builds_the_sibling(core):
+    _claim(core)
+    edit, dm = core.button("g", "a1", "isekai:approve:g:claim-1", is_admin=True)
+    assert edit.edit and edit.buttons == () and edit.text.endswith("\n✅ Approved by <@a1>.")
+    assert dm.dm == "u2"
+    assert dm.text.startswith("The goddess agrees: Mei is Kaito's sibling and carries Spark Bloom. Check /status.")
+    mei = core.store.character_of("g", "u2")
+    kaito = core.store.character_of("g", "u1")
+    assert mei.name == "Mei" and mei.gift_id == kaito.gift_id
+    pool = core.store.load_pool("g")
+    assert pool.holders_of(kaito.gift_id) == ("Kaito", "Mei")
+    assert "🩸 Family quest, shared with Kaito:" in dm.text           # Spark Bloom is Rank S
+    assert core.store.load_request("g", "claim-1")["status"] == "approved"
+    [r] = core.command("g", "u2", "status")
+    assert "STATUS ─ Mei" in r.text and "Spark Bloom" in r.text
+
+
+def test_no_family_quest_below_rank_a(core):
+    from dataclasses import replace
+
+    from isekai_dm.bot.pregens import build_pregen
+    from isekai_dm.gifts.library import find
+    g = find("Ember Veins")
+    core.store.save_character("g", "u1", replace(build_pregen(core.srd, "kaito"), gift_id=g.id))
+    pool = core.store.load_pool("g")
+    pool.holders[g.id] = ["Kaito"]
+    core.store.save_pool("g", pool)
+    core.command("g", "u2", "sibling", name="Mei", of="Kaito")
+    _edit, dm = core.button("g", "a1", "isekai:approve:g:claim-1", is_admin=True)
+    assert "Family quest" not in dm.text
+
+
+def test_deny_frees_the_player(core):
+    _claim(core)
+    edit, dm = core.button("g", "a1", "isekai:deny:g:claim-1", is_admin=True)
+    assert edit.edit and edit.text.endswith("\n❌ Denied by <@a1>.")
+    assert dm.dm == "u2" and dm.text == "The goddess denies the claim. Take three offers with /character pregen."
+    assert core.store.character_of("g", "u2") is None
+    [r] = core.command("g", "u2", "pregen", name="Mei")
+    assert "Mei wakes" in r.text
+
+
+def test_presses_are_checked_every_time(core):
+    _claim(core)
+    [r] = core.button("g", "u5", "isekai:approve:g:claim-1", is_admin=False)
+    assert r.ephemeral and "isekai-admin role" in r.text
+    assert core.store.load_request("g", "claim-1")["status"] == "pending"
+    core.button("g", "a1", "isekai:approve:g:claim-1", is_admin=True)
+    replies = core.button("g", "a2", "isekai:deny:g:claim-1", is_admin=True)
+    assert replies[-1].ephemeral and replies[-1].text == "That claim was already settled: Approved by <@a1>."
+    assert core.store.character_of("g", "u2").name == "Mei"
+    [r] = core.button("g", "a1", "isekai:approve:g:claim-9", is_admin=True)
+    assert r.ephemeral and "no longer exists" in r.text
+    [r] = core.button("other", "a1", "isekai:approve:g:claim-1", is_admin=True)
+    assert r.ephemeral and "another server" in r.text
+
+
+def test_the_cap_and_the_name_are_checked_again_at_approval(core):
+    _claim(core)
+    pool = core.store.load_pool("g")
+    pool.holders[pool.gift_of("Kaito")] += ["Aiko", "Ren"]
+    core.store.save_pool("g", pool)
+    [r] = core.button("g", "a1", "isekai:approve:g:claim-1", is_admin=True)
+    assert r.ephemeral and "3 living members" in r.text
+    assert core.store.load_request("g", "claim-1")["status"] == "pending"
+
+
+def test_admin_claims_lists_open_requests(core):
+    [r] = core.command("g", "a1", "admin_claims", is_admin=True)
+    assert r.text == "No open claims."
+    _claim(core)
+    [r] = core.command("g", "a1", "admin_claims", is_admin=True)
+    assert r.ephemeral and r.text.startswith("🩸 Sibling claim: <@u2>") and len(r.buttons) == 2
