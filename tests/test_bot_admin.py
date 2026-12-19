@@ -110,3 +110,64 @@ def test_spend_command(core):
     [r] = core.command("g", "a1", "admin_spend", is_admin=True)
     assert r.ephemeral and r.text == ("📅 January 2027 · 🤖 AI: $0.00 of $20.00 (0 calls) · "
                                       "🎨 Images: $0.00 of $5.00 (0 calls)")
+
+
+# --- Task 4: sibling claims ---------------------------------------------------------------------
+
+def test_a_sibling_claim_goes_to_the_admins(core):
+    core.command("g", "u1", "pregen", name="Kaito")                 # Spark Bloom, Rank S
+    private, request = core.command("g", "u2", "sibling", name="Mei", of="kaito")
+    assert private.ephemeral and private.text.startswith("The goddess considers the claim.")
+    assert request.admin and not request.ephemeral
+    assert request.text == ("🩸 Sibling claim: <@u2> wants to play Mei as Kaito's sibling and inherit Spark Bloom "
+                            "(Rank S). Bloodline: 1 of 3 living.")
+    assert [(b.label, b.custom_id, b.style) for b in request.buttons] == [
+        ("Approve", "isekai:approve:g:claim-1", "success"), ("Deny", "isekai:deny:g:claim-1", "danger")]
+    assert core.store.load_request("g", "claim-1")["status"] == "pending"
+    [r] = core.command("g", "u2", "status")
+    assert r.ephemeral and "The goddess considers the claim." in r.text
+
+
+@pytest.mark.parametrize(("setup", "name", "of", "needle"), [
+    ("has_character", "Mei", "Kaito", "already play"),
+    (None, "Mei", "Nobody", "no living character called Nobody"),
+    (None, "Bob", "Kaito", "Choose one of"),
+    (None, "Kaito", "Kaito", "already played"),
+    ("giftless", "Mei", "Rin", "holds no Gift"),
+    ("full", "Mei", "Kaito", "3 living members"),
+    ("off", "Mei", "Kaito", "switched off"),
+])
+def test_sibling_claim_refusals(core, setup, name, of, needle):
+    from dataclasses import replace
+
+    from isekai_dm.bot.pregens import build_pregen
+    core.command("g", "u1", "pregen", name="Kaito")
+    if setup == "has_character":
+        core.command("g", "u2", "pregen", name="Mira")
+    if setup == "giftless":
+        core.store.save_character("g", "u3", replace(build_pregen(core.srd, "rin"), gift_id=None))
+    pool = core.store.load_pool("g")
+    gid = pool.gift_of("Kaito")
+    if setup == "full":
+        pool.holders[gid] += ["Aiko", "Ren"]
+    if setup == "off":
+        pool.disable(gid)
+    core.store.save_pool("g", pool)
+    [r] = core.command("g", "u2", "sibling", name=name, of=of)
+    assert r.ephemeral and needle in r.text
+    assert core.store.requests("g") == []
+
+
+def test_withdraw_then_take_offers(core):
+    core.command("g", "u1", "pregen", name="Kaito")
+    core.command("g", "u2", "sibling", name="Mei", of="Kaito")
+    [r] = core.command("g", "u2", "pregen", name="Mira")
+    assert r.ephemeral and "claim" in r.text
+    replies = core.command("g", "u2", "withdraw")
+    assert replies[0].ephemeral and "withdrawn" in replies[0].text
+    assert core.store.load_request("g", "claim-1")["status"] == "withdrawn"
+    assert core.store.load_pool("g").claims == {}
+    [r] = core.command("g", "u2", "pregen", name="Mira")
+    assert "Mira wakes" in r.text
+    [r] = core.command("g", "u2", "withdraw")
+    assert r.ephemeral and "no claim" in r.text

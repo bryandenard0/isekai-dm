@@ -11,7 +11,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from isekai_dm.bot import BotError
-from isekai_dm.bot.admin import gift_switch, require_admin, spend_text, switched_off_text
+from isekai_dm.bot.admin import (
+    claim_buttons,
+    claim_sibling,
+    gift_switch,
+    pending_text,
+    request_text,
+    require_admin,
+    spend_text,
+    switched_off_text,
+    withdraw_claim,
+)
 from isekai_dm.bot.batching import Batcher, placeholder_reply
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.parties import (
@@ -73,6 +83,7 @@ class Reply:
     dm: str | None = None        # send privately to this player
     buttons: tuple[Button, ...] = ()
     edit: bool = False           # replace the message whose button was pressed (and drop its buttons)
+    message_id: str | None = None  # with admin: edit this admin-channel message instead of posting
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -135,9 +146,25 @@ class BotCore:
 
     def _cmd_status(self, server, player):
         ch = self.store.character_of(server, player)
+        pending = pending_text(self.store, server, player) if ch is None else None
+        if pending:
+            return [Reply(pending, ephemeral=True)]
         if ch is None:
             raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
         return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
+
+    def _cmd_sibling(self, server, player, name: str, of: str):
+        request = claim_sibling(self.store, self.srd, server, player, name, of)
+        return [Reply(pending_text(self.store, server, player), ephemeral=True),
+                Reply(request_text(request), admin=True, buttons=claim_buttons(server, request["id"]))]
+
+    def _cmd_withdraw(self, server, player):
+        request = withdraw_claim(self.store, server, player)
+        out = [Reply("Your claim is withdrawn. Take three offers with /character pregen.", ephemeral=True)]
+        if request.get("message"):
+            out.append(Reply(f"{request_text(request)}\n↩️ Withdrawn by the player.", admin=True,
+                             message_id=request["message"]))
+        return out
 
     def _cmd_party_create(self, server, player, name: str):
         party = create_party(self.store, server, player, name)

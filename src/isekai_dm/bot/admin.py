@@ -7,7 +7,9 @@ from datetime import UTC, datetime
 
 from isekai_dm.bot import BotError
 from isekai_dm.bot.config import Settings
+from isekai_dm.bot.pregens import build_pregen
 from isekai_dm.gifts.library import find, gift
+from isekai_dm.gifts.pool import BLOODLINE_CAP, CONSIDERING
 
 SPEND_KINDS = ("ai", "image")
 
@@ -96,3 +98,59 @@ def switched_off_text(store, server: str) -> str:
         g, holders = gift(gid), pool.holders_of(gid)
         items.append(f"{g.name} (Rank {g.rank}" + (f", held by {', '.join(holders)})" if holders else ")"))
     return "⛔ Switched off: " + "; ".join(items)
+
+
+# --- sibling claims ------------------------------------------------------------------------------
+
+def claim_buttons(server: str, request_id: str):
+    from isekai_dm.bot.core import Button
+    return (Button("Approve", f"isekai:approve:{server}:{request_id}", "success"),
+            Button("Deny", f"isekai:deny:{server}:{request_id}", "danger"))
+
+
+def request_text(request: dict) -> str:
+    return (f"🩸 Sibling claim: <@{request['player']}> wants to play {request['character']} as "
+            f"{request['sibling_of']}'s sibling and inherit {request['gift_name']} (Rank {request['rank']}). "
+            f"Bloodline: {request['bloodline']} of {BLOODLINE_CAP} living.")
+
+
+def claim_sibling(store, srd, server: str, player: str, name: str, of: str) -> dict:
+    """A new player claims to be the sibling of a living Gift holder. Pending until an admin decides."""
+    current = store.character_of(server, player)
+    if current is not None:
+        raise BotError(f"You already play {current.name}. One character per player per server.")
+    ch = build_pregen(srd, name)
+    if store.character_named(server, ch.name) is not None:
+        raise BotError(f"{ch.name} is already played by someone on this server. Choose another.")
+    found = store.character_named(server, of)
+    if found is None:
+        raise BotError(f"There's no living character called {of.strip()} on this server.")
+    sibling = found[1]
+    pool = store.load_pool(server)
+    claim = pool.claim_sibling(player, ch.name, sibling.name)
+    g = gift(pool.gift_of(sibling.name))
+    request = {"id": claim.id, "kind": "sibling", "status": "pending", "player": player, "character": ch.name,
+               "sibling_of": sibling.name, "gift_id": g.id, "gift_name": g.name, "rank": g.rank,
+               "bloodline": len(pool.holders_of(g.id)), "message": None, "by": None}
+    store.save_pool(server, pool)
+    store.save_request(server, request)
+    return request
+
+
+def withdraw_claim(store, server: str, player: str) -> dict:
+    pool = store.load_pool(server)
+    if pool.claim_status(player) is None:
+        raise BotError("You have no claim waiting.")
+    claim = next(c for c in pool.claims.values() if c.player == player)
+    pool.withdraw(player)
+    store.save_pool(server, pool)
+    request = store.load_request(server, claim.id)
+    request.update(status="withdrawn", by=player)
+    store.save_request(server, request)
+    return request
+
+
+def pending_text(store, server: str, player: str) -> str | None:
+    if store.load_pool(server).claim_status(player) is None:
+        return None
+    return f"{CONSIDERING} Withdraw it with /character withdraw to take three offers instead."
