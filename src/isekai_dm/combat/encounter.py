@@ -32,6 +32,7 @@ from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
+from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.features import spend, uses_left
 from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.reskins import resolve_weapon
@@ -92,6 +93,17 @@ def _chain(first, second):
     return both
 
 
+
+def _wants_distant(metamagic) -> bool:
+    """Whether this casting asks for Distant Spell (unknown option names are refused later, by check_metamagic)."""
+    for name in metamagic or {}:
+        try:
+            if metamagic_key(name) == "distant":
+                return True
+        except CreationError:
+            continue
+    return False
+
 class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
@@ -99,7 +111,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                  board: Board | None = None, lights=()):
         self.rng = rng
         self.lights = list(lights)  # torches and other light sources, carried or lying on a square
-        self.zones: list = []  # Fog Cloud and Darkness on the board (sight.Zone), while their casters concentrate
+        self.zones: list = []
+        self._drops: dict[str, int] = {}  # Fog Cloud and Darkness on the board (sight.Zone), while their casters concentrate
         self.taught: set[str] = set()  # teaching tips already given in this fight
         self.known: dict[str, dict] = {"party": {}, "enemy": {}}  # side -> hidden creature -> square it knows
         self.board = board  # the battle board, or None for a fight without one
@@ -615,18 +628,21 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):
             raise SpellError("A creature is listed twice; name each target once.")
-        mm_keys, mm_cost = check_metamagic(srd, ch, p, metamagic, targets) if metamagic else ((), 0)
-        mm = {metamagic_key(k): v for k, v in (metamagic or {}).items()}
-        if "quickened" in mm_keys and caster.id in self._slot_spent:
-            raise SpellError("Quickened Spell can't be used after casting a level 1+ spell this turn.")
         area_mode = self.board is not None and p.area is not None and p.kind == "save"
         area_cast = None
-        reach = self._spell_range(caster, p, distant="distant" in mm_keys)
+        named = list(targets)
+        # the area is placed before Metamagic is checked, so Careful and Heightened can name who it caught;
+        # Distant's longer range counts here, and check_metamagic still refuses it if the caster lacks it
+        reach = self._spell_range(caster, p, distant=_wants_distant(metamagic))
         if area_mode:
             squares, origin, aimed = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
             area_cast = self._area_catch(caster, p, squares, origin, aimed)
             targets = self._area_targets(p, area_cast, targets)
             area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
+        mm_keys, mm_cost = check_metamagic(srd, ch, p, metamagic, targets) if metamagic else ((), 0)
+        mm = {metamagic_key(k): v for k, v in (metamagic or {}).items()}
+        if "quickened" in mm_keys and caster.id in self._slot_spent:
+            raise SpellError("Quickened Spell can't be used after casting a level 1+ spell this turn.")
         zone_place = light_place = None
         if self.board is not None and p.index in ZONE_SPELLS:
             zone_place = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
@@ -644,6 +660,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             else:
                 limit = None
             if limit is not None and len(targets) > limit:
+                if area_mode and not named:
+                    raise SpellError(f"{p.name} catches {len(targets)} creatures; choose up to {limit} with targets=.")
                 if limit == 1:
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
@@ -779,6 +797,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
             rage_notes = self.end_rage(target_id, "")
         if report.dropped_to_zero:
+            self._drops[c.id] = self._drops.get(c.id, 0) + 1  # Dark One's Blessing counts each drop once
             rage_notes += self._blessings_nearby(c)
         conc = self.concentration.get(target_id)
         if conc is None:

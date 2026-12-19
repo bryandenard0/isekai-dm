@@ -217,3 +217,16 @@ def test_eldritch_spear_range(srd, akira3):
     enc.turns["Akira"].action = True
     with pytest.raises(SpellError, match=r"out of Eldritch Blast's range \(210 ft\)"):
         enc.cast(srd, "Eldritch Blast", targets=["goblin-1"])
+
+
+def test_dark_ones_blessing_each_drop(srd, barbarian3, akira3):
+    enc, _, gobs = board_fight(srd, barbarian3, [15, 6, 6, 15, 6, 6, 6, 6], two_gob_lay(party=("A1", "D1"), g2="L8"),
+                               allies=[akira3], monsters=TWO_GOBS)
+    ak = enc.combatants["Akira"]
+    gobs[0].hp = 1
+    enc.attack(srd, "goblin-1", "Nodachi")
+    ak.temp_hp = 0
+    gobs[0].hp, gobs[0].dead = 1, False  # back on its feet
+    enc.turns["Goro"].action = True
+    r = enc.attack(srd, "goblin-1", "Nodachi")
+    assert "😈 Dark One's Blessing: Akira gains 6 temporary HP." in r.notes

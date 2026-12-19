@@ -170,3 +170,56 @@ def test_cover_traced_from_sphere_center(srd, rin_areas, monkeypatch):
     near, far = r.outcomes
     assert near.save.total == far.save.total + 2
     assert "Goblin Warrior has half cover from the wall at E4: +2 to its Dexterity save." in r.notes
+
+
+# --- Review fixes --------------------------------------------------------------------------------------
+
+def sorc_areas(ren3, *options):
+    return replace(ren3, metamagic=tuple(options), prepared_spells=(*ren3.prepared_spells, "burning-hands"))
+
+
+def test_careful_spell_on_a_board(srd, ren3, mei1):
+    # Rin's cone east from B4 holds Mei (C4) and both goblins (D4, E5)
+    enc, _, gobs = board_fight(srd, sorc_areas(ren3, "careful"), [3, 4, 5, 5, 5, 5], lay(party=("B4", "C4")),
+                                 allies=[mei1], monsters=GOBS)
+    r = enc.cast(srd, "Burning Hands", aim="E", metamagic={"careful": ["Mei"]})
+    assert enc.combatants["Mei"].hp == enc.combatants["Mei"].max_hp
+    assert gobs[0].hp < gobs[0].max_hp and gobs[1].hp < gobs[1].max_hp
+    assert {o.target_id for o in r.outcomes} == {"Mei", "goblin-1", "goblin-2"}
+
+
+def test_careful_names_only_creatures_caught(srd, ren3, mei1):
+    enc, ren, _ = board_fight(srd, sorc_areas(ren3, "careful"), [], lay(party=("B4", "A1")),
+                              allies=[mei1], monsters=GOBS)
+    with pytest.raises(SpellError, match="^Mei isn't a target of this spell.$"):
+        enc.cast(srd, "Burning Hands", aim="E", metamagic={"careful": ["Mei"]})
+    assert slots_left(srd, ren.character)[1] == slots_left(srd, ren3)[1]
+
+
+def test_heightened_spell_on_a_board(srd, ren3):
+    enc, _, _ = board_fight(srd, sorc_areas(ren3, "heightened"), [5, 5, 5, 20, 3, 10], lay(), monsters=GOBS)
+    r = enc.cast(srd, "Burning Hands", aim="E", metamagic={"heightened": "goblin-1"})
+    first = next(o for o in r.outcomes if o.target_id == "goblin-1")
+    assert not first.save.success  # rolled 20 and 3 with disadvantage, kept the 3
+    assert any("Heightened" in reason for reason in first.save.reasons)
+
+
+def test_area_target_limit_copy(srd, rin_areas, monkeypatch):
+    real = encounter_module.spell_profile
+    monkeypatch.setattr(encounter_module, "spell_profile",
+                        lambda s, name: replace(real(s, name), of_choice=True, max_targets=1)
+                        if "burning" in name.lower() else real(s, name))
+    enc, _, _ = board_fight(srd, rin_areas, [], lay(), monsters=GOBS)
+    with pytest.raises(SpellError, match=r"^Burning Hands catches 2 creatures; choose up to 1 with targets=\.$"):
+        enc.cast(srd, "Burning Hands", aim="E")
+    with pytest.raises(SpellError, match="^Burning Hands has one target; you named 2.$"):
+        enc.cast(srd, "Burning Hands", aim="E", targets=["goblin-1", "goblin-2"])
+
+
+def test_wrong_placement_keyword_refused(srd, rin_areas):
+    enc, rin, _ = board_fight(srd, rin_areas, [], lay(), monsters=GOBS)
+    with pytest.raises(SpellError, match=r"^Burning Hands goes out from Rin: aim it with aim=, not at=\.$"):
+        enc.cast(srd, "Burning Hands", aim="E", at="Z9")
+    with pytest.raises(SpellError, match=r"^Shatter is placed at a point: use at=, not aim=\.$"):
+        enc.cast(srd, "shatter", at="E5", aim="N")
+    assert enc.turns["Rin"].action and slots_left(srd, rin.character) == slots_left(srd, rin_areas)

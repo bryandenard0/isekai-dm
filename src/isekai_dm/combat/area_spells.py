@@ -57,6 +57,8 @@ class AreaSpellFeatures:
         shape, size = p.area
         here = board.positions[caster.id]
         if is_self_area(p):
+            if at is not None:
+                raise SpellError(f"{p.name} goes out from {caster.name}: aim it with aim=, not at=.")
             if aim is None:
                 raise SpellError(f"{p.name} fills a {size}-foot {shape.title()} from {caster.name}: aim it with aim= "
                                  f"({', '.join(DIRECTIONS)}).")
@@ -66,6 +68,8 @@ class AreaSpellFeatures:
                 raise SpellError(str(e)) from None
             return area_squares(board, shape, size, origin=here, aim=aim), here, aim
         reach = range_ft if range_ft is not None else self._spell_range(caster, p)
+        if aim is not None:
+            raise SpellError(f"{p.name} is placed at a point: use at=, not aim=.")
         if at is None:
             radius = "-radius" if shape in ("sphere", "cylinder") else ""
             raise SpellError(f"{p.name} fills a {size}-foot{radius} {shape.title()}: place it with at= "

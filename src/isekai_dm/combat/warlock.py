@@ -47,9 +47,10 @@ class WarlockFeatures:
     def _bless(self, warlock: Combatant, target: Combatant) -> list[str]:
         """Grant the blessing once per creature dropped (the kill and the nearby trigger can both see it)."""
         blessed = self.__dict__.setdefault("_blessed", set())
-        if (warlock.id, target.id) in blessed:
+        key = (warlock.id, target.id, self._drops.get(target.id, 0))  # once per drop, from either trigger
+        if key in blessed:
             return []
-        blessed.add((warlock.id, target.id))
+        blessed.add(key)
         gain = max(1, modifier(warlock.ability_scores["cha"]) + warlock.character.level)
         warlock.temp_hp = max(warlock.temp_hp, gain)
         return [f"😈 Dark One's Blessing: {warlock.name} gains {gain} temporary HP."]
