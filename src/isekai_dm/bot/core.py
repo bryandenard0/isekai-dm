@@ -239,6 +239,13 @@ class BotCore:
             return [Reply("No open claims.", ephemeral=True)]
         return [Reply(request_text(r), ephemeral=True, buttons=claim_buttons(server, r["id"])) for r in open_]
 
+    def request_posted(self, server: str, request_id: str, message_id: str) -> None:
+        """The adapter posted a request in the admin channel: remember the message, to update it when settled."""
+        request = self.store.load_request(server, request_id)
+        if request is not None:
+            request["message"] = message_id
+            self.store.save_request(server, request)
+
     # --- buttons -----------------------------------------------------------------------------
     def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False) -> list[Reply]:
         """An Approve or Deny press in the admin channel. Admin rights and the request's state are checked on every
