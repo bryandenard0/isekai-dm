@@ -1,0 +1,66 @@
+"""DM prompts, in cache order: tools, the DM rules, the world primer (cache breakpoint), then one user turn.
+
+Everything up to the breakpoint is identical on every call, so later calls read it from the prompt cache. The user turn
+holds what changes: the party, the story so far and the new messages. No clock, ids or timestamps anywhere."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from isekai_dm.ai.client import DMRequest
+
+CACHE = {"type": "ephemeral"}
+
+
+@dataclass(frozen=True)
+class MemberView:
+    name: str
+    class_name: str
+    level: int
+    hp: int
+    max_hp: int
+    present: bool
+
+
+def system_blocks(rules: str, primer: str) -> list[dict]:
+    return [{"type": "text", "text": rules},
+            {"type": "text", "text": f"# World primer\n\n{primer}", "cache_control": dict(CACHE)}]
+
+
+def party_lines(members: list[MemberView]) -> list[str]:
+    out = []
+    for m in members:
+        line = f"{m.name}: {m.class_name} {m.level}, HP {m.hp}/{m.max_hp}"
+        out.append(line if m.present else f"{line} (away: not in this session)")
+    return out
+
+
+def log_lines(entries, names: dict[str, str], limit: int) -> list[str]:
+    """The last `limit` party-log entries, oldest first, as the DM should read them."""
+    out = []
+    for e in entries[-limit:] if limit > 0 else []:
+        if e.kind == "chat":
+            out.append(f"{names.get(e.author, e.author)}: {e.text}")
+        elif e.kind == "dm":
+            out.append(f"DM: {e.text}")
+        elif e.kind == "roll":
+            out.append(e.text)
+        else:
+            out.append(f"({e.text})")
+    return out
+
+
+def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bool = False) -> str:
+    parts = ["## The party", *party, "", "## The story so far", *(log or ["(nothing yet: this is the first scene)"])]
+    if opening:
+        parts += ["", ("Open the session with a scene for the characters who are here: where they are, what they "
+                      "notice, and something to act on.")]
+    else:
+        parts += ["", "## New messages", *batch, "", "Answer the new messages."]
+    return "\n".join(parts)
+
+
+def build_request(*, model: str, max_tokens: int, effort: str, rules: str, primer: str, tools: list[dict],
+                  party: list[str], log: list[str], batch: list[str], opening: bool = False) -> DMRequest:
+    return DMRequest(model=model, max_tokens=max_tokens, effort=effort, tools=tools,
+                     system=system_blocks(rules, primer),
+                     messages=[{"role": "user", "content": turn_text(party, log, batch, opening=opening)}])
