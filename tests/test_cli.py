@@ -114,3 +114,15 @@ def test_spells_board_demo_is_reproducible(capsys):
                    "💡"):
         assert needle in first, needle
     assert "party wins" in first or "knocked out" in first
+
+
+def test_gifts_build_prints_summary(capsys, tmp_path):
+    import json
+
+    from isekai_dm.gifts.generate import DATA_PATH
+    out = tmp_path / "gifts.json"
+    assert main(["gifts", "build", "--out", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "Kept: C 500 · B 300 · A 150 · S 50" in text
+    assert "Rejected as over budget" in text
+    assert json.loads(out.read_text(encoding="utf-8")) == json.loads(DATA_PATH.read_text(encoding="utf-8"))
