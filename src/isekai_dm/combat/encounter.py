@@ -271,7 +271,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         self.turns[self.current].dodging = True
 
     def help_attack(self, target_id: str) -> None:
-        self._get(target_id)
+        """Help (assist an attack): an enemy within 5 feet of the helper."""
+        self._require_within(self.actor, self._get(target_id), 5, "Help")
         self.use("action")
         self.help_marks[target_id] = self.current
 
@@ -329,6 +330,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             bard = self._cutting_words_ready(srd, *cutting_words)
             if bard.id == attacker.id:
                 raise ActionError("Cutting Words answers someone else's attack, not your own.")
+            self._require_within(bard, attacker, 60, "Cutting Words", srd=srd, see=True)
             attack_hook, cw_damage = self._cutting_words(srd, bard, cutting_words[1], cw_notes)
             if cw_damage is not None:
                 hook = cw_damage if hook is None else _chain(cw_damage, hook)

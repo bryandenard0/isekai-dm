@@ -39,6 +39,7 @@ class BardFeatures:
             raise ActionError(f"{target.name} is dead.")
         if target.id in self.inspiration:
             raise ActionError(f"{target.name} already holds a Bardic Inspiration die.")
+        self._require_within(bard, target, 60, "Bardic Inspiration")
         if uses_left(srd, ch)["bardic-inspiration"] == 0:
             raise ActionError(f"{bard.name} has no Bardic Inspiration left; it returns on a Long Rest.")
         self.use("bonus_action")

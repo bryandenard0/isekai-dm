@@ -95,7 +95,7 @@ def test_zone_casting_refusals(srd, rin_zones, monkeypatch):
     real = encounter_module.spell_profile
     monkeypatch.setattr(encounter_module, "spell_profile",
                         lambda s, name: replace(real(s, name), range_ft=10) if "darkness" in name else real(s, name))
-    with pytest.raises(SpellError, match=r"^A8 is 20 ft away, out of Darkness's range \(10 ft\)\.$"):
+    with pytest.raises(SpellError, match=r"^A8 is 20 ft away, out of Darkness' range \(10 ft\)\.$"):
         enc.cast(srd, "darkness", at="A8")
     assert slots_left(srd, rin.character) == {1: 4, 2: 2} and enc.turns["Rin"].action and enc.zones == []
 

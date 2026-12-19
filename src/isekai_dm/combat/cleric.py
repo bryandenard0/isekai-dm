@@ -46,6 +46,7 @@ class ClericFeatures:
         target = self._get(target_id)
         if target.dead:
             raise ActionError(f"{target.name} is dead; Divine Spark can't reach them.")
+        self._require_within(cleric, target, 30, "Divine Spark", srd=srd, see=True)
         self._spend_channel_divinity(srd, cleric)
         amount = max(0, roll(DiceExpr(1, 8), self.rng).total + modifier(cleric.ability_scores["wis"]))
         head = f"✨ {cleric.name}'s Divine Spark: {target.name}"
@@ -74,6 +75,7 @@ class ClericFeatures:
                 raise ActionError(f"{t.name} isn't Undead; Turn Undead only affects Undead.")
             if t.dead:
                 raise ActionError(f"{t.name} is already destroyed.")
+            self._require_within(cleric, t, 30, "Turn Undead")
         self._spend_channel_divinity(srd, cleric)
         dc = spell_save_dc(srd, cleric.character)
         notes = []
@@ -107,6 +109,7 @@ class ClericFeatures:
                 raise ActionError(f"Give {t.name} at least 1 HP, or leave them out.")
             if t.dead:
                 raise ActionError(f"{t.name} is dead; Preserve Life can't reach them.")
+            self._require_within(cleric, t, 30, "Preserve Life")
             half = t.max_hp // 2
             if t.hp > half:
                 raise ActionError(f"{t.name} isn't Bloodied ({t.hp}/{t.max_hp} HP); Preserve Life heals only the "

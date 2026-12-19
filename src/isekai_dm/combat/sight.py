@@ -156,6 +156,7 @@ class LightFeatures:
         """Where a Light spell goes: None for an object the caster carries, or a square within reach (Touch).
         Raises SpellError before anything is spent."""
         from isekai_dm.combat.board import BoardError
+        from isekai_dm.combat.reach import possessive
         from isekai_dm.rules.spellcasting import SpellError
 
         if at is None:
@@ -169,7 +170,7 @@ class LightFeatures:
             raise SpellError(f"{sq} is a wall; Light needs an object to shine from.")
         d = self.board.distance(self.board.positions[caster.id], sq)
         if d > reach:
-            raise SpellError(f"{sq} is {d} ft away, out of {p.name}'s range ({reach} ft).")
+            raise SpellError(f"{sq} is {d} ft away, out of {possessive(p.name)} range ({reach} ft).")
         return sq
 
     def _shine_light(self, caster, p, where: Square | None) -> list[str]:

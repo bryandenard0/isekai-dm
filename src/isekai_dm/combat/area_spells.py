@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from isekai_dm.combat.areas import DIRECTIONS, SELF_SHAPES, area_squares, describe_area, parse_aim
 from isekai_dm.combat.board import COVER_BONUS, BoardError, Square, cover
+from isekai_dm.combat.reach import possessive
 from isekai_dm.combat.sight import Zone
 from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd.spell_profiles import SpellProfile
@@ -64,7 +65,7 @@ class AreaSpellFeatures:
             raise SpellError(str(e)) from None
         d = board.distance(here, point)
         if reach is not None and d > reach:
-            raise SpellError(f"{point} is {d} ft away, out of {p.name}'s range ({reach} ft).")
+            raise SpellError(f"{point} is {d} ft away, out of {possessive(p.name)} range ({reach} ft).")
         if point != here and cover(board, here, point).level == "total":
             raise SpellError(f"There's no clear line from {caster.name} to {point}.")
         return area_squares(board, shape, size, origin=point), point, None
