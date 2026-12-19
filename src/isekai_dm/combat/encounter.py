@@ -624,10 +624,12 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             area_cast = self._area_catch(caster, p, squares, origin, aimed)
             targets = self._area_targets(p, area_cast, targets)
             area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
-        zone_place = None
+        zone_place = light_place = None
         if self.board is not None and p.index in ZONE_SPELLS:
             zone_place = self._place_area(srd, caster, p, at=at, aim=aim)
-        elif not area_mode and (at is not None or aim is not None):
+        elif self.board is not None and p.index == "light" and aim is None:
+            light_place = self._place_light(caster, p, at)
+        elif not area_mode and (aim is not None or (at is not None and p.index != "light")):
             raise SpellError(f"{p.name} has no area to place; name its targets instead.")
         if p.kind in ("attack", "save", "heal", "auto_damage"):
             if not targets and not area_mode:
@@ -713,6 +715,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             outcomes = [replace(o, notes=tuple(self.push(o.target_id, caster.id, 10)
                                                if n.endswith(" is pushed 10 feet away.") else n for n in o.notes))
                         for o in outcomes]
+        if self.board is not None and p.index == "light":
+            notes += self._shine_light(caster, p, light_place)
         if area_mode and "pushed 10 feet away from you" in p.rules_text:  # Thunderwave
             outcomes = [replace(o, notes=(*o.notes, self.push(o.target_id, caster.id, 10)))
                         if o.save is not None and not o.save.success and not self.combatants[o.target_id].dead

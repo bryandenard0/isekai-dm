@@ -98,3 +98,67 @@ def test_zone_casting_refusals(srd, rin_zones, monkeypatch):
     with pytest.raises(SpellError, match=r"^A8 is 20 ft away, out of Darkness's range \(10 ft\)\.$"):
         enc.cast(srd, "darkness", at="A8")
     assert slots_left(srd, rin.character) == {1: 4, 2: 2} and enc.turns["Rin"].action and enc.zones == []
+
+
+# --- Task 6: the Light cantrip ----------------------------------------------------------------------
+
+def test_light_on_carried_object_moves(srd, rin_zones):
+    enc, _rin = zone_fight(srd, rin_zones)
+    enc.board.ambient = "darkness"
+    r = enc.cast(srd, "light")
+    assert "✨ Rin's Light: Rin's gear sheds Bright Light for 20 ft and Dim Light for 20 ft more." in r.notes
+    sq = enc.board.square
+    assert light_at(enc, sq("E4")) == "bright" and light_at(enc, sq("I4")) == "dim" and light_at(enc, sq("J4")) == "darkness"
+    enc.board.positions["Rin"] = sq("E4")
+    assert light_at(enc, sq("I4")) == "bright"
+
+
+def test_light_at_square(srd, rin_zones):
+    enc, _rin = zone_fight(srd, rin_zones)
+    enc.board.ambient = "darkness"
+    with pytest.raises(SpellError, match=r"^C4 is 10 ft away, out of Light's range \(5 ft\)\.$"):
+        enc.cast(srd, "light", at="C4")
+    assert enc.turns["Rin"].action
+    r = enc.cast(srd, "light", at="B4")
+    assert "✨ Rin's Light: the object at B4 sheds Bright Light for 20 ft and Dim Light for 20 ft more." in r.notes
+    enc.board.positions["Rin"] = enc.board.square("H4")
+    assert light_at(enc, enc.board.square("B4")) == "bright"
+
+
+def test_recast_moves_light(srd, rin_zones):
+    enc, _rin = zone_fight(srd, rin_zones, after=[1] * 20)
+    enc.cast(srd, "light", at="B4")
+    next_turn_of(enc, "Rin")
+    enc.cast(srd, "light")
+    lit = [x for x in enc.lights if x.magical]
+    assert len(lit) == 1 and lit[0].carrier == "Rin"
+
+
+def test_magical_light_brightens_magical_darkness(srd, rin_zones):
+    enc, _rin = zone_fight(srd, rin_zones, after=[1] * 20)
+    enc.cast(srd, "darkness", at="F4")
+    next_turn_of(enc, "Rin")
+    enc.board.positions["Rin"] = enc.board.square("E4")
+    enc.lights.append(torch(carrier="goblin-1"))
+    enc.board.positions["goblin-1"] = enc.board.square("G4")
+    assert light_at(enc, enc.board.square("F4")) == "darkness"  # the goblin's torch can't light it
+    enc.cast(srd, "light")
+    assert light_at(enc, enc.board.square("F4")) == "bright"  # Rin's Light can
+
+
+def test_darkness_dispels_light(srd, rin_zones):
+    enc, _rin = zone_fight(srd, rin_zones, after=[1] * 20)
+    enc.cast(srd, "light", at="B4")
+    next_turn_of(enc, "Rin")
+    r = enc.cast(srd, "darkness", at="H4")
+    assert "Rin's Darkness snuffs out Rin's Light." in r.notes
+    assert not any(x.magical for x in enc.lights)
+
+
+def test_far_darkness_leaves_light(srd, rin_zones):
+    enc, _rin = zone_fight(srd, rin_zones, after=[1] * 20, terrain={"wall": [f"C{r}" for r in range(1, 9)]})
+    enc.cast(srd, "light", at="A3")
+    next_turn_of(enc, "Rin")
+    enc.board.positions["Rin"] = enc.board.square("D4")
+    enc.cast(srd, "darkness", at="H4")  # behind the wall from the Light: they never overlap
+    assert any(x.magical for x in enc.lights)

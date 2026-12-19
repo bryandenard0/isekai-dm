@@ -122,6 +122,8 @@ class AreaSpellFeatures:
         self.zones.append(Zone(kind, squares, caster.id, p.index, p.name))
         shape, size = p.area
         notes = [f"{emoji} {caster.name}'s {p.name} fills {describe_area(shape, size, origin=origin)}.{tail}"]
+        if kind == "magical-darkness":
+            notes += self._dispel_lights(squares, caster, p.name)
         notes += [x for x in (self.teach(tip_key),) if x]
         return notes + self._reveal_hidden(srd)
 

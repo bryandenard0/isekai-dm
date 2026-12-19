@@ -55,6 +55,20 @@ def torch(carrier: str | None = None, square: Square | None = None) -> Light:
     return Light(*TORCH, carrier=carrier, square=square)
 
 
+LIGHT_SPELL = ("light", 20, 20)  # 2024 Light: Bright Light in a 20-foot radius and Dim Light for 20 feet more
+
+
+def lit_squares(enc, light: Light) -> set[Square]:
+    """The squares this light reaches (bright or dim): within its range, with no wall's total cover."""
+    board = enc.board
+    src = light_source_square(enc, light)
+    if src is None:
+        return set()
+    reach = light.bright + light.dim
+    return {sq for sq in (Square(c, r) for c in range(board.width) for r in range(board.height))
+            if board.distance(src, sq) <= reach and (sq == src or cover(board, src, sq).level != "total")}
+
+
 def light_source_square(enc, light: Light) -> Square | None:
     if light.carrier is not None:
         return enc.board.positions.get(light.carrier)
@@ -137,6 +151,45 @@ def can_see(enc, srd: Srd, observer_id: str, target_id: str, *, ignore_hiding: b
 
 class LightFeatures:
     """Light sources in a fight. Mixed into the Encounter."""
+
+    def _place_light(self, caster, p, at: str | None, reach: int | None = None) -> Square | None:
+        """Where a Light spell goes: None for an object the caster carries, or a square within reach (Touch).
+        Raises SpellError before anything is spent."""
+        from isekai_dm.combat.board import BoardError
+        from isekai_dm.rules.spellcasting import SpellError
+
+        if at is None:
+            return None
+        reach = p.range_ft if reach is None else reach
+        try:
+            sq = self.board.square(at)
+        except BoardError as e:
+            raise SpellError(str(e)) from None
+        if self.board.terrain_at(sq) == "wall":
+            raise SpellError(f"{sq} is a wall; Light needs an object to shine from.")
+        d = self.board.distance(self.board.positions[caster.id], sq)
+        if d > reach:
+            raise SpellError(f"{sq} is {d} ft away, out of {p.name}'s range ({reach} ft).")
+        return sq
+
+    def _shine_light(self, caster, p, where: Square | None) -> list[str]:
+        """The Light spell takes hold; casting it again ends the caster's earlier one."""
+        self.lights = [x for x in self.lights if not (x.magical and x.caster_id == caster.id and x.kind == "light")]
+        self.lights.append(Light(*LIGHT_SPELL, carrier=caster.id if where is None else None, square=where,
+                                 magical=True, caster_id=caster.id))
+        thing = f"{caster.name}'s gear" if where is None else f"the object at {where}"
+        return [(f"✨ {caster.name}'s {p.name}: {thing} sheds Bright Light for {LIGHT_SPELL[1]} ft and Dim Light "
+                f"for {LIGHT_SPELL[2]} ft more.")]
+
+    def _dispel_lights(self, squares: frozenset[Square], caster, spell_name: str) -> list[str]:
+        """Darkness dispels any Light (a spell of level 2 or lower) whose light overlaps its area."""
+        notes = []
+        for light in list(self.lights):
+            if light.magical and light.kind == "light" and lit_squares(self, light) & squares:
+                self.lights.remove(light)
+                owner = self.combatants[light.caster_id].name if light.caster_id else "a"
+                notes.append(f"{caster.name}'s {spell_name} snuffs out {owner}'s Light.")
+        return notes
 
     def drop_light(self, srd: Srd) -> str:
         """The current combatant drops a light it carries: free, once per turn (the free object interaction)."""
