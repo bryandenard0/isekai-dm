@@ -23,8 +23,11 @@ CREATE TABLE IF NOT EXISTS party_log (
     id {serial}, server TEXT NOT NULL, party_key TEXT NOT NULL, at DOUBLE PRECISION NOT NULL,
     kind TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS gift_pools (server TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS spend (
+    id {serial}, server TEXT NOT NULL, at DOUBLE PRECISION NOT NULL, kind TEXT NOT NULL, cents INTEGER NOT NULL,
+    note TEXT NOT NULL);
 """
-TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools")
+TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend")
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,14 @@ class LogEntry:
     kind: str      # "chat" | "dm" | "session" | ...
     author: str
     text: str
+
+
+@dataclass(frozen=True)
+class SpendEntry:
+    at: float
+    kind: str      # "ai" | "image"
+    cents: int
+    note: str
 
 
 def _key(name: str) -> str:
@@ -133,6 +144,17 @@ class SqlStore:
     def save_pool(self, server: str, pool: GiftPool) -> None:
         self._exec("INSERT INTO gift_pools (server, data) VALUES (?, ?) "
                    "ON CONFLICT (server) DO UPDATE SET data = excluded.data", (server, json.dumps(pool.to_dict())))
+
+
+    # --- spend --------------------------------------------------------------------------------
+    def record_spend(self, server: str, at: float, kind: str, cents: int, note: str) -> None:
+        self._exec("INSERT INTO spend (server, at, kind, cents, note) VALUES (?, ?, ?, ?, ?)",
+                   (server, at, kind, cents, note))
+
+    def spend_since(self, server: str, since: float) -> list[SpendEntry]:
+        rows = self._exec("SELECT at, kind, cents, note FROM spend WHERE server = ? AND at >= ? ORDER BY at, id",
+                          (server, since))
+        return [SpendEntry(float(a), k, int(c), n) for a, k, c, n in rows]
 
 
 class SqliteStore(SqlStore):

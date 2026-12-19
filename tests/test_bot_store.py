@@ -90,3 +90,12 @@ def test_open_store(tmp_path):
     s.close()
     with pytest.raises(ValueError, match="DATABASE_URL"):
         open_store("mysql://nope")
+
+
+def test_spend(store):
+    store.record_spend("s1", 100.0, "ai", 12, "narration")
+    store.record_spend("s1", 200.0, "image", 4, "portrait")
+    store.record_spend("s2", 150.0, "ai", 99, "other server")
+    assert [(e.kind, e.cents, e.note) for e in store.spend_since("s1", 0.0)] == [("ai", 12, "narration"),
+                                                                                ("image", 4, "portrait")]
+    assert [e.cents for e in store.spend_since("s1", 150.0)] == [4]
