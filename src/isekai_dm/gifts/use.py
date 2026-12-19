@@ -126,6 +126,8 @@ class GiftFeatures:
     def _exhaust(self: Encounter, c: Combatant, levels: int) -> str:
         before = c.exhaustion
         c.exhaustion = max(before, min(MAX_GIFT_EXHAUSTION, before + levels))
+        if c.exhaustion:
+            c.conditions.add("exhaustion")
         gained = c.exhaustion - before
         if gained == 0:
             return f"{c.name}'s Exhaustion stays at {c.exhaustion} (a Gift never takes it further)."
@@ -171,7 +173,7 @@ class GiftFeatures:
             c.hp -= lost
             return [f"Drawback: {c.name} loses {lost} HP (HP {c.hp}; never below 1)."]
         if d == "poisoned":
-            added, _ = add_condition(c, "poisoned")
+            added = "poisoned" not in c.conditions and add_condition(c, "poisoned")[0]
             if added:
                 self._timer(c, "now" if lessened else "end", ("condition", "poisoned"))
             until = "the end of this turn" if lessened else "the end of their next turn"
@@ -180,7 +182,7 @@ class GiftFeatures:
             r = self._d20()
             if r > bad:
                 return [f"Drawback: d20 = {r}, safe this time (1–{bad} would leave {c.name} {d.title()})."]
-            added, _ = add_condition(c, d)
+            added = d not in c.conditions and add_condition(c, d)[0]
             if added:
                 self._timer(c, "start" if d == "blinded" else "end", ("condition", d))
             until = "the start of their next turn" if d == "blinded" else "the end of their next turn"
@@ -259,6 +261,79 @@ class GiftFeatures:
             return f"🌀 {g.name}: {c.name} Dashes."
         turn.disengaged = True
         return f"🌀 {g.name}: {c.name} Dashes and Disengages."
+
+    # --- reactions and the last stand ---------------------------------------------
+    def _gift_reaction_ready(self: Encounter, target: Combatant, attacker: Combatant, within_5ft: bool):
+        """Check, before the attack roll, that the target can answer with its Gift. Returns (attack_hook, damage_hook,
+        notes): the hooks spend the Reaction and a use only when they fire, and fill `notes`."""
+        g = self._holder(target)
+        when = TRIGGERS[g.trigger].when
+        if when not in ("hurt", "attacked"):
+            raise ActionError(f"{g.name} isn't a Reaction Gift.")
+        self._check_gift_uses(target, g)
+        if not self.turns[target.id].reaction:
+            raise ActionError(f"{target.name} has already used their reaction this round.")
+        require_can_act(target)
+        effect, theme = EFFECTS[g.effect], THEMES[g.theme]
+        value = effect_value(g, target.character.level)
+        if effect.kind == "riposte" and not within_5ft:
+            raise ActionError(f"{g.name} strikes back only at an attacker within 5 ft.")
+        notes: list[str] = []
+
+        def fire() -> None:
+            self.use("reaction", target.id)
+            self._spend_gift(target)
+
+        def after(line: str) -> None:
+            notes.append(line)
+            notes.extend(self._gift_drawback(target, g) + self._gift_tip())
+
+        if when == "attacked":
+            def attack_hook(total: int) -> int:
+                fire()
+                if value == "the attack misses":
+                    after(f"🌀 {g.name}: the attack misses {target.name}.")
+                    return -1000
+                bonus = int(value.split()[0])
+                after(f"🌀 {g.name}: +{bonus} AC against the attack.")
+                return total - bonus
+            return attack_hook, None, notes
+
+        def damage_hook(parts):
+            fire()
+            amount = roll(parse(value), self.rng).total
+            if effect.kind == "reduce":
+                left, out = amount, []
+                for n, kind in parts:
+                    cut = min(n, left)
+                    left -= cut
+                    out.append((n - cut, kind))
+                after(f"🌀 {g.name}: reduces the damage by {amount - left}.")
+                return out, []
+            report = apply_hit(attacker, [(amount, theme.damage)], nonlethal=self.nonlethal)
+            after(f"🌀 {g.name}: {report.taken} {theme.damage} damage to {attacker.name}.")
+            notes.extend(self.after_damage(attacker.id, report))
+            return parts, []
+        return None, damage_hook, notes
+
+    def _gift_last_stand(self: Encounter, c: Combatant) -> list[str]:
+        """A 'when you drop to 0 HP' Gift fires by itself, unless the holder was killed outright or is out of uses."""
+        g = holder_gift(c)
+        if g is None or g.effect != "survive" or c.dead or c.hp != 0:
+            return []
+        left = gift_uses_left(c.character)
+        if left is not None and left < 1:
+            return []
+        self._spend_gift(c)
+        remove_condition(c, "unconscious")
+        if "prone" not in c.direct_conditions:
+            c.conditions.discard("prone")
+        c.hp, c.death_successes, c.death_failures, c.stable = 1, 0, 0, False
+        line = f"🌀 {g.name}: {c.name} drops to 1 HP instead of 0."
+        if g.magnitude == 2:
+            grant_temp_hp(c, c.character.level)
+            line += f" {c.name} gains {c.character.level} Temporary HP."
+        return [line, *self._gift_drawback(c, g), *self._gift_tip()]
 
     # --- checks, attacks and hiding -------------------------------------------------
     def _gift_check(self: Encounter, c: Combatant, skill: str | None) -> tuple[bool, bool, int, list[str]]:

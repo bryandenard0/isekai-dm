@@ -9,7 +9,7 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.combatant import combatant_save, from_character, from_monster
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.gifts.library import find, load_library
-from isekai_dm.gifts.parts import THEMES
+from isekai_dm.gifts.parts import THEMES, TRIGGERS
 from isekai_dm.rules.dice import FixedRng, RollMode
 from isekai_dm.rules.gift_uses import gift_uses_left
 
@@ -154,3 +154,157 @@ def test_giftless_fight_unchanged(srd, mira):
     a = enc.attack(srd, "goblin-1", "Katana", within_5ft=True, ranged=False)
     assert a.hit and not any("Gift" in n for n in a.notes)
     assert random  # keep the import for Task 8 tests
+
+
+# --- Task 8: reactions ------------------------------------------------------------------------
+
+def _goblin_turn(enc):
+    next_turn_of(enc, "goblin-1")
+
+
+def test_stillwater_eye_makes_hit_miss(srd, mira):
+    enc, hero, _ = fight(srd, _with(mira, "Stillwater Eye"), [3] * 40)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([15, 3])                         # 15 + 4 = 19 vs AC 18: would hit; drawback d20 = 3
+    a = enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    assert not a.hit and a.damage is None
+    text = "\n".join(a.notes)
+    assert "🌀 Stillwater Eye: the attack misses Mira." in text
+    assert "Mira is Blinded until the start of their next turn" in text
+    assert "blinded" in hero.conditions and not enc.turns["Mira"].reaction
+    assert gift_uses_left(hero.character) == 1
+    next_turn_of(enc, "Mira")
+    assert "blinded" not in hero.conditions
+
+
+def test_reaction_gift_spends_nothing_unless_it_fires(srd, mira):
+    enc, hero, _ = fight(srd, _with(mira, "Stillwater Eye"), [3] * 40)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([2])                              # a miss anyway
+    a = enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    assert not a.hit and enc.turns["Mira"].reaction and gift_uses_left(hero.character) == 2
+    enc.turns["goblin-1"].action = True
+    enc.rng = FixedRng([20, 3, 3])                       # a natural 20 still hits
+    a = enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    assert a.hit and enc.turns["Mira"].reaction and gift_uses_left(hero.character) == 2
+    enc.turns["goblin-1"].action = True
+    enc.turns["Mira"].reaction = False
+    with pytest.raises(ActionError, match="reaction"):
+        enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    enc2, _, _ = fight(srd, _with(mira, "Ember Veins"), [3] * 40)
+    _goblin_turn(enc2)
+    with pytest.raises(ActionError, match="isn't a Reaction"):
+        enc2.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+
+
+def test_ac_ward_can_still_be_beaten(srd, mira):
+    ward = _gift(effect="ward", magnitude=1, trigger="attacked-long")      # +2 AC
+    enc, hero, _ = fight(srd, _with(mira, ward), [3] * 40)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([19, 3, 3, 3])                    # 19 + 4 = 23: still hits AC 20
+    a = enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    assert a.hit and not enc.turns["Mira"].reaction and gift_uses_left(hero.character) == 0
+
+
+def test_when_hit_reduction_and_riposte(srd, mira):
+    skin = _gift(effect="reduce", magnitude=1, trigger="hurt-long")       # reduce by 1d10
+    enc, hero, _ = fight(srd, _with(mira, skin), [3] * 40)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([18, 5, 4] + [3] * 5)              # hit, 1d6 + 2 = 7, reduced by 4
+    a = enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    assert a.damage.taken == 3 and hero.hp == hero.max_hp - 3
+    assert any(f"🌀 {skin.name}: reduces the damage by 4" in n for n in a.notes)
+    thorns = _gift(effect="riposte", magnitude=2, trigger="hurt-pb")      # 2d6 back
+    enc, hero, gobs = fight(srd, _with(mira, thorns), [3] * 40)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([18, 1, 2, 2] + [3] * 5)           # hit for 3; riposte 2 + 2
+    a = enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    damage_type = THEMES[thorns.theme].damage
+    assert any(f"🌀 {thorns.name}: 4 {damage_type} damage to Goblin Warrior" in n for n in a.notes)
+    assert gobs[0].hp < gobs[0].max_hp
+
+
+# --- Task 8: the last stand -------------------------------------------------------------------
+
+def test_second_heartbeat(srd, mira):
+    enc, hero, _ = fight(srd, _with(mira, "Second Heartbeat"), [3] * 40, hp=3)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([18, 6] + [3] * 5)                 # 6 + 2 = 8 damage
+    a = enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False)
+    assert hero.hp == 1 and hero.conscious and "prone" not in hero.conditions
+    assert hero.exhaustion == 1
+    text = "\n".join(a.notes)
+    assert "🌀 Second Heartbeat: Mira drops to 1 HP instead of 0." in text
+    assert "Mira gains a level of Exhaustion (now 1)" in text
+    enc.turns["goblin-1"].action = True
+    enc.rng = FixedRng([18, 6] + [3] * 5)
+    enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False)
+    assert hero.hp == 0 and not hero.conscious                 # out of uses: Mira falls
+
+
+def test_second_heartbeat_not_when_killed_outright(srd, mira):
+    enc, hero, _ = fight(srd, _with(mira, "Second Heartbeat"), [3] * 40, hp=1)
+    hero.max_hp = 5
+    _goblin_turn(enc)
+    enc.rng = FixedRng([18, 6] + [3] * 5)                 # 8 damage: 7 past 0 >= max HP 5
+    enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False)
+    assert hero.dead and gift_uses_left(hero.character) == 1
+
+
+# --- Task 8: A and S drawbacks, and the quest ----------------------------------------------------------
+
+def _bonus_gift(rank, drawback):
+    return _gift(lambda g: TRIGGERS[g.trigger].when == "bonus", rank=rank, drawback=drawback)
+
+
+def test_a_drawbacks(srd, mira):
+    price = _bonus_gift("A", "blood-price")
+    enc, hero, _ = fight(srd, _with(mira, price), [3] * 40, hp=3)
+    note = enc.use_gift(srd)
+    assert hero.hp >= 1 and "never below 1" in note
+    hero.hp = 1
+    enc.turns["Mira"].bonus_action = True
+    hero.character = replace(hero.character, resources_spent={})
+    enc.use_gift(srd)
+    assert hero.hp >= 1
+    sick = _bonus_gift("A", "poisoned")
+    enc, hero, _ = fight(srd, _with(mira, sick), [3] * 60)
+    enc.use_gift(srd)
+    assert "poisoned" in hero.conditions
+    enc.end_turn()                                          # the end of this turn: still Poisoned
+    assert "poisoned" in hero.conditions
+    next_turn_of(enc, "Mira")
+    enc.end_turn()                                          # the end of the next turn
+    assert "poisoned" not in hero.conditions
+
+
+def test_s_drawbacks(srd, mira):
+    pinned = _bonus_gift("S", "restrained")
+    enc, hero, _ = fight(srd, _with(mira, pinned), [3] * 60)
+    assert "Restrained" in enc.use_gift(srd) and "restrained" in hero.conditions
+    weak = _bonus_gift("S", "vulnerable")
+    enc, hero, _ = fight(srd, _with(mira, weak), [3] * 60)
+    enc.use_gift(srd)
+    assert THEMES[weak.theme].opposite in hero.vulnerabilities
+    next_turn_of(enc, "Mira")
+    assert THEMES[weak.theme].opposite in hero.vulnerabilities  # the rest of the fight
+    tired = _bonus_gift("S", "exhaustion-plus")
+    enc, hero, _ = fight(srd, _with(mira, tired), [3] * 60)
+    hero.exhaustion = 4
+    note = enc.use_gift(srd)                                # +1, and d20 = 3: +1 more, capped at 5
+    assert hero.exhaustion == 5 and "a Gift never takes it further" in note
+
+
+def test_quest_lessens(srd, mira):
+    heart = replace(_with(mira, "Second Heartbeat"), gift_quest_done=True)
+    enc, hero, _ = fight(srd, heart, [3] * 40, hp=3)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([18, 6, 15])                         # drawback d20 = 15: no Exhaustion
+    enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False)
+    assert hero.hp == 1 and hero.exhaustion == 0
+    eye = replace(_with(mira, "Stillwater Eye"), gift_quest_done=True)
+    enc, hero, _ = fight(srd, eye, [3] * 40)
+    _goblin_turn(enc)
+    enc.rng = FixedRng([15, 3])                             # d20 = 3: safe after the quest (1–2)
+    enc.attack(srd, "Mira", "Scimitar", within_5ft=True, ranged=False, target_gift=True)
+    assert "blinded" not in hero.conditions

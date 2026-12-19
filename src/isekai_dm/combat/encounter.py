@@ -302,11 +302,12 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                attacker_id: str | None = None, reaction: bool = False, deflect: bool = False,
                redirect_to: str | None = None, sacred_weapon: bool = False,
                cutting_words: tuple[str, str] | None = None, at: str | None = None,
-               _opportunity: bool = False) -> CombatAttack:
+               target_gift: bool = False, _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `at`: the square guessed for a target the attacker can't see because it is hidden (2024: you attack the
         location; guess wrong and the attack misses).
-        `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0)."""
+        `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0).
+        `target_gift`: the target answers with its Reaction Gift if it fires (a would-be hit, or a hit)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
         self._check_attack_name(srd, attacker, weapon_or_action)
@@ -354,6 +355,13 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             attack_hook, cw_damage = self._cutting_words(srd, bard, cutting_words[1], cw_notes)
             if cw_damage is not None:
                 hook = cw_damage if hook is None else _chain(cw_damage, hook)
+        gift_notes: list[str] = []
+        if target_gift:
+            if deflect or cutting_words is not None:
+                raise ActionError("Only one reaction answers this attack: the Gift, Deflect Attacks or Cutting Words.")
+            gift_attack, gift_damage, gift_notes = self._gift_reaction_ready(target, attacker, within_5ft)
+            attack_hook = gift_attack or attack_hook
+            hook = gift_damage or hook
         if reaction and "addled" in attacker.effects:
             raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
         self.use("reaction" if reaction else "action", attacker.id)
@@ -368,6 +376,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
         if lead:
             result = replace(result, notes=lead + result.notes)
+        if gift_notes:
+            result = replace(result, notes=result.notes + tuple(gift_notes))
         tip = self.teach("guess") if guessed else ""
         return replace(result, notes=(*result.notes, tip)) if tip else result
 
@@ -799,7 +809,12 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                 *self._close_zones(caster_id, conc.spell)]
 
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
-        """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
+        """After damage: a last-stand Gift first, then concentration (a Constitution save, or it ends if the caster is
+        down or Incapacitated)."""
+        stand = self._gift_last_stand(self._get(target_id)) if report.dropped_to_zero else []
+        return stand + self._after_damage(target_id, report)
+
+    def _after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         c = self._get(target_id)
         if c.hp == 0 or c.dead:  # a creature that falls is no longer hiding
             self._end_hiding(c.id)
