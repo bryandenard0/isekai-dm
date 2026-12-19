@@ -323,7 +323,8 @@ def story_script() -> list[DMResult]:
                      "journals": [{"character": "Rin", "journal": "Rin arrived in Aetheris and took the river "
                                                                  "road, where a kindly ferryman carried her free."}],
                      "facts": [{"kind": "person", "name": "The Ferryman",
-                                "text": "An old river ferryman. Kind; carries Rin for free."}]}, HELPER),
+                                "text": "An old river ferryman. Kind; carries Rin for free."}],
+                     "spotlight": ["Rin"]}, HELPER),
         json_result({"summary": "Kaito and Mira found a silent ferryman at Lantern Quay. He took Kaito's coin "
                                 "and seemed to know him.",
                      "journals": [{"character": "Kaito", "journal": "Kaito woke in Aetheris and took the guild's "
@@ -334,7 +335,8 @@ def story_script() -> list[DMResult]:
                      "facts": [{"kind": "person", "name": "The Ferryman",
                                 "text": "Silent; takes coins, never words. Seems to know Kaito."},
                                {"kind": "place", "name": "Lantern Quay",
-                                "text": "Foggy harbor quay of storehouses; a ferry bell rings there at night."}]},
+                                "text": "Foggy harbor quay of storehouses; a ferry bell rings there at night."}],
+                     "spotlight": ["Kaito"]},
                     HELPER),
         text_result("Morning on Lantern Quay. The ferry is gone, but a coin sits on the mooring post, warm.", WARM),
     ]

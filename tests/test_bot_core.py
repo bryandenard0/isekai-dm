@@ -268,7 +268,7 @@ def test_reply_targets():
 
 def test_session_end_then_the_wrapup_posts_in_the_thread(core):
     from isekai_dm.ai.client import ScriptedClient, Usage, json_result, text_result
-    summary = {"summary": "Kaito opened the gate.", "journals": [], "facts": []}
+    summary = {"summary": "Kaito opened the gate.", "journals": [], "facts": [], "spotlight": []}
     core.dm.client = ScriptedClient([text_result("Scene."), text_result("Gate."),
                                      json_result(summary, Usage(10, 5))])
     _party(core)

@@ -206,7 +206,8 @@ def _wrapup_json(**kw):
             "journals": [{"character": "Kaito", "journal": "Kaito crossed the river."},
                          {"character": "Mira", "journal": "Mira kept watch."}],
             "facts": [{"kind": "person", "name": "The Ferryman", "text": "Silent; likes Kaito."},
-                      {"kind": "place", "name": "Lantern Quay", "text": "Fog and storehouses."}]}
+                      {"kind": "place", "name": "Lantern Quay", "text": "Fog and storehouses."}],
+            "spotlight": []}
     return {**base, **kw}
 
 
@@ -356,4 +357,32 @@ def test_tips_off_still_teaches_a_new_rule_once(srd, world):
 def test_a_refused_roll_teaches_nothing(srd, world):
     posts, _ = _roll_turn(srd, world, {**DEX_SAVE, "character": "Nobody"})
     assert posts == ["Done."]
+    assert world.load_profile("g", "Kaito") is None
+
+
+# --- Plan 6c: spotlight -------------------------------------------------------------------------
+def _spot(p):
+    return (p["spotlight_sessions"], p["spotlights"])
+
+
+def test_wrapups_count_spotlight_sessions(srd, world):
+    _chat(world)
+    end_session(world, "g", "u1", NOW + 100)
+    _dm(srd, world, ScriptedClient([json_result(_wrapup_json(spotlight=["kaito"]), HELPER)]), at=LATER) \
+        .wrapup("g", "Lanterns")
+    assert _spot(load_profile(world, "g", "Kaito")) == (0, 1)
+    assert _spot(load_profile(world, "g", "Mira")) == (1, 0)
+    assert _spot(load_profile(world, "g", "Goro")) == (0, 0)          # away: didn't play
+    start_session(world, "g", "u1", NOW + 200)
+    _chat(world, start=NOW + 200)
+    end_session(world, "g", "u1", NOW + 300)
+    _dm(srd, world, ScriptedClient([json_result(_wrapup_json(), HELPER)]), at=LATER).wrapup("g", "Lanterns")
+    assert _spot(load_profile(world, "g", "Kaito")) == (1, 1)
+    assert _spot(load_profile(world, "g", "Mira")) == (2, 0)
+
+
+def test_a_skipped_wrapup_counts_nothing(srd, world):
+    _chat(world, n=2)
+    end_session(world, "g", "u1", NOW + 100)
+    _dm(srd, world, ScriptedClient([]), at=LATER).wrapup("g", "Lanterns")
     assert world.load_profile("g", "Kaito") is None

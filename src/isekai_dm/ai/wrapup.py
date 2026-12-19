@@ -27,8 +27,9 @@ WRAPUP_SCHEMA = {
             "type": "object", "properties": {"kind": {"type": "string", "enum": list(FACT_KINDS)}, "name": _STR,
                                              "text": _STR},
             "required": ["kind", "name", "text"], "additionalProperties": False}},
+        "spotlight": {"type": "array", "items": _STR},
     },
-    "required": ["summary", "journals", "facts"],
+    "required": ["summary", "journals", "facts", "spotlight"],
     "additionalProperties": False,
 }
 
@@ -42,6 +43,7 @@ class Wrapup:
     summary: str
     journals: dict[str, str] = field(default_factory=dict)        # character name -> journal
     facts: list[tuple[str, str, str]] = field(default_factory=list)   # (kind, name, text)
+    spotlight: list[str] = field(default_factory=list)       # characters who had a story moment of their own
 
 
 def wrapup_rules() -> str:
@@ -93,4 +95,9 @@ def validate(raw, players: list[str]) -> Wrapup:
         text = trim_words(_need(f, "text", str), FACT_WORDS)
         if kind in FACT_KINDS and name and len(name) <= NAME_MAX and text and len(facts) < MAX_FACTS:
             facts.append((kind, name, text))
-    return Wrapup(summary, journals, facts)
+    spotlight: list[str] = []
+    for n in _need(raw, "spotlight", list):
+        name = by_key.get(n.strip().casefold()) if isinstance(n, str) else None
+        if name and name not in spotlight:
+            spotlight.append(name)
+    return Wrapup(summary, journals, facts, spotlight)

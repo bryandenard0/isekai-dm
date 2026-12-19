@@ -193,6 +193,13 @@ class DM:
                 kept = self.store.load_entry(server, name)["name"]
                 self.store.append_log(server, party_name, now, "note", "bot",
                                       f"Another party's account of {kept} was kept.")
+        for name in players:
+            lit = name in done.spotlight
+
+            def count(p: dict, lit: bool = lit) -> None:
+                p["spotlight_sessions"] = 0 if lit else p["spotlight_sessions"] + 1
+                p["spotlights"] += 1 if lit else 0
+            change_profile(self.store, server, name, count)
         self.store.delete_wrapup(server, party_name)
         return [f"📖 Session summary: {done.summary}"]
 
