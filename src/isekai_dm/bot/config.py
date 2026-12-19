@@ -18,6 +18,10 @@ class Settings:
     batch_seconds: float = 4
     batch_max_seconds: float = 12
     pause_minutes: float = 30
+    admin_role: str = "isekai-admin"
+    admin_channel: str = "isekai-admin"
+    ai_cap_usd: float = 20
+    image_cap_usd: float = 5
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -30,6 +34,10 @@ class Settings:
             batch_seconds=float(env.get("BATCH_SECONDS") or d.batch_seconds),
             batch_max_seconds=float(env.get("BATCH_MAX_SECONDS") or d.batch_max_seconds),
             pause_minutes=float(env.get("PAUSE_MINUTES") or d.pause_minutes),
+            admin_role=env.get("ADMIN_ROLE", "").strip() or d.admin_role,
+            admin_channel=env.get("ADMIN_CHANNEL", "").strip() or d.admin_channel,
+            ai_cap_usd=float(env.get("MONTHLY_AI_CAP_USD") or d.ai_cap_usd),
+            image_cap_usd=float(env.get("MONTHLY_IMAGE_CAP_USD") or d.image_cap_usd),
         )
 
     def require_token(self) -> str:

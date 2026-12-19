@@ -185,3 +185,23 @@ def test_long_replies_split_on_line_breaks():
 def test_credits_match_the_readme():
     from isekai_dm.bot.core import SRD_ATTRIBUTION
     assert SRD_ATTRIBUTION in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+# --- Plan 5b, Task 1: admin settings and reply targets ---------------------------------------------
+
+def test_admin_settings():
+    s = Settings.from_env({})
+    assert (s.admin_role, s.admin_channel, s.ai_cap_usd, s.image_cap_usd) == ("isekai-admin", "isekai-admin", 20, 5)
+    s = Settings.from_env({"ADMIN_ROLE": "GM", "ADMIN_CHANNEL": "gm-desk", "MONTHLY_AI_CAP_USD": "35.5",
+                           "MONTHLY_IMAGE_CAP_USD": "2"})
+    assert (s.admin_role, s.admin_channel, s.ai_cap_usd, s.image_cap_usd) == ("GM", "gm-desk", 35.5, 2)
+    text = (ROOT / ".env.example").read_text(encoding="utf-8")
+    for key in ("ADMIN_ROLE=", "ADMIN_CHANNEL=", "MONTHLY_AI_CAP_USD=", "MONTHLY_IMAGE_CAP_USD="):
+        assert key in text
+
+
+def test_reply_targets():
+    from isekai_dm.bot.core import Button, Reply
+    r = Reply("x", admin=True, buttons=(Button("Approve", "isekai:approve:g:claim-1", "success"),))
+    assert r.admin and r.buttons[0].custom_id == "isekai:approve:g:claim-1" and r.dm is None and not r.edit
+    assert Reply("y", dm="u3").dm == "u3"

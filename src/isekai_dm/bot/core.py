@@ -53,12 +53,23 @@ Item icons from game-icons.net, licensed under CC BY 3.0 (https://creativecommon
 
 
 @dataclass(frozen=True)
+class Button:
+    label: str
+    custom_id: str          # isekai:<action>:<server>:<id>
+    style: str = "secondary"   # success | danger | secondary
+
+
+@dataclass(frozen=True)
 class Reply:
     text: str
     ephemeral: bool = False      # only the player who asked sees it
     code: bool = False           # already fenced, if so
     thread: str | None = None    # create a party thread with this name, then call BotCore.thread_created
     channel: str | None = None   # post into this thread (unprompted posts: batch replies and pauses)
+    admin: bool = False          # post into the admin channel instead
+    dm: str | None = None        # send privately to this player
+    buttons: tuple[Button, ...] = ()
+    edit: bool = False           # replace the message whose button was pressed (and drop its buttons)
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
