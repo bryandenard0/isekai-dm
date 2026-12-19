@@ -58,6 +58,7 @@ from isekai_dm.bot.fights import (
     end_fight,
     extend,
     fighter_of,
+    hidden,
     load_fight,
     next_round,
     resolve_round,
@@ -555,7 +556,8 @@ class BotCore:
         lines = [f"LESSONS ─ {ch.name}", ""]
         for x in lessons_for(self.srd, ch):
             mark = "✅" if x.key in learned else "⬜"
-            lines.append(f"{mark} {x.label}" + ("" if x.teachable or x.key in learned else " · comes with fights"))
+            later = " · comes with rests" if x.key == "resting" else " · comes with fights"
+            lines.append(f"{mark} {x.label}" + ("" if x.teachable or x.key in learned else later))
         return _replies("\n".join(lines), ephemeral=True, code=True)
 
     def _cmd_story(self, server, player, backstory: str | None = None, goal: str | None = None,
@@ -768,6 +770,9 @@ class BotCore:
         except (DMClientError, ValueError):
             return _replies(UNREADABLE, channel=turn.thread)
         set_plan(self.store, turn.server, fight, turn.plan, steps)
+        if hidden(fight, turn.plan):                  # a hidden fighter's plan names squares: only they see it
+            return [Reply(f"📝 {me.name} has a plan.", channel=turn.thread),
+                    Reply(echo(fight, self.srd, turn.plan, steps), dm=turn.plan)]
         return _replies(echo(fight, self.srd, turn.plan, steps), channel=turn.thread)
 
     def _round_turn(self, turn: Turn) -> list[Reply]:
@@ -853,6 +858,9 @@ class BotCore:
     def _add_step(self, server, player, step: dict) -> list[Reply]:
         fight = self._my_fight(server, player)
         steps = add_step(self.store, server, fight, player, step)
+        if hidden(fight, player):
+            return [Reply(f"📝 {fight.fighters[player]} has a plan.", channel=fight.thread),
+                    Reply(echo(fight, self.srd, player, steps), ephemeral=True)]
         return [Reply(echo(fight, self.srd, player, steps), channel=fight.thread)]
 
     def _cmd_move(self, server, player, square: str):

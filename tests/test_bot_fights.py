@@ -42,6 +42,7 @@ def test_a_layout_starts_a_fight():
     assert enc.combatants["goblin-warrior-2"].name == "Goblin Warrior 2"
     assert enc.position("goblin-warrior-1") == "F3" and enc.position("Kaito") == "A4"
     assert enc.combatants["Kaito"].protected and len(enc.order) == 4
+    assert enc.nonlethal                                      # tutorial fights knock out, never kill
     assert f.reason == "Goblins burst from the shrine."
 
 

@@ -594,10 +594,10 @@ def main(argv: list[str] | None = None) -> int:
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
     bot = sub.add_parser("bot", help="Run the Discord bot (needs DISCORD_TOKEN), or --dry-run a scripted session.")
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
-    bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void"),
+    bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight"),
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
-                          "story memory across two sessions, teaching, or the White Void.")
+                          "story memory across two sessions, teaching, the White Void, or a fight.")
     bot.add_argument("--live-check", action="store_true",
                      help="Make two real DM calls (needs ANTHROPIC_API_KEY; costs a few cents) and show tokens and cost.")
     args = parser.parse_args(argv)
@@ -629,6 +629,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bot" and args.live_check:
         from isekai_dm.cli_bot import live_check
         return live_check()
+    elif args.command == "bot" and args.dry_run and args.scene == "fight":
+        from isekai_dm.cli_bot import fight_dry_run
+        fight_dry_run()
     elif args.command == "bot" and args.dry_run and args.scene == "void":
         from isekai_dm.cli_bot import void_dry_run
         void_dry_run()

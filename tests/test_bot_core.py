@@ -893,3 +893,24 @@ def test_a_fight_resumes_next_session(core):
     assert out[-1].text.startswith("Round 1. Post what you do")
     assert "A fight is still on: round 1 resumes now. Open the scene mid-fight." in [
         e.text for e in core.store.read_log("g", "Lanterns")]
+
+
+def test_a_hidden_fighters_plan_and_moves_stay_private(core):
+    from isekai_dm.ai.client import OfflineClient
+    from isekai_dm.bot.fights import load_fight, save_fight
+    _fight(core)
+    core.dm.client = OfflineClient()
+    fight = load_fight(core.store, "g", "Lanterns")
+    board = fight.enc.board
+    for sq in ("A6", "A7", "A8"):
+        board.terrain[board.square(sq)] = "fog"
+    board.positions["Kaito"] = board.square("A6")
+    fight.enc.hide_totals["Kaito"] = 25
+    save_fight(core.store, "g", fight)
+    public, private = core.command("g", "u1", "move", square="A7")
+    assert public.text == "📝 Kaito has a plan." and public.channel == "t9"
+    assert private.ephemeral and private.text == "📝 Kaito: move to A7."
+    core.command("g", "u2", "do", action="dodge")
+    out = core.tick(["g"])
+    thread = "\n".join(r.text for r in out if r.channel)
+    assert "🏃 Kaito moves, unseen." in thread and "A7" not in thread

@@ -176,7 +176,8 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     surprise = spec.get("surprise", "none")
     surprised = ({c.id for c in party_side} if surprise == "party"
                  else {c.id for c in enemies} if surprise == "enemies" else set())
-    enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board)
+    enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board,
+                    nonlethal=True)   # every fight is a tutorial fight until graduation (Phase 2)
     fight = Fight(party_name, party.get("thread") or "", enc, fighters, str(spec.get("reason", "")),
                   deadline=now + ROUND_SECONDS)
     save_fight(store, server, fight)
@@ -409,6 +410,8 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
     if k == "move":
         r = enc.move(srd, s["square"], confirm=True)
         lines = list(r.notes)
+        if me.id in enc.hide_totals:          # still hidden after the move: the thread doesn't learn where
+            lines = [f"🏃 {me.name} moves, unseen." if line.startswith("🏃") else line for line in lines]
         for a in r.attacks:
             lines += attack_text(enc, a)
             fight.attacked.add(me.id)
@@ -495,3 +498,7 @@ def next_round(store, server: str, fight: Fight, now: float) -> None:
     fight.announced = False
     fight.deadline = now + ROUND_SECONDS
     save_fight(store, server, fight)
+
+
+def hidden(fight: Fight, player: str) -> bool:
+    return fight.fighters.get(player) in fight.enc.hide_totals

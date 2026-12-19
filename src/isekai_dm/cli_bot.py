@@ -635,6 +635,160 @@ def void_dry_run(seed: int = DM_SEED) -> None:
     show(core.command(SERVER, "u7", "status"))
 
 
+FIGHT_SPEC = {
+    "enemies": [{"monster": "Goblin Warrior", "count": 2, "squares": ["B4", "H5"]}], "size": [10, 8],
+    "terrain": [{"kind": "wall", "squares": ["E2", "E3", "F2", "F3"]}, {"kind": "fog", "squares": ["A7", "A8", "B7", "B8"]},
+                {"kind": "rubble", "squares": ["D6", "D7"]}],
+    "party_start": ["A4", "A5"], "light": "bright", "surprise": "none",
+    "reason": "Two goblins burst from behind the broken altar of the shrine."}
+FIGHT_TALES = (
+    "Steel scrapes on stone as the first goblin lunges; the second nocks an arrow by the far pillar.",
+    "Incense smoke curls around the fighters, and the goblins snarl at shadows.",
+    "Blades ring under the cracked bell, and the goblins give ground, then don't.",
+    "The shrine echoes with the clash; one more push could end it.",
+)
+
+
+def _step(kind: str, **kw) -> dict:
+    return {"kind": kind, "square": None, "target": None, "weapon": None, "spell": None, "aim": None} | kw
+
+
+class FightClient:
+    """The fight demo's scripted AI: DM turns from a list, plans from another, and a narration for every round."""
+
+    def __init__(self) -> None:
+        self.requests: list[DMRequest] = []
+        self.dm = [
+            text_result("The shrine on the hill is quiet: a cracked bell, an altar split in two, incense still "
+                        "smoking in the corner. Something scuttles behind the altar.", COLD),
+            tool_result("", ("f1", FIGHT_SPEC, "start_fight"), usage=WARM),
+            text_result("Two goblins burst out, blades and bows up, shrieking at the intruders!", WARM),
+            text_result("The last goblin falls. The bell hums once, though no one touched it. Mira, wiping her "
+                        "blade, finds a goblin's crude map scratched on bark: a cave mouth, and a mark like an eye.",
+                        WARM),
+        ]
+        self.plans = [json_result({"steps": [_step("move", square="A8"), _step("hide")]}, HELPER)]
+        self.rounds = 0
+
+    def respond(self, request: DMRequest) -> DMResult:
+        from isekai_dm.ai.fight_ai import ACTION_SCHEMA, ROUND_RULES
+        self.requests.append(request)
+        if request.output_schema == ACTION_SCHEMA:
+            return self.plans.pop(0)
+        if any(ROUND_RULES in block.get("text", "") for block in request.system):
+            self.rounds += 1
+            return text_result(FIGHT_TALES[(self.rounds - 1) % len(FIGHT_TALES)], HELPER, model="claude-sonnet-5-5")
+        return self.dm.pop(0)
+
+
+def fight_dry_run(seed: int = DM_SEED) -> None:
+    """A fight: the DM sets the board, the players plan in words and commands, and the engine plays it out."""
+    from isekai_dm.bot.fights import load_fight
+    clock = DemoClock()
+    clock.now = DM_START
+    client = FightClient()
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=client)
+    who = {"u1": "Kaito", "u2": "Mira"}
+
+    def show(replies: list[Reply]) -> None:
+        for r in replies:
+            head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
+                    else "   [#Lanterns thread] " if r.channel else "   ")
+            for i, line in enumerate(r.text.split("\n")):
+                print(f"{head if i == 0 else '   '}{line}")
+            if r.buttons:
+                print("   " + " · ".join(f"[{b.label}]" for b in r.buttons))
+            if r.ephemeral and not r.dm:
+                print("   (only the player sees this)")
+
+    def cmd(player: str, command: str, label: str, **args) -> None:
+        print(f"{who[player]}: /{label}")
+        show(core.command(SERVER, player, command, **args))
+
+    def say(player: str, text: str) -> None:
+        clock.now += 2
+        print(f"{who[player]} in #Lanterns thread: {text}")
+        show(core.message(SERVER, player, THREAD, text))
+
+    def wait(seconds: float = 5) -> None:
+        clock.now += seconds
+        show(core.tick([SERVER]))
+
+    def charge(player: str) -> None:
+        """The rest of the fight, by command: close in on the nearest goblin and attack it."""
+        fight = load_fight(core.store, SERVER, "Lanterns")
+        me = fight.enc.combatants[fight.fighters[player]]
+        if not me.conscious:
+            return
+        board = fight.enc.board
+        foes = [c for c in fight.enc.combatants.values() if c.side == "enemy" and c.conscious]
+        foe = min(foes, key=lambda c: (board.distance_between(me.id, c.id), c.name))
+        if board.distance_between(me.id, foe.id) > 5:
+            spot = _next_to(fight, me, foe)
+            if spot:
+                cmd(player, "move", f"move {spot}", square=spot)
+        cmd(player, "attack", f"attack {foe.name}", target=foe.name)
+
+    print("=== An evening in the shrine ===")
+    for player, name in who.items():
+        core.command(SERVER, player, "pregen", name=name)
+    ch = core.store.character_of(SERVER, "u2")
+    from dataclasses import replace
+    core.store.save_character(SERVER, "u2", replace(ch, current_hp=4))
+    print("(Kaito and Mira have taken ready-made characters. Mira is still bruised from the road: 4 HP.)")
+    core.command(SERVER, "u1", "party_create", name="Lanterns")
+    core.thread_created(SERVER, "Lanterns", THREAD)
+    core.command(SERVER, "u1", "party_invite", invitee="u2")
+    core.command(SERVER, "u2", "party_join", name="Lanterns")
+    core.command(SERVER, "u2", "here")
+    cmd("u1", "session_start", "session start")
+    wait(1)
+    say("u1", "I step past the altar to see what's moving.")
+    wait()
+    print()
+    print("=== Round 1: plans in words and by command ===")
+    say("u1", "I run into the incense smoke at A8 and hide there.")
+    wait(1)
+    cmd("u2", "attack", "attack Goblin Warrior 1", target="Goblin Warrior 1")
+    wait(1)
+    print()
+    print("=== Round 2: Mira runs out the clock ===")
+    charge("u1")
+    print("(Mira steps away from the keyboard.)")
+    wait(121)
+    print()
+    print("=== The rest of the fight ===")
+    for _ in range(12):
+        if load_fight(core.store, SERVER, "Lanterns") is None:
+            break
+        for player in who:
+            charge(player)
+        wait(1)
+    wait(1)
+    print()
+    print("=== After the fight ===")
+    cmd("u2", "lessons", "lessons")
+
+
+def _next_to(fight, me, foe) -> str | None:
+    """A free square next to `foe`, as close to `me` as the board allows, within this turn's walk."""
+    from isekai_dm.combat.board import Square, shortest_path
+    board = fight.enc.board
+    best = None
+    for dc in (-1, 0, 1):
+        for dr in (-1, 0, 1):
+            col, row = board.positions[foe.id].col + dc, board.positions[foe.id].row + dr
+            if not (0 <= col < board.width and 0 <= row < board.height):
+                continue
+            sq = Square(col, row)
+            if board.occupant(sq) is not None or board.terrain_at(sq) == "wall":
+                continue
+            found = shortest_path(board, board.positions[me.id], sq, blocked=fight.enc._enemy_squares(me))
+            if found and found[0] <= me.speed and (best is None or found[0] < best[0]):
+                best = (found[0], str(sq))
+    return best[1] if best else None
+
+
 class _Recording:
     def __init__(self, inner) -> None:
         self.inner, self.results = inner, []
@@ -647,8 +801,8 @@ class _Recording:
 
 def live_check() -> int:
     """One real opening scene for a two-character party, twice, then one real wrap-up, one real question to the
-    goddess and one real backstory draft, printing tokens, cache reads and the cost. Opt-in only: it spends real money
-    (about 5 cents)."""
+    goddess, one real backstory draft, and one real fight (the DM's layout and one round's narration), printing tokens,
+    cache reads and the cost. Opt-in only: it spends real money (about 8 cents)."""
     settings = Settings.from_env({**load_dotenv(), **os.environ})
     if not settings.anthropic_api_key:
         print("Set ANTHROPIC_API_KEY (see .env.example).", file=sys.stderr)
@@ -713,6 +867,31 @@ def live_check() -> int:
         print(f"tokens: {r.usage.input_tokens} in, {r.usage.output_tokens} out · "
               f"{price_cents(settings.helper_model, r.usage)}¢")
         print()
+    print("=== A real fight: the DM sets the board, then narrates one round ===")
+    core.command(SERVER, "u2", "here")
+    core.command(SERVER, "u1", "session_start")
+    clock.now += 1
+    try:
+        posts = core.dm.turn(SERVER, "Lanterns", ["Kaito: A goblin with a rusty blade blocks the road. I draw my katana!",
+                                                  "Mira: I step up beside him, ready to fight."], since=clock.now)
+    except DMClientError as e:
+        print(f"The call failed: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(posts))
+    if core.store.load_fight(SERVER, "Lanterns") is None:
+        print("The DM didn't start a fight this time (it may narrate instead); run the check again to see one.")
+    else:
+        core._round_prompt(SERVER, "Lanterns", THREAD)          # posts the prompt, which starts the round's clock
+        core.command(SERVER, "u1", "do", action="dodge")
+        core.command(SERVER, "u2", "do", action="dodge")
+        turns, _ = core.due([SERVER])
+        for turn in turns:
+            for r in core.run(turn):
+                print(r.text)
+        r = client.results[-1]
+        print(f"tokens: {r.usage.input_tokens} in, {r.usage.output_tokens} out · "
+              f"{price_cents(settings.dm_model, r.usage)}¢")
+    print()
     if client.results[1].usage.cache_read_tokens == 0:
         print("No cache reads on the second call: the rules and primer may be shorter than the model's minimum "
               "cacheable prefix. Caching starts working as the primer grows.")
