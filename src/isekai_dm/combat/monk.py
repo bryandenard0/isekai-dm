@@ -210,8 +210,11 @@ def deflect_hook(enc: Encounter, srd: Srd, monk: Combatant, *, redirect_to: str 
             return cut, notes + [f"{monk.name} can't redirect: the damage wasn't reduced to 0."]
         if uses_left(srd, ch).get("focus", 0) < 1:
             return cut, notes + [f"{monk.name} has no Focus left to redirect the blow."]
-        monk.character = spend(srd, ch, "focus")
         foe = enc.combatants[redirect_to]
+        refusal = enc._redirect_refusal(srd, monk, foe, melee=melee)
+        if refusal:
+            return cut, notes + [refusal]
+        monk.character = spend(srd, ch, "focus")
         dc = focus_dc(srd, ch)
         save = combatant_save(foe, "dex", dc, enc.rng)
         shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"

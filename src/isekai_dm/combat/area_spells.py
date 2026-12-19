@@ -7,6 +7,7 @@ from isekai_dm.combat.areas import DIRECTIONS, SELF_SHAPES, area_squares, descri
 from isekai_dm.combat.board import COVER_BONUS, BoardError, Square, cover
 from isekai_dm.combat.reach import possessive
 from isekai_dm.combat.sight import Zone
+from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd.spell_profiles import SpellProfile
 
@@ -35,8 +36,18 @@ def is_self_area(p: SpellProfile) -> bool:
 class AreaSpellFeatures:
     """Placing an area spell and finding who it catches."""
 
-    def _area_range(self, srd, caster, p: SpellProfile) -> int | None:
-        return p.range_ft  # Distant Spell and Eldritch Spear adjust this later
+    def _spell_range(self, caster, p: SpellProfile, *, distant: bool = False) -> int | None:
+        """The range this caster casts the spell at: Eldritch Spear adds 30 ft per Warlock level to its chosen
+        cantrip; Distant Spell doubles a range, or makes Touch 30 ft. Self (0) and unlimited (None) stay."""
+        reach = p.range_ft
+        if not reach:
+            return reach
+        ch = caster.character
+        if ch is not None and ch.class_index == "warlock" and has_invocation(ch, "eldritch-spear", p.index):
+            reach += 30 * ch.level
+        if distant:
+            reach = 30 if reach == 5 else reach * 2
+        return reach
 
     def _place_area(self, srd, caster, p: SpellProfile, *, at: str | None, aim: str | None,
                     range_ft: int | None = None) -> tuple[frozenset[Square], Square, str | None]:
@@ -54,7 +65,7 @@ class AreaSpellFeatures:
             except BoardError as e:
                 raise SpellError(str(e)) from None
             return area_squares(board, shape, size, origin=here, aim=aim), here, aim
-        reach = range_ft if range_ft is not None else self._area_range(srd, caster, p)
+        reach = range_ft if range_ft is not None else self._spell_range(caster, p)
         if at is None:
             radius = "-radius" if shape in ("sphere", "cylinder") else ""
             raise SpellError(f"{p.name} fills a {size}-foot{radius} {shape.title()}: place it with at= "

@@ -621,16 +621,17 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             raise SpellError("Quickened Spell can't be used after casting a level 1+ spell this turn.")
         area_mode = self.board is not None and p.area is not None and p.kind == "save"
         area_cast = None
+        reach = self._spell_range(caster, p, distant="distant" in mm_keys)
         if area_mode:
-            squares, origin, aimed = self._place_area(srd, caster, p, at=at, aim=aim)
+            squares, origin, aimed = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
             area_cast = self._area_catch(caster, p, squares, origin, aimed)
             targets = self._area_targets(p, area_cast, targets)
             area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
         zone_place = light_place = None
         if self.board is not None and p.index in ZONE_SPELLS:
-            zone_place = self._place_area(srd, caster, p, at=at, aim=aim)
+            zone_place = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
         elif self.board is not None and p.index == "light" and aim is None:
-            light_place = self._place_light(caster, p, at)
+            light_place = self._place_light(caster, p, at, reach)
         elif not area_mode and (aim is not None or (at is not None and p.index != "light")):
             raise SpellError(f"{p.name} has no area to place; name its targets instead.")
         if p.kind in ("attack", "save", "heal", "auto_damage"):
@@ -654,11 +655,11 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             for t in resolved:  # checked first, so no later refusal gives away where it is
                 if t.id in self.hide_totals and t.side != caster.side:
                     raise SpellError(f"You can't see {t.name}; it's hidden.")
-            if p.range_ft:
+            if reach:
                 for t in resolved:
                     d = self.board.distance_between(caster.id, t.id)
-                    if d > p.range_ft:
-                        raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({p.range_ft} ft).")
+                    if d > reach:
+                        raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({reach} ft).")
             within_5ft = bool(resolved) and all(self.board.distance_between(caster.id, t.id) <= 5 for t in resolved)
             if p.attack == "ranged" and not within_5ft and self._threatened(caster):
                 spell_disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
@@ -777,6 +778,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         rage_notes += self._wild_shape_lapses()
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
             rage_notes = self.end_rage(target_id, "")
+        if report.dropped_to_zero:
+            rage_notes += self._blessings_nearby(c)
         conc = self.concentration.get(target_id)
         if conc is None:
             return rage_notes

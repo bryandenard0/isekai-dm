@@ -106,3 +106,114 @@ def test_help_needs_the_enemy_within_5_ft(srd, kaito):
     enc.board.positions["goblin-1"] = enc.board.square("B1")
     enc.help_attack("goblin-1")
     assert enc.help_marks["goblin-1"] == "Kaito"
+
+
+# --- Task 8: Monk, Druid, Warlock and Sorcerer ------------------------------------------------------
+
+TWO_GOBS = [("goblin-warrior", "goblin-1"), ("goblin-warrior", "goblin-2")]
+
+
+def two_gob_lay(party=("A1",), g1="B1", g2="C1"):
+    return {"size": [12, 8], "party_start": list(party), "terrain": {}, "positions": {"goblin-1": g1, "goblin-2": g2}}
+
+
+def test_deflect_redirect_range(srd, lin3):
+    enc, lin, gobs = board_fight(srd, lin3, [18, 5, 4], two_gob_lay(), monsters=TWO_GOBS)
+    enc.end_turn()  # goblin-1's turn
+    a = enc.attack(srd, "Lin", "Scimitar", deflect=True, redirect_to="goblin-2")
+    assert a.damage.taken == 0 and not enc.turns["Lin"].reaction
+    assert "🛡️ Lin deflects 7 damage." in a.notes
+    assert ("Lin can't redirect the blow: Goblin Warrior is 10 ft away, out of Deflect Attacks' range (5 ft). 💡 "
+            + TIPS["range"]) in a.notes
+    assert uses_left(srd, lin.character)["focus"] == 3 and gobs[1].hp == gobs[1].max_hp
+
+
+def test_lands_aid_sphere(srd, hana3, ren):
+    enc, hana, gobs = board_fight(srd, hana3, [3, 5, 7, 15], two_gob_lay(party=("A1", "B1"), g1="E1", g2="F2"),
+                                  allies=[ren], monsters=TWO_GOBS)
+    enc.combatants["Ren"].hp = 1
+    with pytest.raises(ActionError, match=r"^Land's Aid fills a 10-foot-radius Sphere: place it with at= "
+                                          r"\(a square within 60 ft\)\.$"):
+        enc.lands_aid(srd, ["goblin-1"], None)
+    with pytest.raises(ActionError, match="^Ren isn't in the Sphere.$"):
+        enc.lands_aid(srd, ["goblin-1", "goblin-2"], "Ren", at="F1")
+    with pytest.raises(ActionError, match="^Goblin Warrior isn't in the Sphere.$"):
+        enc.lands_aid(srd, ["goblin-1", "goblin-2"], None, at="I1")
+    stretch(enc, 65)
+    with pytest.raises(ActionError, match=r"^F1 is 65 ft away, out of Land's Aid's range \(60 ft\)\.$"):
+        enc.lands_aid(srd, ["goblin-1"], None, at="F1")
+    del enc.board.distance
+    assert enc.turns["Hana"].action and uses_left(srd, hana.character)["wild-shape"] == 2
+    notes = enc.lands_aid(srd, ["goblin-1", "goblin-2"], None, at="F1")
+    assert len(notes) == 2 and gobs[0].hp < gobs[0].max_hp and gobs[1].hp < gobs[1].max_hp
+
+
+def test_lands_aid_off_board_has_no_at(srd, hana3):
+    from helpers import fight
+
+    enc, _, _ = fight(srd, hana3, [])
+    with pytest.raises(ActionError, match=r"^at= needs a battle board\.$"):
+        enc.lands_aid(srd, ["goblin-1"], None, at="E1")
+
+
+def test_dark_ones_blessing_nearby(srd, barbarian3, akira3):
+    enc, _, gobs = board_fight(srd, barbarian3, [15, 6, 6, 6, 6], two_gob_lay(party=("A1", "D1"), g2="L8"),
+                               allies=[akira3], monsters=TWO_GOBS)
+    gobs[0].hp = 1
+    r = enc.attack(srd, "goblin-1", "Nodachi")
+    assert gobs[0].hp == 0
+    assert "😈 Dark One's Blessing: Akira gains 6 temporary HP." in r.notes
+    assert enc.combatants["Akira"].temp_hp == 6
+
+
+def test_dark_ones_blessing_not_from_afar(srd, barbarian3, akira3):
+    enc, _, gobs = board_fight(srd, barbarian3, [15, 6, 6, 6, 6], two_gob_lay(party=("A1", "E1"), g2="L8"),
+                               allies=[akira3], monsters=TWO_GOBS)
+    gobs[0].hp = 1
+    r = enc.attack(srd, "goblin-1", "Nodachi")
+    assert gobs[0].hp == 0 and not any("Dark One" in n for n in r.notes)
+
+
+def test_dark_ones_blessing_own_kill_once(srd, akira3):
+    enc, ak, gobs = board_fight(srd, akira3, [15, 6], two_gob_lay(g1="C1", g2="L8"), monsters=TWO_GOBS)
+    gobs[0].hp = 3
+    r = enc.cast(srd, "Eldritch Blast", targets=["goblin-1"])
+    assert sum("Dark One's Blessing" in n for n in r.notes) == 1 and ak.temp_hp == 6
+
+
+def test_distant_spell_range(srd, ren3):
+    from dataclasses import replace
+
+    ren = replace(ren3, metamagic=(*ren3.metamagic, "distant"))
+    enc, _, _ = board_fight(srd, ren, [15, 6], two_gob_lay(g1="L1"), monsters=TWO_GOBS)
+    stretch(enc, 150)
+    from isekai_dm.rules.spellcasting import SpellError
+
+    with pytest.raises(SpellError, match=r"out of Fire Bolt's range \(120 ft\)"):
+        enc.cast(srd, "Fire Bolt", targets=["goblin-1"])
+    assert enc.cast(srd, "Fire Bolt", targets=["goblin-1"], metamagic={"distant": True}).outcomes
+    enc.turns["Ren"].action = True
+    stretch(enc, 25)
+    with pytest.raises(SpellError, match=r"out of Light's range \(5 ft\)"):
+        enc.cast(srd, "Light", at="F1")
+    enc.cast(srd, "Light", at="F1", metamagic={"distant": True})
+    assert any(x.square == enc.board.square("F1") for x in enc.lights)
+
+
+def test_eldritch_spear_range(srd, akira3):
+    from dataclasses import replace
+
+    from isekai_dm.rules.spellcasting import SpellError
+
+    enc, _, _ = board_fight(srd, akira3, [15, 6], two_gob_lay(g1="L1"), monsters=TWO_GOBS)
+    stretch(enc, 150)
+    with pytest.raises(SpellError, match=r"out of Eldritch Blast's range \(120 ft\)"):
+        enc.cast(srd, "Eldritch Blast", targets=["goblin-1"])
+    spear = replace(akira3, invocations=(*akira3.invocations, "eldritch-spear:eldritch-blast"))
+    enc, _, _ = board_fight(srd, spear, [15, 6], two_gob_lay(g1="L1"), monsters=TWO_GOBS)
+    stretch(enc, 150)
+    assert enc.cast(srd, "Eldritch Blast", targets=["goblin-1"]).outcomes
+    stretch(enc, 215)
+    enc.turns["Akira"].action = True
+    with pytest.raises(SpellError, match=r"out of Eldritch Blast's range \(210 ft\)"):
+        enc.cast(srd, "Eldritch Blast", targets=["goblin-1"])

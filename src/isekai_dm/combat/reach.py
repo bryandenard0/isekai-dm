@@ -25,6 +25,25 @@ class ReachFeatures:
         tip = self.teach("range")
         return f"{why} {tip}" if tip else why
 
+    def _redirect_refusal(self, srd, monk, foe, *, melee: bool) -> str | None:
+        """Deflect Attacks redirects at a creature the Monk can see: within 5 ft after a melee attack, within 60 ft
+        and not behind total cover after a ranged one."""
+        if self.board is None:
+            return None
+        head = f"{monk.name} can't redirect the blow: "
+        why = self._out_of_range(monk, foe, 5 if melee else 60, "Deflect Attacks")
+        if why:
+            return head + why
+        from isekai_dm.combat.board import cover
+        from isekai_dm.combat.sight import can_see
+
+        here, there = self.board.positions[monk.id], self.board.positions[foe.id]
+        if not melee and cover(self.board, here, there).level == "total":
+            return head + f"{foe.name} has total cover."
+        if not can_see(self, srd, monk.id, foe.id):
+            return head + f"{monk.name} can't see {foe.name}."
+        return None
+
     def _require_within(self, user, target, feet: int, label: str, *, srd=None, see: bool = False) -> None:
         why = self._out_of_range(user, target, feet, label)
         if why:
