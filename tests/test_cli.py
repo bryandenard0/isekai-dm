@@ -173,3 +173,23 @@ def test_admin_dry_run_is_reproducible(capsys):
                    "🤖 AI: $0.00 of $20.00", "📨 DM to"):
         assert needle in first, needle
     assert "<@" not in first                                 # mentions are shown as names
+
+
+def test_dm_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "dm"]) == 0
+    first = capsys.readouterr().out
+    main(["bot", "--dry-run", "dm"])
+    assert capsys.readouterr().out == first
+    for needle in ("Aetheris", "🎲 Kaito · Dexterity save", "vs DC 12", "🤖 AI: $0.0", "run out of ink",
+                   "## New messages", "the DM opens the scene there"):
+        assert needle in first, needle
+    roll = next(line for line in first.splitlines() if "🎲 Kaito · Dexterity save" in line)
+    assert roll.index("🎲") < first.index("You catch the lip of the hole")    # the roll comes before the story
+    assert "Aetheris is a world reborn" not in first.split("=== What the DM read")[1]   # the primer is cached, not shown
+
+
+def test_live_check_without_a_key(capsys, monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)                             # no .env here
+    assert main(["bot", "--live-check"]) == 2
+    assert "Set ANTHROPIC_API_KEY (see .env.example)." in capsys.readouterr().err

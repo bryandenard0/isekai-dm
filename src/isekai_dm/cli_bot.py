@@ -6,6 +6,9 @@ import os
 import random
 import sys
 
+from isekai_dm.ai.client import DMClientError, DMRequest, DMResult, ScriptedClient, Usage, text_result, tool_result
+from isekai_dm.ai.pricing import price_cents
+from isekai_dm.bot.admin import record_spend
 from isekai_dm.bot.config import MissingToken, Settings, load_dotenv
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.store import SqliteStore, open_store
@@ -203,5 +206,145 @@ def admin_dry_run(seed: int = ADMIN_SEED) -> None:
     cmd("a1", "admin_gifts", "admin gifts", admin=True)
     cmd("a1", "admin_gift_on", "admin gift on Spark Bloom", admin=True, name="Spark Bloom")
     print()
-    print("=== The month's spend (the AI DM arrives in Plan 6) ===")
+    print("=== The month's spend ===")
     cmd("a1", "admin_spend", "admin spend", admin=True)
+
+
+DM_SEED = 1
+DM_PEOPLE = {"u1": "Kaito", "u2": "Mira", "a1": "Yuki"}
+DM_START = 1_799_611_200.0          # 2027-01-10 20:00 UTC
+COLD = Usage(900, 260, 6_000, 0)    # the first call writes the rules and primer to the prompt cache
+WARM = Usage(1_400, 320, 0, 6_000)  # later calls read them back
+CHECK = {"character": "Kaito", "kind": "save", "ability": "dex", "skill": None, "dc": 12,
+         "reason": "the floor gives way"}
+
+
+def dm_script() -> list[DMResult]:
+    """What a DM might say tonight, scripted, so the demo runs without an API key and spends nothing real."""
+    return [
+        text_result("Rain needles the slate roofs of the harbor town, the first place most newcomers to Aetheris "
+                    "ever see. Kaito, Mira: the guild clerk slides a sealed note across the counter. *An old "
+                    "storehouse on Lantern Quay. Something under the floor has been scratching for three nights.* "
+                    "The quay is a short walk through the fog. What do you do?", COLD),
+        tool_result("You find the storehouse dark and the floorboards soft with damp. Kaito, as you kneel by the "
+                    "trapdoor, the boards around it groan and give way!", ("check-1", CHECK), usage=WARM),
+        text_result("You catch the lip of the hole and swing clear as the planks crash into the dark below. "
+                    "Something down there goes very still. Mira, your shield is up and the lantern is in your "
+                    "other hand: whatever was scratching has stopped.", WARM),
+    ]
+
+
+def dm_dry_run(seed: int = DM_SEED) -> None:
+    """A party's evening with the DM: an opening scene, a check the engine rolls, the spend, and a capped month."""
+    clock = DemoClock()
+    clock.now = DM_START
+    client = ScriptedClient(dm_script())
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=client)
+
+    def show(replies: list[Reply], who: str | None = None) -> None:
+        for r in replies:
+            head = "   [#Lanterns thread] " if r.channel else "   "
+            text = r.text
+            for pid, name in DM_PEOPLE.items():
+                text = text.replace(f"<@{pid}>", f"@{name}")
+            for i, line in enumerate(text.split("\n")):
+                print(f"{head if i == 0 else '   '}{line}")
+            if r.thread:
+                core.thread_created(SERVER, r.thread, THREAD)
+            if r.ephemeral and who:
+                print(f"   (only {who} sees this)")
+
+    def cmd(player: str, command: str, label: str, admin: bool = False, **args) -> None:
+        who = DM_PEOPLE[player]
+        print(f"{who}{' (admin)' if admin else ''}: /{label}")
+        show(core.command(SERVER, player, command, is_admin=admin, **args), who)
+
+    def say(player: str, text: str) -> None:
+        print(f"{DM_PEOPLE[player]} in #Lanterns: {text}")
+        show(core.message(SERVER, player, THREAD, text))
+
+    def wait(seconds: float) -> None:
+        clock.now += seconds
+        show(core.tick([SERVER]))
+
+    print("=== Kaito and Mira start a session; the DM opens the scene ===")
+    cmd("u1", "pregen", "character pregen Kaito", name="Kaito")
+    cmd("u2", "pregen", "character pregen Mira", name="Mira")
+    cmd("u1", "party_create", "party create Lanterns", name="Lanterns")
+    cmd("u1", "party_invite", "party invite @Mira", invitee="u2")
+    cmd("u2", "party_join", "party join Lanterns", name="Lanterns")
+    cmd("u2", "here", "here")
+    cmd("u1", "session_start", "session start")
+    wait(1)
+    print()
+    print("=== The party acts; the DM asks for a save and the engine rolls it ===")
+    clock.now += 30
+    say("u1", "I head to the storehouse and look for the trapdoor.")
+    clock.now += 2
+    say("u2", "I follow with the lantern, shield ready.")
+    wait(5)
+    print()
+    print("=== What the DM read for that turn (after the cached rules and world primer) ===")
+    print(client.requests[1].messages[0]["content"])
+    print()
+    print("=== The month's spend ===")
+    cmd("a1", "admin_spend", "admin spend", admin=True)
+    print()
+    print("=== Later that month, after other parties have spent the AI budget ===")
+    record_spend(core.store, SERVER, "ai", 2_000, "other parties", clock.now)
+    say("u1", "I lower the lantern into the hole.")
+    wait(5)
+    cmd("a1", "admin_spend", "admin spend", admin=True)
+
+
+class _Recording:
+    def __init__(self, inner) -> None:
+        self.inner, self.results = inner, []
+
+    def respond(self, request: DMRequest) -> DMResult:
+        result = self.inner.respond(request)
+        self.results.append(result)
+        return result
+
+
+def live_check() -> int:
+    """One real opening scene for a two-character party, twice, printing tokens, cache reads and the cost.
+    Opt-in only: it spends real money (about 5 cents)."""
+    settings = Settings.from_env({**load_dotenv(), **os.environ})
+    if not settings.anthropic_api_key:
+        print("Set ANTHROPIC_API_KEY (see .env.example).", file=sys.stderr)
+        return 2
+    try:
+        from isekai_dm.ai.client import AnthropicClient
+        client = _Recording(AnthropicClient(settings.anthropic_api_key))
+    except ImportError:
+        print('The live check needs its extra: pip install -e ".[ai]"', file=sys.stderr)
+        return 2
+    clock = DemoClock()
+    clock.now = DM_START
+    core = BotCore(SqliteStore(), load_srd(), settings, clock=clock, rng=random.Random(DM_SEED), client=client)
+    for player, name in (("u1", "Kaito"), ("u2", "Mira")):
+        core.command(SERVER, player, "pregen", name=name)
+    core.command(SERVER, "u1", "party_create", name="Lanterns")
+    core.thread_created(SERVER, "Lanterns", THREAD)
+    core.command(SERVER, "u1", "party_invite", invitee="u2")
+    core.command(SERVER, "u2", "party_join", name="Lanterns")
+    core.command(SERVER, "u2", "here")
+    core.command(SERVER, "u1", "session_start")
+    for attempt in (1, 2):
+        try:
+            posts = core.dm.opening(SERVER, "Lanterns")
+        except DMClientError as e:
+            print(f"The call failed: {e}", file=sys.stderr)
+            return 1
+        r = client.results[-1]
+        print(f"=== Call {attempt}: {r.model}, stop: {r.stop_reason} ===")
+        print("\n".join(posts))
+        u = r.usage
+        print(f"tokens: {u.input_tokens} in, {u.output_tokens} out, {u.cache_write_tokens} cache write, "
+              f"{u.cache_read_tokens} cache read · {price_cents(settings.dm_model, u)}¢")
+        print()
+    if client.results[-1].usage.cache_read_tokens == 0:
+        print("No cache reads on the second call: the rules and primer may be shorter than the model's minimum "
+              "cacheable prefix. Caching starts working as the primer grows.")
+    return 0

@@ -39,6 +39,16 @@ Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite
 
 `isekai-dm bot --dry-run admin` plays an evening at the admin desk offline. `MONTHLY_AI_CAP_USD` and `MONTHLY_IMAGE_CAP_USD` set the caps `/admin spend` reports against.
 
+### The AI DM
+
+In party threads, the DM narrates with Claude (Sonnet 5.5 by default). The rules engine does every roll: the DM asks for a check or a saving throw, the engine rolls it with the character's real modifiers and posts the roll, and the DM narrates the result.
+
+- **The world.** The DM reads the world primer, `lore/aetheris.md`, with every prompt. Edit it to shape the world; the "Still to write" section at the end is a to-do list and is left out. Keep the primer under 20,000 characters. `WORLD_PRIMER` points at a different file. The bot reads it at startup, so restart after editing.
+- **The key.** Put `ANTHROPIC_API_KEY` in `.env` (or the environment), and install the extra: `pip install -e ".[ai]"`. Without a key the bot still runs, and the DM says it isn't connected.
+- **Try it offline.** `isekai-dm bot --dry-run dm` plays an evening with a scripted DM: an opening scene, a save the engine rolls, the spend, and the pause when a month's AI budget runs out.
+- **Check the key.** `isekai-dm bot --live-check` makes two real opening-scene calls and prints the tokens, the prompt-cache reads and the cost of each (a few cents).
+- **Cost.** Every call is priced and recorded; `/admin spend` shows the month. The DM stops for the month at `MONTHLY_AI_CAP_USD`, and a session stops at `SESSION_TOKEN_BUDGET` tokens. `DM_MODEL`, `DM_EFFORT`, `DM_MAX_TOKENS` and `DM_LOG_LINES` tune the rest (see `.env.example`).
+
 ## Attribution
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
