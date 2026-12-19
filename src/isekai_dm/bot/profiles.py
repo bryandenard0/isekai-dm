@@ -78,3 +78,20 @@ def set_threads(store, server: str, name: str, *, backstory: str | None = None, 
         if len(text.split()) > limit:
             raise BotError(f"Keep {label} under {limit} words.")
     return change_profile(store, server, name, lambda p: p.update(given))
+
+
+_MOMENT = ("When it fits, give {name} one: a vision, an NPC who knows something about {name}, or a choice that tests "
+           "{name}'s goal.")
+
+
+def spotlight_nudge(present: list[tuple[str, dict]]) -> str | None:
+    """Toward the present character longest without a story moment; only when two or more are present."""
+    if len(present) < 2:
+        return None
+    name, p = min(present, key=lambda x: (-x[1]["spotlight_sessions"], x[1]["spotlights"], x[0].casefold()))
+    n = p["spotlight_sessions"]
+    if n == 0 and p["spotlights"] == 0:
+        head = f"{name} hasn't had a story moment of their own yet."
+    else:
+        head = f"{name} has gone {n} session{'s' if n != 1 else ''} without a story moment of their own."
+    return f"{head} {_MOMENT.format(name=name)}"

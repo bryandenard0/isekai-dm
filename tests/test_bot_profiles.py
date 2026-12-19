@@ -45,3 +45,27 @@ def test_tips_and_changes(store):
     p = change_profile(store, "g", "Mira", lambda p: p["learned"].append("saving-throw"))
     assert p["learned"] == ["saving-throw"] and p["tips"] is True
     assert load_profile(store, "other", "Mira")["learned"] == []
+
+
+def _sp(sessions, spotlights):
+    from isekai_dm.bot.profiles import default_profile
+    return {**default_profile("x"), "spotlight_sessions": sessions, "spotlights": spotlights}
+
+
+def test_spotlight_nudge():
+    from isekai_dm.bot.profiles import spotlight_nudge
+    assert spotlight_nudge([("Kaito", _sp(0, 1)), ("Mira", _sp(2, 0))]) == (
+        "Mira has gone 2 sessions without a story moment of their own. When it fits, give Mira one: a vision, an NPC "
+        "who knows something about Mira, or a choice that tests Mira's goal.")
+    assert spotlight_nudge([("Kaito", _sp(1, 1)), ("Mira", _sp(1, 0))]).startswith("Mira has gone 1 session without")
+    assert spotlight_nudge([("Mira", _sp(0, 0)), ("Kaito", _sp(0, 0))]) == (
+        "Kaito hasn't had a story moment of their own yet. When it fits, give Kaito one: a vision, an NPC who knows "
+        "something about Kaito, or a choice that tests Kaito's goal.")
+    assert spotlight_nudge([("Kaito", _sp(5, 0))]) is None
+
+
+def test_pregen_threads_reach_the_rules():
+    from isekai_dm.ai.primer import dm_rules
+    rules = " ".join(dm_rules().split())
+    assert "Pay them off over many sessions; don't resolve them quickly." in rules
+    assert "never mention them to the players." in rules

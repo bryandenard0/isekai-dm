@@ -14,7 +14,8 @@ from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.profiles import change_profile, tips_on
+from isekai_dm.bot.lessons import lesson_nudge
+from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
@@ -74,8 +75,11 @@ class DM:
         chars = {p: self.store.character_of(server, p) for p in party["members"]}
         names = {p: ch.name for p, ch in chars.items() if ch}
         present = set(session["players"])
+        profiles = {p: load_profile(self.store, server, ch.name) for p, ch in chars.items() if ch}
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
-                              p in present) for p, ch in chars.items() if ch]
+                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")))
+                   for p, ch in chars.items() if ch]
+        here_now = [(ch.name, profiles[p]) for p, ch in chars.items() if ch and p in present]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
         # chat from `since` on is the batch itself (or the next one), so it is not repeated as story
         entries = [e for e in self.store.read_log(server, party_name)
@@ -92,7 +96,8 @@ class DM:
                                 tools=[CHECK_TOOL], party=party_lines(members),
                                 log=story, batch=batch,
                                 opening=opening,
-                                bible=bible_text(self.store.entries(server), self.settings.bible_max_chars))
+                                bible=bible_text(self.store.entries(server), self.settings.bible_max_chars),
+                                spotlight=spotlight_nudge(here_now), lesson=lesson_nudge(here_now))
 
         posts: list[str] = []
         if opening and summaries:

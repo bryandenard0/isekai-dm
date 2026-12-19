@@ -386,3 +386,21 @@ def test_a_skipped_wrapup_counts_nothing(srd, world):
     end_session(world, "g", "u1", NOW + 100)
     _dm(srd, world, ScriptedClient([]), at=LATER).wrapup("g", "Lanterns")
     assert world.load_profile("g", "Kaito") is None
+
+
+def test_the_turn_carries_threads_and_nudges(srd, world):
+    from isekai_dm.bot.profiles import change_profile
+    client = ScriptedClient([text_result("one", WARM), text_result("two", WARM)])
+    dm = _dm(srd, world, client)
+    _turn(dm)
+    text = client.requests[0].messages[0]["content"]
+    assert "  Goal: Become someone people tell stories about." in text
+    assert "  Unfinished: She left her old crew one short." in text
+    assert "Goro: " in text and "  Goal: Build something here that lasts." in text
+    assert "## Spotlight\nKaito hasn't had a story moment of their own yet." in text     # Goro is away
+    assert "## Lessons still to learn\nKaito hasn't made an ability check yet." in text
+    change_profile(world, "g", "Kaito", lambda p: p.update(spotlights=1, learned=["ability-check", "saving-throw"]))
+    _turn(dm, ["Mira: hi"])
+    text = client.requests[1].messages[0]["content"]
+    assert "## Spotlight\nMira hasn't had" in text and "## Lessons still to learn\nMira hasn't made" in text
+    assert client.requests[0].system == client.requests[1].system
