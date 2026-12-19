@@ -83,3 +83,30 @@ def admin_remove(store, server: str, name: str) -> dict:
     entry = find_entry(store, server, name)
     store.delete_entry(server, entry["name"])
     return entry
+
+
+HEADINGS = {"place": "Places", "person": "People", "faction": "Factions", "event": "Events", "item": "Items"}
+BIBLE_HEAD = "# World bible\n\nWhat play has established on this server. Keep to it."
+
+
+def _render(entries: list[dict], hidden: int) -> str:
+    parts = [BIBLE_HEAD]
+    for kind in KINDS:
+        group = sorted((e for e in entries if e["kind"] == kind), key=lambda e: name_key(e["name"]))
+        if group:
+            parts.append(f"## {HEADINGS[kind]}\n" + "\n".join(f"- {e['name']}: {e['text']}" for e in group))
+    if hidden:
+        parts.append(f"({hidden} older entries not shown)")
+    return "\n\n".join(parts)
+
+
+def bible_text(entries: list[dict], max_chars: int) -> str:
+    """The bible as the DM reads it: grouped by kind, sorted by name, so it only changes when an entry does.
+    Over max_chars, the most recently changed entries are kept."""
+    if not entries:
+        return ""
+    newest = sorted(entries, key=lambda e: (-e["at"], name_key(e["name"])))
+    keep = len(newest)
+    while keep > 0 and len(text := _render(newest[:keep], len(newest) - keep)) > max_chars:
+        keep -= 1
+    return text if keep else _render([], len(newest))

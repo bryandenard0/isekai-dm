@@ -59,3 +59,27 @@ def test_admin_add_edit_remove(store):
 def test_admin_limits(store, kind, name, text, message):
     with pytest.raises(LoreError, match=message.replace(".", r"\.")):
         admin_add(store, "g", "a1", kind, name, text, 1.0)
+
+
+def _e(kind, name, text, at):
+    return {"kind": kind, "name": name, "text": text, "source": "party:L", "at": at}
+
+
+def test_bible_text_groups_and_sorts():
+    from isekai_dm.bot.bible import bible_text
+    entries = [_e("person", "Zed", "A smith.", 1), _e("place", "Lantern Quay", "Fog.", 2), _e("person", "Aya", "Guide.", 3)]
+    text = bible_text(entries, 10_000)
+    assert text == ("# World bible\n\nWhat play has established on this server. Keep to it.\n\n"
+                    "## Places\n- Lantern Quay: Fog.\n\n## People\n- Aya: Guide.\n- Zed: A smith.")
+    assert bible_text([], 10_000) == ""
+    assert bible_text(list(reversed(entries)), 10_000) == text
+
+
+def test_bible_text_keeps_the_newest_when_too_long():
+    from isekai_dm.bot.bible import bible_text
+    entries = [_e("event", f"Event {i:02d}", "x" * 80, i) for i in range(30)]
+    text = bible_text(entries, 1_000)
+    assert len(text) <= 1_000
+    assert "Event 29" in text and "Event 00" not in text
+    shown = text.count("- Event")
+    assert text.endswith(f"({30 - shown} older entries not shown)")

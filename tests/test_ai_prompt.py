@@ -69,3 +69,13 @@ def test_log_lines_last_n_oldest_first():
     assert log_lines(entries, names, 40) == ["(Session started with Kaito.)", "Kaito: Hi", "DM: The gate creaks.",
                                              "🎲 Kaito · Dexterity save", "u9: who?"]
     assert log_lines(entries, names, 2) == ["🎲 Kaito · Dexterity save", "u9: who?"]
+
+
+def test_the_bible_is_a_third_cached_block():
+    req = build_request(model="m", max_tokens=1, effort="low", rules="RULES", primer="PRIMER", tools=TOOLS,
+                        party=[], log=[], batch=[], bible="# World bible\n\n- Aya: Guide.")
+    assert len(req.system) == 3
+    assert req.system[2] == {"type": "text", "text": "# World bible\n\n- Aya: Guide.",
+                             "cache_control": {"type": "ephemeral"}}
+    assert "cache_control" in req.system[1]
+    assert len(_request([], ["Kaito: hi"]).system) == 2          # no bible yet: no third block

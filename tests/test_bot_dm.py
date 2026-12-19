@@ -164,3 +164,20 @@ def test_trim_to_sentence():
     assert trim_to_sentence("One. Two! Three and") == "One. Two!"
     assert trim_to_sentence("No stop at all") == "No stop at all…"
     assert trim_to_sentence("“Wait,” she says. Then") == "“Wait,” she says."
+
+
+def test_the_dm_reads_the_world_bible(srd, world):
+    from isekai_dm.bot.bible import record_fact
+    record_fact(world, "g", "person", "The Ferryman", "Takes coins, never words.", "party:Embers", NOW)
+    client = ScriptedClient([text_result("one", WARM), text_result("two", WARM)])
+    dm = _dm(srd, world, client)
+    _turn(dm)
+    _turn(dm, ["Mira: hello"])
+    first, second = client.requests
+    assert "- The Ferryman: Takes coins, never words." in first.system[2]["text"]
+    assert first.system == second.system                       # unchanged bible, unchanged cached blocks
+
+
+def test_dm_rules_mention_the_bible():
+    from isekai_dm.ai.primer import dm_rules
+    assert "world bible" in dm_rules()

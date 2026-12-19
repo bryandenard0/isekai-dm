@@ -11,6 +11,7 @@ from isekai_dm.ai.client import DMClient, DMClientError, DMResult
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.bot.admin import over_cap, record_spend
+from isekai_dm.bot.bible import bible_text
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.srd import Srd
@@ -76,7 +77,8 @@ class DM:
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
                                 tools=[CHECK_TOOL], party=party_lines(members),
                                 log=log_lines(entries, names, self.settings.dm_log_lines), batch=batch,
-                                opening=opening)
+                                opening=opening,
+                                bible=bible_text(self.store.entries(server), self.settings.bible_max_chars))
 
         posts: list[str] = []
         rounds = 0
