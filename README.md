@@ -10,8 +10,31 @@ python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/isekai-dm demo
 ```
 
+## Run the Discord bot
+
+Try it offline first: `isekai-dm bot --dry-run` plays a scripted session (a party, quorum, batched chat, a pause) and prints what Discord would show.
+
+To run it on your own test server:
+
+1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
+2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads and Read Message History.
+3. Make a text channel named `adventures` (party threads go there).
+4. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`. Leave `DATABASE_URL` empty to use a local SQLite file, or set a `postgresql://` address.
+5. Install the bot extra and run it:
+
+```bash
+.venv/bin/pip install -e ".[dev,bot]"
+.venv/bin/isekai-dm bot
+```
+
+With Docker installed, `docker compose up --build` runs the bot with Postgres instead. The Postgres store tests run when `ISEKAI_TEST_DATABASE_URL` points at an empty test database.
+
+Commands: `/character pregen`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/credits`.
+
 ## Attribution
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
 
 Rules data in machine-readable form comes from [5e-bits/5e-database](https://github.com/5e-bits/5e-database) (MIT License). See `src/isekai_dm/srd/data/SOURCE.md`.
+
+Item icons will come from [game-icons.net](https://game-icons.net), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The bot shows these credits with `/credits`.

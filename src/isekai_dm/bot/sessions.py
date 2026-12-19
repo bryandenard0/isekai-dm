@@ -75,12 +75,14 @@ def record_message(store, server: str, party_name: str, player: str, now: float)
     return session
 
 
-def _close(store, server: str, party: dict, session: dict, now: float, opening: str) -> str:
+def _close(store, server: str, party: dict, session: dict, now: float, paused_after: float | None = None) -> str:
     players = sorted(member_names(store, server, {"members": session["players"]}))
     minutes = round((now - session["started"]) / 60)
     count = session["messages"]
-    text = (f"{opening} after {minutes} minute{'s' if minutes != 1 else ''}. Played: {', '.join(players)} · "
-            f"{count} message{'s' if count != 1 else ''}.")
+    ran = f"{minutes} minute{'s' if minutes != 1 else ''}"
+    head = (f"Session ended after {ran}." if paused_after is None
+            else f"Session paused after {paused_after:g} minutes of silence ({ran} in all).")
+    text = f"{head} Played: {', '.join(players)} · {count} message{'s' if count != 1 else ''}."
     store.append_log(server, party["name"], now, "session", "bot", text)
     store.delete_session(server, party["name"])
     return text
@@ -93,7 +95,7 @@ def end_session(store, server: str, player: str, now: float) -> str:
         raise BotError(f"There's no session running for {party['name']}.")
     if party["leader"] != player:
         raise BotError("Only the leader can end a session.")
-    return _close(store, server, party, session, now, "Session ended")
+    return _close(store, server, party, session, now)
 
 
 def check_pauses(store, server: str, now: float, pause_minutes: float = 30) -> list[tuple[dict, str]]:
@@ -102,7 +104,6 @@ def check_pauses(store, server: str, now: float, pause_minutes: float = 30) -> l
     for party in store.parties(server):
         session = active_session(store, server, party["name"])
         if session is not None and now - session["last"] >= pause_minutes * 60:
-            text = _close(store, server, party, session, now, f"Session paused after {pause_minutes:g} minutes of "
-                                                              "silence. It ran")
+            text = _close(store, server, party, session, now, paused_after=pause_minutes)
             out.append((party, text))
     return out

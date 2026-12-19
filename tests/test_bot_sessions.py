@@ -90,7 +90,7 @@ def test_pause_after_thirty_minutes(store):
     assert check_pauses(store, "s1", 39 * MIN, pause_minutes=30) == []
     paused = check_pauses(store, "s1", 40 * MIN, pause_minutes=30)
     assert paused[0][0]["name"] == "Lanterns"
-    assert paused[0][1].startswith("Session paused after 30 minutes of silence.")
+    assert paused[0][1] == "Session paused after 30 minutes of silence (40 minutes in all). Played: Kaito, Mei, Mira · 1 message."
     assert active_session(store, "s1", "Lanterns") is None
 
 
