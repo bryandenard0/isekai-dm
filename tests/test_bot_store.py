@@ -148,3 +148,30 @@ def test_world_bible_and_journals(store):
     store.save_journal("s1", "Kaito", {"text": "Kaito arrived.", "sessions": 1})
     assert store.load_journal("s1", "kaito") == {"text": "Kaito arrived.", "sessions": 1}
     assert store.load_journal("s2", "Kaito") is None
+
+
+def test_profiles(store):
+    assert store.load_profile("s1", "Kaito") is None
+    store.save_profile("s1", "Kaito", {"goal": "x"})
+    assert store.load_profile("s1", "  KAITO ") == {"goal": "x"}
+    assert store.load_profile("s2", "Kaito") is None
+    out = store.update_profile("s1", "Mira", lambda p: p.__setitem__("n", p["n"] + 1), default={"n": 0})
+    assert out == {"n": 1} == store.load_profile("s1", "mira")
+
+
+def test_update_profile_is_one_step_across_threads():
+    import threading
+
+    from isekai_dm.bot.store import SqliteStore
+    store = SqliteStore()
+
+    def bump():
+        for _ in range(100):
+            store.update_profile("g", "Kaito", lambda p: p.__setitem__("n", p["n"] + 1), default={"n": 0})
+
+    threads = [threading.Thread(target=bump) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert store.load_profile("g", "kaito") == {"n": 200}

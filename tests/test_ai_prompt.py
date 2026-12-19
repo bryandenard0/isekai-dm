@@ -79,3 +79,14 @@ def test_the_bible_is_a_third_cached_block():
                              "cache_control": {"type": "ephemeral"}}
     assert "cache_control" in req.system[1]
     assert len(_request([], ["Kaito: hi"]).system) == 2          # no bible yet: no third block
+
+
+def test_threads_and_nudges_in_the_turn():
+    kaito = MemberView("Kaito", "Rogue", 1, 10, 10, True, ("A clerk.", "Be remembered.", ""))
+    lines = party_lines([kaito])
+    assert lines == ["Kaito: Rogue 1, HP 10/10", "  Old life: A clerk.", "  Goal: Be remembered."]
+    text = turn_text(lines, ["DM: Fog."], ["Kaito: hi"], spotlight="SPOT", lesson="LESSON")
+    assert text.index("## The party") < text.index("## Spotlight\nSPOT") < \
+        text.index("## Lessons still to learn\nLESSON") < text.index("## The story so far")
+    plain = turn_text(lines, [], ["Kaito: hi"])
+    assert "## Spotlight" not in plain and "## Lessons" not in plain

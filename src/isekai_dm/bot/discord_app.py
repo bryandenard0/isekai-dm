@@ -176,6 +176,12 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def sibling(interaction: discord.Interaction, name: str, of: str) -> None:
         await run(interaction, "sibling", name=name, of=of)
 
+    @character.command(name="story", description="Your character's old life, goal and unfinished thing; give any "
+                                                 "to rewrite it")
+    async def story(interaction: discord.Interaction, backstory: str | None = None, goal: str | None = None,
+                    unfinished: str | None = None) -> None:
+        await run(interaction, "story", backstory=backstory, goal=goal, unfinished=unfinished)
+
     @character.command(name="withdraw", description="Withdraw your sibling claim and take three offers instead")
     async def withdraw(interaction: discord.Interaction) -> None:
         await run(interaction, "withdraw")
@@ -251,6 +257,16 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def journal(interaction: discord.Interaction, name: str | None = None) -> None:
         await run(interaction, "journal", name=name)
 
+    @app_commands.command(name="tips", description="Turn your teaching tips on or off")
+    @app_commands.choices(setting=[app_commands.Choice(name="on", value="on"),
+                                   app_commands.Choice(name="off", value="off")])
+    async def tips(interaction: discord.Interaction, setting: app_commands.Choice[str]) -> None:
+        await run(interaction, "tips", setting=setting.value)
+
+    @app_commands.command(name="lessons", description="What a character has learned so far (yours, or anyone's)")
+    async def lessons(interaction: discord.Interaction, name: str | None = None) -> None:
+        await run(interaction, "lessons", name=name)
+
     lore = app_commands.Group(name="lore", description="The world bible: what play has established", parent=admin)
     kinds = [app_commands.Choice(name=k, value=k) for k in KINDS]
 
@@ -276,7 +292,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, here, status, credits, journal, admin):
+    for cmd in (character, party, session, here, status, credits, journal, tips, lessons, admin):
         tree.add_command(cmd)
     return tree
 

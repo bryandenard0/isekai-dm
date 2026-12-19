@@ -49,7 +49,8 @@ def test_rules_carry_the_content_line():
 def _raw(**kw):
     base = {"summary": "The party found the storehouse.",
             "journals": [{"character": "kaito", "journal": "Kaito fell through a floor and lived."}],
-            "facts": [{"kind": "place", "name": "Lantern Quay", "text": "Foggy storehouses."}]}
+            "facts": [{"kind": "place", "name": "Lantern Quay", "text": "Foggy storehouses."}],
+            "spotlight": []}
     return {**base, **kw}
 
 
@@ -80,3 +81,14 @@ def test_validate_trims_and_filters():
 def test_validate_rejects_bad_shapes(raw):
     with pytest.raises(WrapupError):
         validate(raw, ["Kaito"])
+
+
+def test_spotlight_is_in_the_schema_and_validated():
+    assert WRAPUP_SCHEMA["properties"]["spotlight"] == {"type": "array", "items": {"type": "string"}}
+    assert "spotlight" in WRAPUP_SCHEMA["required"]
+    w = validate(_raw(spotlight=["kaito", "Goro", "KAITO", "Mira"]), ["Kaito", "Mira"])
+    assert w.spotlight == ["Kaito", "Mira"]
+    assert validate(_raw(), ["Kaito"]).spotlight == []
+    with pytest.raises(WrapupError):
+        validate(_raw(spotlight="Kaito"), ["Kaito"])
+    assert "spotlight" in wrapup_rules()

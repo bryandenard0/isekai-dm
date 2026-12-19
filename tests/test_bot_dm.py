@@ -80,15 +80,16 @@ def test_a_check_is_rolled_before_the_narration(srd, world):
     posts = _turn(_dm(srd, world, client))
     assert posts[0] == "The hinges shriek!"
     assert posts[1].startswith("🎲 Kaito · Dexterity save: ") and "vs DC 12." in posts[1]
-    assert posts[2] == "You catch the ledge."
+    assert posts[2].startswith("💡 A saving throw")
+    assert posts[3] == "You catch the ledge."
     second = client.requests[1].messages
     assert [m["role"] for m in second] == ["user", "assistant", "user"]
     assert second[1]["content"][1]["type"] == "tool_use"
     result = second[2]["content"][0]
     assert result["type"] == "tool_result" and result["tool_use_id"] == "t1" and not result["is_error"]
     assert "against DC 12" in result["content"]
-    kinds = [e.kind for e in world.read_log("g", "Lanterns")[-3:]]
-    assert kinds == ["dm", "roll", "dm"]
+    kinds = [e.kind for e in world.read_log("g", "Lanterns")[-4:]]
+    assert kinds == ["dm", "roll", "tip", "dm"]
     assert month_totals(world, "g", NOW)["ai"] == (2, 2)
 
 
@@ -205,7 +206,8 @@ def _wrapup_json(**kw):
             "journals": [{"character": "Kaito", "journal": "Kaito crossed the river."},
                          {"character": "Mira", "journal": "Mira kept watch."}],
             "facts": [{"kind": "person", "name": "The Ferryman", "text": "Silent; likes Kaito."},
-                      {"kind": "place", "name": "Lantern Quay", "text": "Fog and storehouses."}]}
+                      {"kind": "place", "name": "Lantern Quay", "text": "Fog and storehouses."}],
+            "spotlight": []}
     return {**base, **kw}
 
 
@@ -302,3 +304,103 @@ def test_an_opening_after_a_summary_starts_with_previously_on(srd, world):
 def test_a_first_session_has_no_recap(srd, world):
     client = ScriptedClient([text_result("Dawn.", WARM)])
     assert _dm(srd, world, client).opening("g", "Lanterns") == ["Dawn."]
+
+
+# --- Plan 6c: tips and lessons on the DM's rolls -----------------------------------------------
+from isekai_dm.bot.profiles import load_profile, set_tips
+
+DEX_SAVE = {"character": "Kaito", "kind": "save", "ability": "dex", "skill": None, "dc": 12, "reason": "trapdoor"}
+STR_SAVE = {**DEX_SAVE, "ability": "str"}
+LOCKPICK = {"character": "Kaito", "kind": "check", "ability": "dex", "skill": "Sleight of Hand", "dc": 12,
+            "reason": "lock"}
+
+
+def _roll_turn(srd, world, call, at=NOW + 60):
+    client = ScriptedClient([tool_result("", ("t1", call), usage=WARM), text_result("Done.", WARM)])
+    posts = _dm(srd, world, client, at=at).turn("g", "Lanterns", ["Kaito: go"], since=at - 30)
+    return posts, client
+
+
+def test_a_roll_posts_its_tip_and_teaches_the_lesson(srd, world):
+    posts, client = _roll_turn(srd, world, DEX_SAVE)
+    assert posts[0].startswith("🎲 Kaito · Dexterity save")
+    assert posts[1].startswith("💡 A saving throw is Kaito resisting something.") and "+3" in posts[1]
+    assert posts[2] == "Done."
+    assert [e.kind for e in world.read_log("g", "Lanterns")[-3:]] == ["roll", "tip", "dm"]
+    p = load_profile(world, "g", "Kaito")
+    assert p["learned"] == ["saving-throw"] and p["tipped"] == {"save:dex": NOW}
+    posts, client = _roll_turn(srd, world, DEX_SAVE, at=NOW + 120)
+    assert len(posts) == 2 and posts[0].startswith("🎲") and posts[1] == "Done."   # same session: no tip
+    assert "💡" not in client.requests[0].messages[0]["content"]       # tips stay out of the DM's log
+
+
+def test_a_new_session_tips_again(srd, world):
+    _roll_turn(srd, world, DEX_SAVE)
+    end_session(world, "g", "u1", NOW + 200)
+    start_session(world, "g", "u1", NOW + 300)
+    posts, _ = _roll_turn(srd, world, DEX_SAVE, at=NOW + 400)
+    assert posts[1].startswith("💡 A saving throw")
+    assert load_profile(world, "g", "Kaito")["tipped"] == {"save:dex": NOW + 300}
+
+
+def test_tips_off_still_teaches_a_new_rule_once(srd, world):
+    set_tips(world, "g", "Kaito", False)
+    posts, _ = _roll_turn(srd, world, DEX_SAVE)
+    assert posts[1].startswith("💡 A saving throw")          # never made a save before
+    posts, _ = _roll_turn(srd, world, STR_SAVE, at=NOW + 120)
+    assert len(posts) == 2                                     # a save is no longer new
+    posts, _ = _roll_turn(srd, world, LOCKPICK, at=NOW + 180)
+    assert posts[1].startswith("💡 An ability check tests what Kaito can do. Sleight of Hand")
+    assert load_profile(world, "g", "Kaito")["learned"] == ["saving-throw", "ability-check"]
+
+
+def test_a_refused_roll_teaches_nothing(srd, world):
+    posts, _ = _roll_turn(srd, world, {**DEX_SAVE, "character": "Nobody"})
+    assert posts == ["Done."]
+    assert world.load_profile("g", "Kaito") is None
+
+
+# --- Plan 6c: spotlight -------------------------------------------------------------------------
+def _spot(p):
+    return (p["spotlight_sessions"], p["spotlights"])
+
+
+def test_wrapups_count_spotlight_sessions(srd, world):
+    _chat(world)
+    end_session(world, "g", "u1", NOW + 100)
+    _dm(srd, world, ScriptedClient([json_result(_wrapup_json(spotlight=["kaito"]), HELPER)]), at=LATER) \
+        .wrapup("g", "Lanterns")
+    assert _spot(load_profile(world, "g", "Kaito")) == (0, 1)
+    assert _spot(load_profile(world, "g", "Mira")) == (1, 0)
+    assert _spot(load_profile(world, "g", "Goro")) == (0, 0)          # away: didn't play
+    start_session(world, "g", "u1", NOW + 200)
+    _chat(world, start=NOW + 200)
+    end_session(world, "g", "u1", NOW + 300)
+    _dm(srd, world, ScriptedClient([json_result(_wrapup_json(), HELPER)]), at=LATER).wrapup("g", "Lanterns")
+    assert _spot(load_profile(world, "g", "Kaito")) == (1, 1)
+    assert _spot(load_profile(world, "g", "Mira")) == (2, 0)
+
+
+def test_a_skipped_wrapup_counts_nothing(srd, world):
+    _chat(world, n=2)
+    end_session(world, "g", "u1", NOW + 100)
+    _dm(srd, world, ScriptedClient([]), at=LATER).wrapup("g", "Lanterns")
+    assert world.load_profile("g", "Kaito") is None
+
+
+def test_the_turn_carries_threads_and_nudges(srd, world):
+    from isekai_dm.bot.profiles import change_profile
+    client = ScriptedClient([text_result("one", WARM), text_result("two", WARM)])
+    dm = _dm(srd, world, client)
+    _turn(dm)
+    text = client.requests[0].messages[0]["content"]
+    assert "  Goal: Become someone people tell stories about." in text
+    assert "  Unfinished: She left her old crew one short." in text
+    assert "Goro: " in text and "  Goal: Build something here that lasts." in text
+    assert "## Spotlight\nKaito hasn't had a story moment of their own yet." in text     # Goro is away
+    assert "## Lessons still to learn\nKaito hasn't made an ability check yet." in text
+    change_profile(world, "g", "Kaito", lambda p: p.update(spotlights=1, learned=["ability-check", "saving-throw"]))
+    _turn(dm, ["Mira: hi"])
+    text = client.requests[1].messages[0]["content"]
+    assert "## Spotlight\nMira hasn't had" in text and "## Lessons still to learn\nMira hasn't made" in text
+    assert client.requests[0].system == client.requests[1].system

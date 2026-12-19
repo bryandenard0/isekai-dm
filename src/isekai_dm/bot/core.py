@@ -31,6 +31,7 @@ from isekai_dm.bot.batching import Batcher, batch_lines
 from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.dm import DM
+from isekai_dm.bot.lessons import lessons_for
 from isekai_dm.bot.parties import (
     create_party,
     invite,
@@ -43,6 +44,7 @@ from isekai_dm.bot.parties import (
     set_thread,
 )
 from isekai_dm.bot.pregens import take_pregen
+from isekai_dm.bot.profiles import load_profile, set_threads, set_tips
 from isekai_dm.bot.sessions import (
     active_session,
     check_pauses,
@@ -289,6 +291,47 @@ class BotCore:
             if group:
                 lines += [HEADINGS[k], *(f"- {e['name']}: {e['text']}" for e in group)]
         return _replies("\n".join(lines), ephemeral=True)
+
+    def _own_character(self, server, player):
+        ch = self.store.character_of(server, player)
+        if ch is None:
+            raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+        return ch
+
+    def _cmd_tips(self, server, player, setting: str):
+        ch = self._own_character(server, player)
+        on = setting.strip().lower() == "on"
+        set_tips(self.store, server, ch.name, on)
+        return [Reply("💡 Tips are on. The bot explains each roll the first time it comes up in a session." if on
+                      else "💡 Tips are off. You'll still get one tip the first time you meet a rule you've never seen.",
+                      ephemeral=True)]
+
+    def _cmd_lessons(self, server, player, name: str | None = None):
+        if name:
+            found = self.store.character_named(server, name)
+            if found is None:
+                raise BotError(f"There's no character called {name.strip()} on this server.")
+            ch = found[1]
+        else:
+            ch = self._own_character(server, player)
+        learned = set(load_profile(self.store, server, ch.name)["learned"])
+        lines = [f"LESSONS ─ {ch.name}", ""]
+        for x in lessons_for(self.srd, ch):
+            mark = "✅" if x.key in learned else "⬜"
+            lines.append(f"{mark} {x.label}" + ("" if x.teachable or x.key in learned else " · comes with fights"))
+        return _replies("\n".join(lines), ephemeral=True, code=True)
+
+    def _cmd_story(self, server, player, backstory: str | None = None, goal: str | None = None,
+                   unfinished: str | None = None):
+        ch = self._own_character(server, player)
+        out = []
+        if any(v is not None for v in (backstory, goal, unfinished)):
+            set_threads(self.store, server, ch.name, backstory=backstory, goal=goal, unfinished=unfinished)
+            out.append(Reply("🧵 Saved. The DM reads these every turn.", ephemeral=True))
+        p = load_profile(self.store, server, ch.name)
+        threads = "\n\n".join(f"{label}: {p[k] or '(not written yet)'}" for label, k in
+                               (("Old life", "backstory"), ("Goal", "goal"), ("Unfinished", "unfinished")))
+        return out + _replies(f"STORY THREADS ─ {ch.name}\n\n{threads}", ephemeral=True, code=True)
 
     def _cmd_journal(self, server, player, name: str | None = None):
         if name:

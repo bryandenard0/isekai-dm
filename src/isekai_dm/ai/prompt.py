@@ -20,6 +20,7 @@ class MemberView:
     hp: int
     max_hp: int
     present: bool
+    threads: tuple[str, str, str] = ("", "", "")    # old life, goal, unfinished thing (Plan 6c)
 
 
 def system_blocks(rules: str, primer: str, bible: str = "") -> list[dict]:
@@ -37,12 +38,15 @@ def party_lines(members: list[MemberView]) -> list[str]:
     for m in members:
         line = f"{m.name}: {m.class_name} {m.level}, HP {m.hp}/{m.max_hp}"
         out.append(line if m.present else f"{line} (away: not in this session)")
+        out += [f"  {label}: {text}" for label, text in zip(("Old life", "Goal", "Unfinished"), m.threads, strict=True)
+                if text]
     return out
 
 
 def log_lines(entries, names: dict[str, str], limit: int) -> list[str]:
     """The last `limit` party-log entries, oldest first, as the DM should read them."""
     out = []
+    entries = [e for e in entries if e.kind != "tip"]       # teaching tips are for players, not the DM
     for e in entries[-limit:] if limit > 0 else []:
         if e.kind == "chat":
             out.append(f"{names.get(e.author, e.author)}: {e.text}")
@@ -55,8 +59,14 @@ def log_lines(entries, names: dict[str, str], limit: int) -> list[str]:
     return out
 
 
-def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bool = False) -> str:
-    parts = ["## The party", *party, "", "## The story so far", *(log or ["(nothing yet: this is the first scene)"])]
+def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bool = False,
+              spotlight: str | None = None, lesson: str | None = None) -> str:
+    parts = ["## The party", *party]
+    if spotlight:
+        parts += ["", "## Spotlight", spotlight]
+    if lesson:
+        parts += ["", "## Lessons still to learn", lesson]
+    parts += ["", "## The story so far", *(log or ["(nothing yet: this is the first scene)"])]
     if opening:
         parts += ["", ("Open the session with a scene for the characters who are here: where they are, what they "
                       "notice, and something to act on.")]
@@ -67,7 +77,8 @@ def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bo
 
 def build_request(*, model: str, max_tokens: int, effort: str, rules: str, primer: str, tools: list[dict],
                   party: list[str], log: list[str], batch: list[str], opening: bool = False,
-                  bible: str = "") -> DMRequest:
+                  bible: str = "", spotlight: str | None = None, lesson: str | None = None) -> DMRequest:
     return DMRequest(model=model, max_tokens=max_tokens, effort=effort, tools=tools,
                      system=system_blocks(rules, primer, bible),
-                     messages=[{"role": "user", "content": turn_text(party, log, batch, opening=opening)}])
+                     messages=[{"role": "user", "content": turn_text(party, log, batch, opening=opening,
+                                                                            spotlight=spotlight, lesson=lesson)}])

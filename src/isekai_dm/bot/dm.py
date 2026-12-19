@@ -14,7 +14,10 @@ from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
+from isekai_dm.bot.lessons import lesson_nudge
+from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.sessions import active_session
+from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
 
 OVER_CAP_TEXT = "📜 The DM has run out of ink for this month. An admin can raise MONTHLY_AI_CAP_USD."
@@ -72,8 +75,11 @@ class DM:
         chars = {p: self.store.character_of(server, p) for p in party["members"]}
         names = {p: ch.name for p, ch in chars.items() if ch}
         present = set(session["players"])
+        profiles = {p: load_profile(self.store, server, ch.name) for p, ch in chars.items() if ch}
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
-                              p in present) for p, ch in chars.items() if ch]
+                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")))
+                   for p, ch in chars.items() if ch]
+        here_now = [(ch.name, profiles[p]) for p, ch in chars.items() if ch and p in present]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
         # chat from `since` on is the batch itself (or the next one), so it is not repeated as story
         entries = [e for e in self.store.read_log(server, party_name)
@@ -90,7 +96,8 @@ class DM:
                                 tools=[CHECK_TOOL], party=party_lines(members),
                                 log=story, batch=batch,
                                 opening=opening,
-                                bible=bible_text(self.store.entries(server), self.settings.bible_max_chars))
+                                bible=bible_text(self.store.entries(server), self.settings.bible_max_chars),
+                                spotlight=spotlight_nudge(here_now), lesson=lesson_nudge(here_now))
 
         posts: list[str] = []
         if opening and summaries:
@@ -119,9 +126,32 @@ class DM:
                 outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng)
                 if outcome.line:
                     posts += self._post(server, party_name, ["roll"], [outcome.line])
+                if outcome.check is not None:
+                    tip = self._teach(server, outcome, session["started"])
+                    if tip:
+                        posts += self._post(server, party_name, ["tip"], [tip])
                 answers.append(_tool_answer(call["id"], outcome.result, outcome.is_error))
             request.messages = [*request.messages, {"role": "assistant", "content": result.content},
                                 {"role": "user", "content": answers}]
+
+    def _teach(self, server: str, outcome, session_started: float) -> str:
+        """Mark the roll's lesson learned and decide its tip, in one profile write. Tips on: once per kind of roll
+        per session. Tips off: only the first time the character meets the rule at all."""
+        r, ch = outcome.check, outcome.character
+        key, lesson, due = tip_key(r), lesson_of(r), []
+
+        def change(p: dict) -> None:
+            if tips_on(p):
+                due.append(p["tipped"].get(key) != session_started)
+            else:
+                due.append(lesson not in p["learned"])
+            if lesson not in p["learned"]:
+                p["learned"].append(lesson)
+            if due[0]:
+                p["tipped"][key] = session_started
+
+        change_profile(self.store, server, ch.name, change)
+        return check_tip(self.srd, ch, r) if due[0] else ""
 
     # --- the session wrap-up --------------------------------------------------------------------
     def wrapup(self, server: str, party_name: str) -> list[str]:
@@ -168,6 +198,13 @@ class DM:
                 kept = self.store.load_entry(server, name)["name"]
                 self.store.append_log(server, party_name, now, "note", "bot",
                                       f"Another party's account of {kept} was kept.")
+        for name in players:
+            lit = name in done.spotlight
+
+            def count(p: dict, lit: bool = lit) -> None:
+                p["spotlight_sessions"] = 0 if lit else p["spotlight_sessions"] + 1
+                p["spotlights"] += 1 if lit else 0
+            change_profile(self.store, server, name, count)
         self.store.delete_wrapup(server, party_name)
         return [f"📖 Session summary: {done.summary}"]
 
