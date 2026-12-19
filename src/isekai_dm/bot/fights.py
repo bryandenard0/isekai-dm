@@ -9,8 +9,8 @@ import random
 from dataclasses import dataclass, field, replace
 
 from isekai_dm.bot import BotError
-from isekai_dm.combat.board import BoardError, board_from_layout
-from isekai_dm.combat.combatant import from_character, from_monster, sync_to_character
+from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
+from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
@@ -206,3 +206,145 @@ def end_fight(store, server: str, fight: Fight) -> list[str]:
         store.save_character(server, player, ch)
     store.delete_fight(server, fight.party)
     return knocked
+
+
+# --- plans -------------------------------------------------------------------------------------------
+TABLE_TALK = "("
+UNREADABLE = "I couldn't turn that into an action. Try again, or use /move and /attack."
+OFFLINE = "The DM can't read plans right now. Use /move, /attack, /cast and /do."
+
+
+def fighter_of(fight: Fight, player: str) -> Combatant:
+    name = fight.fighters.get(player)
+    if name is None:
+        raise FightError("You're not in this fight.")
+    c = fight.enc.combatants[name]
+    if not c.conscious:
+        raise FightError(f"{c.name} is out of the fight for now.")
+    return c
+
+
+def _target(fight: Fight, text: str | None, *, side: str | None = None) -> str:
+    if not text:
+        raise FightError("That needs a target.")
+    want = text.strip().lower()
+    for cid, c in fight.enc.combatants.items():
+        if want in (cid.lower(), c.name.lower()) and c.id in fight.enc.board.positions:
+            if side is not None and c.side != side:
+                break
+            return cid
+    raise FightError(f"There's no {text} on the board.")
+
+
+def _square(fight: Fight, text: str | None) -> str:
+    try:
+        return str(fight.enc.board.square(str(text or "")))
+    except BoardError as e:
+        raise FightError(str(e)) from e
+
+
+def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
+    """The steps as the engine will take them (targets as ids, squares checked). Raises FightError."""
+    from isekai_dm.ai.fight_ai import MAX_STEPS, STEP_KINDS
+    me = fighter_of(fight, player)
+    ch = me.character
+    if not raw:
+        raise FightError(UNREADABLE)
+    if len(raw) > MAX_STEPS:
+        raise FightError(f"At most {MAX_STEPS} steps a turn.")
+    out = []
+    for step in raw:
+        kind = step.get("kind")
+        if kind not in STEP_KINDS:
+            raise FightError(UNREADABLE)
+        s = {"kind": kind}
+        if kind == "move":
+            s["square"] = _square(fight, step.get("square"))
+        elif kind == "attack":
+            s["target"] = _target(fight, step.get("target"))
+            weapon = step.get("weapon") or ch.weapons[0]
+            found = next((w for w in ch.weapons if w.lower() == weapon.lower()), None)
+            if found is None:
+                raise FightError(f"{me.name} has no {weapon}. Weapons: {', '.join(ch.weapons)}.")
+            s["weapon"] = found
+        elif kind == "cast":
+            spells = [*ch.cantrips, *ch.prepared_spells]
+            spell = next((x for x in spells if x.lower() == str(step.get("spell") or "").lower()), None)
+            if spell is None:
+                raise FightError(f"{me.name} can't cast {step.get('spell')}."
+                                 + (f" Spells: {', '.join(spells)}." if spells else ""))
+            s["spell"] = spell
+            if step.get("target"):
+                s["target"] = _target(fight, step.get("target"))
+            if step.get("square"):
+                s["square"] = _square(fight, step.get("square"))
+            if step.get("aim"):
+                s["aim"] = str(step["aim"])
+        elif kind in ("search", "help"):
+            s["target"] = _target(fight, step.get("target"))
+        out.append(s)
+    return out
+
+
+def plan_text(fight: Fight, steps: list[dict]) -> str:
+    names = fight.names
+    parts = []
+    for s in steps:
+        k = s["kind"]
+        if k == "move":
+            parts.append(f"move to {s['square']}")
+        elif k == "attack":
+            parts.append(f"attack {names[s['target']]} with the {s['weapon']}")
+        elif k == "cast":
+            at = names.get(s.get("target", ""), s.get("square") or s.get("aim") or "")
+            parts.append(f"cast {s['spell']}" + (f" at {at}" if at else ""))
+        elif k in ("search", "help"):
+            parts.append(f"{k} {names[s['target']]}")
+        else:
+            parts.append(k)
+    return ", then ".join(parts)
+
+
+def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
+    """The opportunity-attack warning for the plan's first move, as the board stands now."""
+    enc = fight.enc
+    me = fighter_of(fight, player)
+    kinds = [s["kind"] for s in steps]
+    move = next((i for i, k in enumerate(kinds) if k == "move"), None)
+    if move is None or "disengage" in kinds[:move]:
+        return ""
+    board = enc.board
+    found = shortest_path(board, board.positions[me.id], board.square(steps[move]["square"]),
+                          blocked=enc._enemy_squares(me))
+    if found is None:
+        return ""
+    saved = enc.turns[me.id].disengaged
+    enc.turns[me.id].disengaged = False
+    provoked = enc._provocations(srd, me, board.positions[me.id], found[1])
+    enc.turns[me.id].disengaged = saved
+    if not provoked:
+        return ""
+    names = " and ".join(f"{enc.combatants[cid].name}'s" for _, cid in provoked)
+    return (f"⚠️ Moving out of {names} reach provokes an opportunity attack. Add disengage to your plan to avoid "
+            "it.")
+
+
+def set_plan(store, server: str, fight: Fight, player: str, steps: list[dict]) -> None:
+    """A newer plan replaces the older one until the round plays out."""
+    fight.plans[fight.fighters[player]] = steps
+    save_fight(store, server, fight)
+
+
+def add_step(store, server: str, fight: Fight, player: str, step: dict) -> list[dict]:
+    """A slash command adds one step to the player's plan this round."""
+    name = fight.fighters[player]
+    steps = check_steps(fight, player, [*fight.plans.get(name, []), step])
+    set_plan(store, server, fight, player, steps)
+    return steps
+
+
+def echo(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
+    name = fight.fighters[player]
+    text = f"📝 {name}: {plan_text(fight, steps)}."
+    warn = warning(fight, srd, player, steps)
+    return f"{text}\n{warn}" if warn else text

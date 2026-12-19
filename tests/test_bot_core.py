@@ -625,3 +625,108 @@ def test_no_pregen_or_sibling_claim_while_the_void_is_open(core):
     [r] = core.command("g", "u5", "sibling", name="Mei", of="Kaito")
     assert r.text.startswith("Your White Void is still open")
     assert core.store.character_of("g", "u5") is None
+
+
+# --- Plan 8a: fights ------------------------------------------------------------------------------
+
+FIGHT = {"enemies": [{"monster": "Goblin Warrior", "count": 1, "squares": ["D4"]}], "size": [8, 8],
+         "terrain": [{"kind": "wall", "squares": ["C1", "C2"]}], "party_start": ["A4", "A5"], "light": "bright",
+         "surprise": "none", "reason": "A goblin leaps from the reeds."}
+
+
+def _fight(core, *more):
+    """Lanterns in a session, and the DM's first turn starts a fight; `more` are the scripted replies after it."""
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result, tool_result
+    core.dm.client = ScriptedClient([tool_result("", ("f1", FIGHT, "start_fight"), usage=Usage(10, 5)),
+                                     text_result("Steel flashes.", Usage(10, 5)), *more])
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    return core.tick(["g"])
+
+
+def _steps(*steps):
+    from isekai_dm.ai.client import Usage, json_result
+    full = [{"kind": None, "square": None, "target": None, "weapon": None, "spell": None, "aim": None} | s
+            for s in steps]
+    return json_result({"steps": full}, Usage(10, 5))
+
+
+def test_a_fight_opens_with_the_board_and_the_round_prompt(core):
+    replies = _fight(core)
+    assert replies[0].text.startswith("⚔️ A fight! A goblin leaps from the reeds.")
+    assert replies[1].text == "Steel flashes."
+    prompt = replies[-1]
+    assert prompt.text.startswith("Round 1. Post what you do, in any order") and prompt.text.endswith(":R>.")
+    assert [b.label for b in prompt.buttons] == ["Need more time (+2 min)"]
+    assert prompt.buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    assert core.tick(["g"]) == []                       # the prompt is posted once
+
+
+def test_words_become_a_plan_with_the_warning(core):
+    _fight(core, _steps({"kind": "move", "square": "B4"}, {"kind": "attack", "target": "goblin warrior 1"}))
+    from isekai_dm.bot.fights import load_fight, save_fight
+    fight = load_fight(core.store, "g", "Lanterns")
+    fight.enc.board.positions["Kaito"] = fight.enc.board.square("C4")   # next to the goblin
+    save_fight(core.store, "g", fight)
+    assert core.message("g", "u1", "t9", "I back off to B4 and stab the goblin") == []
+    [r] = core.tick(["g"])
+    assert r.channel == "t9"
+    assert r.text.startswith("📝 Kaito: move to B4, then attack Goblin Warrior 1 with the Katana.\n⚠️ Moving out of "
+                             "Goblin Warrior 1's reach provokes an opportunity attack.")
+    request = core.dm.client.requests[-1]
+    assert request.output_schema is not None and "I back off to B4" in request.messages[0]["content"]
+    assert load_fight(core.store, "g", "Lanterns").plans["Kaito"][0] == {"kind": "move", "square": "B4"}
+
+
+def test_a_newer_message_replaces_the_plan_and_table_talk_is_ignored(core):
+    _fight(core, _steps({"kind": "dodge"}), _steps({"kind": "dash"}))
+    from isekai_dm.bot.fights import load_fight
+    core.message("g", "u1", "t9", "I dodge")
+    core.tick(["g"])
+    core.message("g", "u1", "t9", "(brb, pizza)")
+    core.message("g", "u1", "t9", "no wait, I dash")
+    [r] = core.tick(["g"])
+    assert r.text == "📝 Kaito: dash."
+    assert load_fight(core.store, "g", "Lanterns").plans["Kaito"] == [{"kind": "dash"}]
+    assert [e.text for e in core.store.read_log("g", "Lanterns") if e.kind == "chat"][-1] == "(brb, pizza)"
+
+
+def test_a_plan_with_a_target_not_on_the_board(core):
+    _fight(core, _steps({"kind": "attack", "target": "the dragon"}))
+    core.message("g", "u2", "t9", "I hit the dragon")
+    [r] = core.tick(["g"])
+    assert r.text == "There's no the dragon on the board."
+
+
+def test_commands_add_steps_without_a_call(core):
+    _fight(core)
+    calls = len(core.dm.client.requests)
+    [r] = core.command("g", "u2", "move", square="B5")
+    assert r.text == "📝 Mira: move to B5." and r.channel == "t9"
+    [r] = core.command("g", "u2", "attack", target="Goblin Warrior 1")
+    assert r.text == "📝 Mira: move to B5, then attack Goblin Warrior 1 with the Katana."
+    [r] = core.command("g", "u2", "do", action="dodge")
+    assert r.text.endswith("then dodge.")
+    [r] = core.command("g", "u2", "cast", spell="Fire Bolt", target="Goblin Warrior 1")
+    assert r.ephemeral and r.text == "Mira can't cast Fire Bolt."
+    [r] = core.command("g", "u2", "move", square="Z9")
+    assert r.ephemeral
+    assert len(core.dm.client.requests) == calls
+    [r] = core.command("g", "u2", "board")
+    assert r.ephemeral and r.text.startswith("```")
+
+
+def test_outside_a_fight_the_commands_refuse(core):
+    _party(core)
+    [r] = core.command("g", "u1", "move", square="B5")
+    assert r.ephemeral and r.text == "You're not in a fight."
+
+
+def test_offline_words_get_the_command_hint(core):
+    from isekai_dm.ai.client import OfflineClient
+    _fight(core)
+    core.dm.client = OfflineClient()
+    core.message("g", "u1", "t9", "I attack")
+    [r] = core.tick(["g"])
+    assert r.text == "The DM can't read plans right now. Use /move, /attack, /cast and /do."

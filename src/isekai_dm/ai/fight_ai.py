@@ -41,3 +41,39 @@ FIGHT_TOOL = {
 
 FIGHT_STARTED = ("The fight has started; the board and initiative are posted. Describe the moment it breaks out in a "
                  "sentence or two and stop: the players act next, and the engine plays the enemies.")
+
+
+# --- reading a player's plan ---------------------------------------------------------------------
+STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help")
+MAX_STEPS = 4
+ACTION_MAX_TOKENS = 400
+_NULLABLE = {"type": ["string", "null"]}
+ACTION_SCHEMA = {
+    "type": "object",
+    "properties": {"steps": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"kind": {"type": "string", "enum": list(STEP_KINDS)}, "square": _NULLABLE, "target": _NULLABLE,
+                       "weapon": _NULLABLE, "spell": _NULLABLE, "aim": _NULLABLE},
+        "required": ["kind", "square", "target", "weapon", "spell", "aim"], "additionalProperties": False}}},
+    "required": ["steps"],
+    "additionalProperties": False,
+}
+ACTION_RULES = """You turn one player's message in a D&D fight into the steps the rules engine will run, in order.
+Only what the player said they do this turn; never add steps they didn't ask for, and never decide outcomes.
+Kinds: move (square: where to), attack (target: a name from the board's list; weapon: one of the character's, or
+null for the first), cast (spell: one the character has; target and/or square; aim: a direction for a cone or line,
+else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: the ally helped).
+Squares are a column letter and a row number, like E5. At most 4 steps. If the message isn't an action in the fight,
+return no steps."""
+
+
+def action_request(*, model: str, name: str, text: str, square: str, board: str, weapons: list[str],
+                   spells: list[str], others: list[str]):
+    from isekai_dm.ai.client import DMRequest
+    content = "\n".join([
+        f"## {name}", f"Square: {square}", f"Weapons: {', '.join(weapons) or 'none'}",
+        f"Spells: {', '.join(spells) or 'none'}", "", "## Everyone else on the board", *others, "",
+        "## The board", board, "", "## What the player wrote", text])
+    return DMRequest(model=model, max_tokens=ACTION_MAX_TOKENS, effort="low", tools=[],
+                     system=[{"type": "text", "text": ACTION_RULES}],
+                     messages=[{"role": "user", "content": content}], output_schema=ACTION_SCHEMA)

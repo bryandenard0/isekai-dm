@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from isekai_dm.ai.client import AnthropicClient, DMClient, DMClientError, OfflineClient
+from isekai_dm.ai.fight_ai import action_request
 from isekai_dm.ai.pricing import check_model
 from isekai_dm.ai.primer import dm_rules, load_primer
 from isekai_dm.ai.void_ai import (
@@ -43,6 +44,21 @@ from isekai_dm.bot.batching import Batcher, batch_lines
 from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.dm import DM
+from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
+from isekai_dm.bot.fights import (
+    TABLE_TALK,
+    UNREADABLE,
+    FightError,
+    add_step,
+    board_text,
+    check_steps,
+    echo,
+    fighter_of,
+    load_fight,
+    round_prompt,
+    save_fight,
+    set_plan,
+)
 from isekai_dm.bot.lessons import lessons_for
 from isekai_dm.bot.parties import (
     create_party,
@@ -163,6 +179,7 @@ class Turn:
     wrapup: bool = False
     void: str | None = None      # a White Void turn for this player: questions (lines) and the draft
     draft: bool = False
+    plan: str | None = None      # a fight: read this player's message (lines) into a plan
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -182,6 +199,7 @@ class BotCore:
         self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
         self._openings: list[Turn] = []                  # sessions started since the last tick
+        self._plans: list[Turn] = []                     # fighters' messages waiting to be read into plans
         check_model(settings.dm_model)                   # an unpriced model is a startup error
         self.dm = DM(client=client or make_client(settings), srd=srd, store=store, settings=settings,
                      rules=dm_rules(), primer=primer if primer is not None else load_primer(settings.world_primer),
@@ -613,6 +631,8 @@ class BotCore:
         if active_session(self.store, server, party["name"]) is None:
             return []
         now = self.clock()
+        if self.store.load_fight(server, party["name"]) is not None:
+            return self._fight_message(server, player, party, thread_id, text, now)
         record_message(self.store, server, party["name"], player, now)
         self.store.append_log(server, party["name"], now, "chat", player, text)
         self.batcher.add(thread_id, self._name(server, player), text, now)
@@ -643,6 +663,8 @@ class BotCore:
                 turns.append(Turn(server, job["party"], party.get("thread") or "", wrapup=True))
         turns += self._openings
         self._openings = []
+        turns += self._plans
+        self._plans = []
         for server in servers:                       # questions waiting in a White Void
             for c in self.store.creations(server):
                 if not c.get("thread"):
@@ -661,6 +683,8 @@ class BotCore:
         """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
         if turn.void:
             return self._void_turn(turn)
+        if turn.plan:
+            return self._plan_turn(turn)
         if turn.wrapup:
             posts = self.dm.wrapup(turn.server, turn.party)
             if not turn.thread:                      # the party is gone: its records are still written
@@ -669,4 +693,82 @@ class BotCore:
             posts = self.dm.opening(turn.server, turn.party)
         else:
             posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)
-        return [r for text in posts for r in _replies(text, channel=turn.thread)]
+        out = [r for text in posts for r in _replies(text, channel=turn.thread)]
+        return out + self._round_prompt(turn.server, turn.party, turn.thread)
+
+    # --- fights ----------------------------------------------------------------------------------------
+    def _fight_message(self, server, player, party, thread_id, text, now) -> list[Reply]:
+        """In a fight, a fighter's message is their plan (read on the worker); table talk and others' messages are
+        only logged."""
+        record_message(self.store, server, party["name"], player, now)
+        fight = load_fight(self.store, server, party["name"], now)
+        if fight is None or player not in fight.fighters or text.lstrip().startswith(TABLE_TALK):
+            self.store.append_log(server, party["name"], now, "chat", player, text)
+            return []
+        self.store.append_log(server, party["name"], now, "action", player, text)
+        self._plans.append(Turn(server, party["name"], thread_id, (text,), plan=player))
+        return []
+
+    def _plan_turn(self, turn: Turn) -> list[Reply]:
+        fight = load_fight(self.store, turn.server, turn.party, self.clock())
+        if fight is None or turn.plan not in fight.fighters:
+            return []
+        try:
+            me = fighter_of(fight, turn.plan)
+            ch = me.character
+            board = fight.enc.board
+            others = [f"{c.name} ({'ally' if c.side == me.side else 'enemy'}) at {fight.enc.position(cid)}"
+                      for cid, c in fight.enc.combatants.items() if cid != me.id and cid in board.positions
+                      and not fight.enc._hidden_from(me, c)]
+            request = action_request(model=self.settings.helper_model, name=me.name, text=turn.lines[0],
+                                     square=fight.enc.position(me.id), board=board_text(fight, me.id),
+                                     weapons=list(ch.weapons), spells=[*ch.cantrips, *ch.prepared_spells],
+                                     others=others)
+            result = self.dm.helper(turn.server, request, f"fight plan {turn.party}")
+            if result is None:
+                return _replies(FIGHT_OFFLINE, channel=turn.thread)
+            steps = check_steps(fight, turn.plan, (result.json() or {}).get("steps") or [])
+        except FightError as e:
+            return _replies(str(e), channel=turn.thread)
+        except (DMClientError, ValueError):
+            return _replies(UNREADABLE, channel=turn.thread)
+        set_plan(self.store, turn.server, fight, turn.plan, steps)
+        return _replies(echo(fight, self.srd, turn.plan, steps), channel=turn.thread)
+
+    def _round_prompt(self, server: str, party: str, thread: str) -> list[Reply]:
+        """The round's prompt and its button, once per round."""
+        fight = load_fight(self.store, server, party, self.clock())
+        if fight is None or fight.announced:
+            return []
+        fight.announced = True
+        save_fight(self.store, server, fight)
+        more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
+        return [Reply(round_prompt(fight), channel=thread or fight.thread, buttons=(more,))]
+
+    def _my_fight(self, server: str, player: str):
+        party = party_of(self.store, server, player)
+        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
+        if fight is None or player not in fight.fighters:
+            raise BotError("You're not in a fight.")
+        return fight
+
+    def _add_step(self, server, player, step: dict) -> list[Reply]:
+        fight = self._my_fight(server, player)
+        steps = add_step(self.store, server, fight, player, step)
+        return [Reply(echo(fight, self.srd, player, steps), channel=fight.thread)]
+
+    def _cmd_move(self, server, player, square: str):
+        return self._add_step(server, player, {"kind": "move", "square": square})
+
+    def _cmd_attack(self, server, player, target: str, weapon: str | None = None):
+        return self._add_step(server, player, {"kind": "attack", "target": target, "weapon": weapon})
+
+    def _cmd_cast(self, server, player, spell: str, target: str | None = None, square: str | None = None):
+        return self._add_step(server, player, {"kind": "cast", "spell": spell, "target": target, "square": square})
+
+    def _cmd_do(self, server, player, action: str, target: str | None = None):
+        return self._add_step(server, player, {"kind": action, "target": target})
+
+    def _cmd_board(self, server, player):
+        fight = self._my_fight(server, player)
+        return [Reply(board_text(fight, fight.fighters[player]), ephemeral=True)]
