@@ -385,3 +385,69 @@ def test_character_story_command(core):
     assert "Goal: Find my brother's number." in replies[1].text and replies[1].code
     [r] = core.command("g", "u1", "story", unfinished="word " * 30)
     assert r.text == "Keep the unfinished thing under 25 words."
+
+
+# --- Plan 7: the White Void ------------------------------------------------------------------------
+
+def _void(core, player="u5", thread="v1"):
+    [r] = core.command("g", player, "reincarnate", display="Haru")
+    posts = core.void_thread_created("g", player, thread)
+    return r, posts
+
+
+def _press(core, posts, label, player="u5"):
+    b = next(b for p in posts for b in p.buttons if b.label == label)
+    return core.button("g", player, b.custom_id)
+
+
+def test_reincarnate_opens_a_private_thread(core):
+    r, posts = _void(core)
+    assert r.ephemeral and r.text == "✨ The White Void opens for you."
+    assert r.private_thread == "✨ The White Void · Haru" and r.for_player == "u5"
+    assert all(p.channel == "v1" for p in posts) and len(posts[-1].buttons) == 12
+    assert posts[-1].buttons[0].custom_id == "isekai:void:g:u5:class:Barbarian"
+    assert posts[-1].text.endswith("Ask me anything about this before you choose.")
+    [again] = core.command("g", "u5", "reincarnate", display="Haru")
+    assert again.ephemeral and again.text == "Your White Void is still open: <#v1>."
+
+
+def test_presses_walk_the_steps(core):
+    _r, posts = _void(core)
+    out = _press(core, posts, "Rogue")
+    assert out[0].edit and out[0].text.endswith("✔️ Rogue") and not out[0].buttons
+    assert out[1].text.startswith("Rogue it is. Your class sets your hit points")
+    assert [b.label for b in out[-1].buttons] == ["Acolyte", "Criminal", "Sage", "Soldier"]
+    out = _press(core, out[1:], "Criminal")
+    out = _press(core, out[1:], "Human")
+    assert "Dexterity 15 + 2 → 17 (+3)" in out[-1].text
+    out = _press(core, out[1:], "Use this")
+    skills = out[1:]
+    assert skills[-1].buttons[-1].label == "Done" and skills[-1].buttons[-1].disabled
+    toggled = _press(core, skills, skills[-1].buttons[0].label)
+    assert len(toggled) == 1 and toggled[0].edit and toggled[0].buttons[0].label.startswith("✅ ")
+    assert "Picked: " in toggled[0].text
+
+
+def test_stale_and_foreign_presses(core):
+    _r, posts = _void(core)
+    out = _press(core, posts, "Rogue")
+    [stale] = _press(core, posts, "Bard")
+    assert stale.ephemeral and stale.text == "That choice has passed."
+    [foreign] = _press(core, out[1:], "Sage", player="u6")
+    assert foreign.ephemeral and foreign.text == "This isn't your White Void."
+
+
+def test_a_player_with_a_character_is_refused(core):
+    core.command("g", "u1", "pregen", name="Kaito")
+    [r] = core.command("g", "u1", "reincarnate", display="Kai")
+    assert r.ephemeral and r.text == ("You already play Kaito. One character per player per server. "
+                                      "To start over, use /character retire.")
+
+
+def test_cancel_closes_the_void(core):
+    _void(core)
+    out = core.command("g", "u5", "reincarnate_cancel")
+    assert out[0].ephemeral and out[1].channel == "v1" and out[1].archive
+    assert core.store.load_creation("g", "u5") is None
+    [r] = core.command("g", "u5", "reincarnate_cancel")
+    assert r.text == "You don't have a White Void open. Use /reincarnate."

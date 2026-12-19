@@ -37,6 +37,7 @@ class VoidButton:
     label: str
     value: str
     style: str = "secondary"
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,7 +168,7 @@ def screen(srd: Srd, c: dict) -> Screen:
             ("Skills you're trained in add your proficiency bonus (+2 at level 1). On your Status screen: the ◆ marks "
             "in the skill list."), "", ASK])
         buttons = [VoidButton(("✅ " if s in c["skills"] else "") + names[s], f"toggle:{s}") for s in options]
-        buttons.append(VoidButton("Done", "done", "success"))
+        buttons.append(VoidButton("Done", "done", "success", disabled=len(c["skills"]) != count))
         return Screen(text, tuple(buttons))
     if step == "kit":
         text = "\n".join([f"Your starting kit as a {c['class']}:", "", *(f"• {x}" for x in kit_lines(srd, c['class'])),

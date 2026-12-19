@@ -55,6 +55,10 @@ from isekai_dm.bot.sessions import (
     record_message,
     start_session,
 )
+from isekai_dm.bot.void import VoidOpen, cancel, open_void, press
+from isekai_dm.bot.void import load as load_creation
+from isekai_dm.bot.void import set_thread as set_void_thread
+from isekai_dm.bot.void_text import chosen_text, screen
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
@@ -79,6 +83,7 @@ class Button:
     label: str
     custom_id: str          # isekai:<action>:<server>:<id>
     style: str = "secondary"   # success | danger | secondary
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +98,9 @@ class Reply:
     buttons: tuple[Button, ...] = ()
     edit: bool = False           # replace the message whose button was pressed (and drop its buttons)
     message_id: str | None = None  # with admin: edit this admin-channel message instead of posting
+    private_thread: str | None = None  # create a private thread with this name for `for_player`, then call
+    for_player: str | None = None      # BotCore.void_thread_created
+    archive: bool = False        # with channel: archive the thread after posting
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -201,6 +209,71 @@ class BotCore:
         party = create_party(self.store, server, player, name)
         return [Reply(f"🏮 Party {party['name']} created, led by {self._name(server, player)}. "
                       "Invite others with /party invite.", thread=party["name"])]
+
+    # --- the White Void ------------------------------------------------------------------------
+    def _cmd_reincarnate(self, server, player, display: str = ""):
+        try:
+            open_void(self.store, server, player, self.clock())
+        except VoidOpen as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply("✨ The White Void opens for you.", ephemeral=True,
+                      private_thread=f"✨ The White Void · {display or 'traveler'}"[:100], for_player=player)]
+
+    def void_thread_created(self, server: str, player: str, thread_id: str) -> list[Reply]:
+        """The adapter made the private thread: remember it and post the first step there."""
+        c = set_void_thread(self.store, server, player, thread_id)
+        return self._void_posts(server, player, c)
+
+    def void_abandoned(self, server: str, player: str) -> None:
+        """The adapter couldn't make the thread: close the creation, so /reincarnate can try again."""
+        if load_creation(self.store, server, player) is not None:
+            cancel(self.store, server, player)
+
+    def _cmd_reincarnate_cancel(self, server, player):
+        c = cancel(self.store, server, player)
+        out = [Reply("Your White Void is closed. The Gifts you were offered return to the world.", ephemeral=True)]
+        if c.get("thread"):
+            out.append(Reply("The White Void fades.", channel=c["thread"], archive=True))
+        return out
+
+    def _void_buttons(self, server: str, player: str, c: dict, sc) -> tuple[Button, ...]:
+        return tuple(Button(b.label[:80], f"isekai:void:{server}:{player}:{c['step']}:{b.value}", b.style, b.disabled)
+                     for b in sc.buttons)
+
+    def _void_posts(self, server: str, player: str, c: dict, lead: str = "") -> list[Reply]:
+        """The current step's message(s) in the void thread; buttons ride on the last part."""
+        sc = screen(self.srd, c)
+        text = f"{lead}\n\n{sc.text}" if lead and sc.text else (lead or sc.text)
+        parts = split_message(text)
+        buttons = self._void_buttons(server, player, c, sc)
+        return [Reply(part, channel=c["thread"], buttons=buttons if i == len(parts) - 1 else ())
+                for i, part in enumerate(parts)]
+
+    def _void_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        try:
+            _prefix, _kind, target, owner, step, value = custom_id.split(":", 5)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target != server:
+            return [Reply("That button belongs to another server.", ephemeral=True)]
+        if owner != player:
+            return [Reply("This isn't your White Void.", ephemeral=True)]
+        before = load_creation(self.store, server, player)
+        try:
+            c = press(self.srd, self.store, server, player, step, value, self.rng)
+        except (BotError, GiftError) as e:
+            return [Reply(str(e), ephemeral=True)]
+        if c["step"] == step:                            # a toggle, a swap or a redraft: edit in place
+            sc = screen(self.srd, c)
+            return [Reply(split_message(sc.text)[-1], edit=True, buttons=self._void_buttons(server, player, c, sc))]
+        old = screen(self.srd, before)
+        label = next((b.label for b in old.buttons if b.value == value), value)
+        out = [Reply(f"{split_message(old.text)[-1]}\n\n✔️ {label}", edit=True)]
+        return out + self._void_next(server, player, step, c)
+
+    def _void_next(self, server: str, player: str, step: str, c: dict) -> list[Reply]:
+        """What the goddess says after a step is done."""
+        return self._void_posts(server, player, c, lead=chosen_text(self.srd, step, c))
 
     def thread_created(self, server: str, party_name: str, thread_id: str) -> None:
         set_thread(self.store, server, party_name, thread_id)
@@ -371,8 +444,10 @@ class BotCore:
 
     # --- buttons -----------------------------------------------------------------------------
     def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False) -> list[Reply]:
-        """An Approve or Deny press in the admin channel. Admin rights and the request's state are checked on every
-        press, so a decision is applied once."""
+        """An Approve or Deny press in the admin channel, or a choice in a White Void. Admin rights and the request's
+        state are checked on every press, so a decision is applied once."""
+        if custom_id.startswith("isekai:void:"):
+            return self._void_press(server, player, custom_id)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
