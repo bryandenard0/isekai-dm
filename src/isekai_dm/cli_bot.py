@@ -434,6 +434,109 @@ def story_dry_run(seed: int = DM_SEED) -> None:
     cmd("a1", "admin_spend", "admin spend", admin=True)
 
 
+TEACH_PEOPLE = {"u1": "Kaito", "u2": "Mira"}
+
+
+def _call(character: str, kind: str, ability: str, skill: str | None, dc: int, reason: str) -> dict:
+    return {"character": character, "kind": kind, "ability": ability, "skill": skill, "dc": dc, "reason": reason}
+
+
+def teach_script() -> list[DMResult]:
+    """An evening that teaches: the DM asks for rolls, the engine rolls them and writes the tips."""
+    return [
+        text_result("Dust and old incense. The shrine's floor is a mosaic of cracked tiles, and one of them clicks.",
+                    COLD),
+        tool_result("The tile sinks under your heel, Kaito, and something hisses in the wall.",
+                    ("t1", _call("Kaito", "save", "dex", None, 12, "a dart trap fires"))),
+        text_result("You twist aside; the dart buries itself in the pillar behind you.", WARM),
+        tool_result("Mira, you press an ear to the inner door.",
+                    ("t2", _call("Mira", "check", "wis", "Perception", 12, "listening at the door"))),
+        text_result("Footsteps, light and uneven. Someone small is pacing on the other side.", WARM),
+        tool_result("The floor ahead drops into a gap, and the far ledge is crumbling.",
+                    ("t3", _call("Kaito", "save", "dex", None, 12, "the ledge gives way")),
+                    ("t4", _call("Kaito", "check", "dex", "Acrobatics", 12, "the jump"))),
+        text_result("Kaito lands in a roll and comes up grinning, a shard of tile in one hand.", WARM),
+        json_result({"summary": "Kaito and Mira slipped past a dart trap in an old shrine, heard someone pacing "
+                                "behind its inner door, and crossed a collapsing gap.",
+                     "journals": [{"character": "Kaito", "journal": "Kaito dodged a dart trap and leapt a crumbling "
+                                                                   "gap in a ruined shrine."},
+                                  {"character": "Mira", "journal": "Mira heard someone pacing behind the shrine's "
+                                                                  "inner door."}],
+                     "facts": [], "spotlight": ["Kaito"]}, HELPER),
+        text_result("The inner door stands open this morning. On the threshold: a child's sandal.", WARM),
+    ]
+
+
+def teach_dry_run(seed: int = DM_SEED) -> None:
+    """Teaching: tips on the DM's rolls, /tips, /lessons, /character story, and the next evening's nudges."""
+    clock = DemoClock()
+    clock.now = DM_START
+    client = ScriptedClient(teach_script())
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=client)
+
+    def show(replies: list[Reply], who: str | None = None) -> None:
+        for r in replies:
+            head = "   [#Lanterns thread] " if r.channel else "   "
+            for i, line in enumerate(r.text.split("\n")):
+                print(f"{head if i == 0 else '   '}{line}")
+            if r.thread:
+                core.thread_created(SERVER, r.thread, THREAD)
+            if r.ephemeral and who:
+                print(f"   (only {who} sees this)")
+
+    def cmd(player: str, command: str, label: str, **args) -> None:
+        who = TEACH_PEOPLE[player]
+        print(f"{who}: /{label}")
+        show(core.command(SERVER, player, command, **args), who)
+
+    def say(player: str, text: str) -> None:
+        clock.now += 2
+        print(f"{TEACH_PEOPLE[player]} in #Lanterns thread: {text}")
+        show(core.message(SERVER, player, THREAD, text))
+
+    def wait(seconds: float = 5) -> None:
+        clock.now += seconds
+        show(core.tick([SERVER]))
+
+    print("=== An evening that teaches ===")
+    for player, name in TEACH_PEOPLE.items():
+        core.command(SERVER, player, "pregen", name=name)
+    print("(Kaito and Mira have taken ready-made characters.)")
+    cmd("u1", "party_create", "party create Lanterns", name="Lanterns")
+    core.command(SERVER, "u1", "party_invite", invitee="u2")
+    core.command(SERVER, "u2", "party_join", name="Lanterns")
+    core.command(SERVER, "u2", "here")
+    cmd("u1", "session_start", "session start")
+    wait(1)
+    say("u1", "I step onto the mosaic, carefully.")
+    wait()
+    say("u2", "I listen at the inner door.")
+    wait()
+    say("u1", "I jump the gap!")
+    wait()
+    print()
+    print("=== Tips, lessons and story threads ===")
+    cmd("u2", "tips", "tips off", setting="off")
+    cmd("u1", "lessons", "lessons")
+    cmd("u1", "story", "character story")
+    cmd("u1", "story", "character story goal:Find out who rang the shrine bell the night I arrived.",
+        goal="Find out who rang the shrine bell the night I arrived.")
+    print()
+    print("=== The session ends; the wrap-up says who had the spotlight ===")
+    clock.now += 20 * 60
+    cmd("u1", "session_end", "session end")
+    wait(1)
+    print()
+    print("=== The next evening ===")
+    clock.now += 24 * 3600
+    core.command(SERVER, "u2", "here")
+    cmd("u1", "session_start", "session start")
+    wait(1)
+    print()
+    print("=== What the DM read for that opening (the party, its threads and the nudges) ===")
+    print(client.requests[-1].messages[0]["content"].split("\n\n## The story so far")[0])
+
+
 class _Recording:
     def __init__(self, inner) -> None:
         self.inner, self.results = inner, []

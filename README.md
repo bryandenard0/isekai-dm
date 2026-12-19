@@ -59,6 +59,17 @@ When a session ends (with `/session end` or a pause), a small helper model (`HEL
 
 Sessions with fewer than 3 messages are not summarized, and none are when the month's AI budget is spent. A failed wrap-up is retried up to 3 times. `isekai-dm bot --dry-run story` shows two parties, the record, journals, admin lore and "Previously on…" offline.
 
+### Teaching
+
+The bot teaches by playing. The rules engine writes every tip, so a tip can't teach a rule wrong.
+
+- **Tips on rolls.** When the DM asks for a check or a save, the engine posts the roll and then a 💡 tip built from that roll's own numbers, pointing at the sheet. With tips on, each kind of roll gets a tip once per session. `/tips off` keeps only the first tip for a rule a player has never met.
+- **Lessons.** `/lessons` shows each character's checklist: checks, saves, attacks and AC, initiative, damage, rests, class features and spellcasting. Checks and saves can be taught in Discord today; the rest come with fights. The DM's turn carries one nudge toward a lesson someone present still needs.
+- **Spotlight.** Each session's wrap-up names who had a story moment of their own, and the DM is nudged toward whoever present has gone longest without one.
+- **Character threads.** Each character's old life, goal and unfinished thing go to the DM every turn. The ready-made characters come with their own; `/character story` shows and rewrites them.
+
+`isekai-dm bot --dry-run teach` shows all of it offline.
+
 ## Attribution
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.

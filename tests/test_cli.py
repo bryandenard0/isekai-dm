@@ -205,3 +205,23 @@ def test_story_dry_run_is_reproducible(capsys):
         assert needle in first, needle
     assert first.index("📖 Session summary: Rin") < first.index("📖 Session summary: Kaito")   # Embers finish first
     assert first.index("📜 Previously on…") < first.index("Morning on Lantern Quay")
+
+
+def test_teach_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "teach"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "teach"])
+    assert capsys.readouterr().out == out
+    steps = ["🎲 Kaito · Dexterity save", "💡 A saving throw is Kaito resisting something.",
+             "🎲 Mira · Perception (Wisdom) check", "because Mira is trained in Perception",
+             "🎲 Kaito · Dexterity save", "🎲 Kaito · Acrobatics (Dexterity) check", "💡 An ability check tests what Kaito",
+             "Mira: /tips off", "LESSONS ─ Kaito", "STORY THREADS ─ Kaito", "🧵 Saved.",
+             "📖 Session summary", "## Spotlight\nMira has gone 1 session without a story moment of their own.",
+             "## Lessons still to learn\nMira hasn't made a saving throw yet."]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + 1
+    second_save = out.index("🎲 Kaito · Dexterity save", out.index("🎲 Mira"))
+    assert not out[second_save:].split("\n", 2)[1].strip().startswith("[#Lanterns thread] 💡")
