@@ -1,0 +1,187 @@
+from pathlib import Path
+
+import pytest
+
+from isekai_dm.bot.config import MissingToken, Settings
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_settings_from_env():
+    s = Settings.from_env({"DISCORD_TOKEN": "abc"})
+    assert s.discord_token == "abc"
+    assert (s.batch_seconds, s.batch_max_seconds, s.pause_minutes) == (4, 12, 30)
+    assert s.database_url == "sqlite:///isekai.db" and s.adventures_channel == "adventures"
+    s = Settings.from_env({"BATCH_SECONDS": "2", "DATABASE_URL": "postgresql://x/y", "ADVENTURES_CHANNEL": "quests"})
+    assert s.batch_seconds == 2 and s.database_url == "postgresql://x/y" and s.adventures_channel == "quests"
+
+
+def test_missing_token_message():
+    with pytest.raises(MissingToken, match=r"Set DISCORD_TOKEN \(see .env.example\)."):
+        Settings.from_env({}).require_token()
+
+
+def test_env_example_has_no_values():
+    lines = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("DISCORD_TOKEN=") for line in lines)
+    for line in lines:
+        assert not line.strip() or line.startswith("#") or line.endswith("="), line
+    assert ".env" in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+
+# --- Task 3: ready-made characters --------------------------------------------------------------
+
+def test_pregen_builds_each(srd):
+    from isekai_dm.bot.pregens import PREGENS, build_pregen
+    from isekai_dm.present.status import render_status
+    assert sorted(PREGENS) == ["goro", "kaito", "mei", "mira", "rin", "sora"]
+    for key in PREGENS:
+        ch = build_pregen(srd, key)
+        assert ch.name.lower() == key and ch.level == 1
+        assert "STATUS" in render_status(srd, ch)
+    assert build_pregen(srd, "rin").prepared_spells
+
+
+def test_pregen_takes_a_gift_from_the_pool(srd):
+    import random
+
+    from isekai_dm.bot.pregens import take_pregen
+    from isekai_dm.bot.store import SqliteStore
+    from isekai_dm.gifts.parts import RANKS
+    store = SqliteStore()
+    ch, offers = take_pregen(srd, store, "s1", "u1", "Kaito", random.Random(1))
+    assert len(offers) == 3
+    best = max(offers, key=lambda g: RANKS.index(g.rank))
+    assert ch.gift_id == best.id
+    assert store.character_of("s1", "u1") == ch
+    pool = store.load_pool("s1")
+    assert pool.gift_of("Kaito") == best.id and pool.offers == {}
+
+
+def test_one_character_per_player(srd):
+    import random
+
+    from isekai_dm.bot import BotError
+    from isekai_dm.bot.pregens import take_pregen
+    from isekai_dm.bot.store import SqliteStore
+    store = SqliteStore()
+    take_pregen(srd, store, "s1", "u1", "kaito", random.Random(1))
+    with pytest.raises(BotError, match="already play Kaito"):
+        take_pregen(srd, store, "s1", "u1", "mira", random.Random(2))
+    with pytest.raises(BotError, match="Kaito is already played"):
+        take_pregen(srd, store, "s1", "u2", "Kaito", random.Random(3))
+    with pytest.raises(BotError, match="Choose one of: Goro, Kaito, Mei, Mira, Rin, Sora"):
+        take_pregen(srd, store, "s1", "u2", "Bob", random.Random(3))
+    take_pregen(srd, store, "s2", "u2", "Kaito", random.Random(4))  # another server is another world
+
+
+# --- Task 7: the bot core -------------------------------------------------------------------------
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def core(srd):
+    import random
+
+    from isekai_dm.bot.core import BotCore
+    from isekai_dm.bot.store import SqliteStore
+    clock = Clock()
+    c = BotCore(SqliteStore(), srd, Settings(), clock=clock, rng=random.Random(1))
+    c.clock_ = clock
+    return c
+
+
+def _party(core):
+    """Kaito (u1) leads Lanterns in thread t9, with Mira (u2) joined: a session can start with both here."""
+    core.command("g", "u1", "pregen", name="Kaito")
+    core.command("g", "u2", "pregen", name="Mira")
+    [r] = core.command("g", "u1", "party_create", name="Lanterns")
+    core.thread_created("g", "Lanterns", "t9")
+    core.command("g", "u1", "party_invite", invitee="u2")
+    core.command("g", "u2", "party_join", name="Lanterns")
+    return r
+
+
+def test_party_create_asks_for_a_thread(core):
+    r = _party(core)
+    assert r.thread == "Lanterns" and "Party Lanterns created" in r.text
+    assert core.store.load_party("g", "Lanterns")["thread"] == "t9"
+
+
+def test_status_is_private_and_fenced(core):
+    core.command("g", "u1", "pregen", name="Kaito")
+    [r] = core.command("g", "u1", "status")
+    assert r.ephemeral and r.code and "STATUS ─ Kaito" in r.text and "🌀" in r.text
+    [r] = core.command("g", "u7", "status")
+    assert r.ephemeral and "/character pregen" in r.text
+
+
+def test_refusals_are_private(core):
+    [r] = core.command("g", "u1", "party_join", name="Nowhere")
+    assert r.ephemeral and "no party called Nowhere" in r.text
+
+
+def test_the_bot_stays_quiet(core):
+    _party(core)
+    assert core.message("g", "u1", "elsewhere", "hello?") == []
+    assert core.message("g", "u1", "t9", "anyone?") == []         # no session yet
+    core.clock_.now = 100.0
+    assert core.tick(["g"]) == []
+    assert core.store.read_log("g", "Lanterns") == []
+
+
+def test_a_burst_gets_one_reply_and_everything_is_logged(core):
+    _party(core)
+    core.command("g", "u2", "here")
+    [r] = core.command("g", "u1", "session_start")
+    assert "Session started for Lanterns with Kaito, Mira" in r.text and not r.ephemeral
+    for i, (who, text) in enumerate((("u1", "I open the door"), ("u2", "I follow"), ("u1", "quietly"))):
+        core.clock_.now = float(i)
+        assert core.message("g", who, "t9", text) == []
+    assert [e.text for e in core.store.read_log("g", "Lanterns") if e.kind == "chat"] == [
+        "I open the door", "I follow", "quietly"]
+    core.clock_.now = 5.9
+    assert core.tick(["g"]) == []
+    core.clock_.now = 6.0
+    [r] = core.tick(["g"])
+    assert r.channel == "t9" and r.text.startswith("🎲 The DM takes in what Kaito and Mira said")
+    assert core.store.read_log("g", "Lanterns")[-1].kind == "dm"
+    [r] = core.command("g", "u1", "session_end")
+    assert r.text.startswith("🌙 Session ended")
+    assert core.message("g", "u1", "t9", "hello?") == []
+
+
+def test_silence_pauses_the_session_in_its_thread(core):
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    core.message("g", "u1", "t9", "brb")
+    core.clock_.now = 30 * 60.0
+    out = core.tick(["g"])
+    assert out[-1].channel == "t9" and "paused after 30 minutes" in out[-1].text
+
+
+def test_credits(core):
+    [r] = core.command("g", "u1", "credits")
+    assert "System Reference Document 5.2.1" in r.text and "CC BY 3.0" in r.text and "5e-database" in r.text
+
+
+def test_long_replies_split_on_line_breaks():
+    from isekai_dm.bot.core import split_message
+    text = "\n".join(f"line {i:03d} " + "x" * 40 for i in range(50))     # 50 lines of 49 chars: 2,499
+    parts = split_message(text)
+    assert len(parts) == 2 and all(len(p) <= 2000 for p in parts)
+    assert "\n".join(parts) == text
+    fenced = split_message(text, code=True)
+    assert all(p.startswith("```\n") and p.endswith("\n```") and len(p) <= 2000 for p in fenced)
+
+
+def test_credits_match_the_readme():
+    from isekai_dm.bot.core import SRD_ATTRIBUTION
+    assert SRD_ATTRIBUTION in (ROOT / "README.md").read_text(encoding="utf-8")

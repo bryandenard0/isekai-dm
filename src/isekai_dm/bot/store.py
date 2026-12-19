@@ -1,0 +1,161 @@
+"""Storage for the bot: characters, parties, sessions, the party log and the Gift pool, scoped by server.
+
+One schema in portable SQL, two drivers: SqliteStore (tests and Docker-less local runs) and PostgresStore
+(production). Records are JSON documents; every query names a server, so servers never see each other's data."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+
+from isekai_dm.gifts.pool import GiftPool
+from isekai_dm.rules.character import Character
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS characters (
+    server TEXT NOT NULL, name_key TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, alive INTEGER NOT NULL,
+    PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS parties (
+    server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS sessions (
+    server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
+CREATE TABLE IF NOT EXISTS party_log (
+    id {serial}, server TEXT NOT NULL, party_key TEXT NOT NULL, at DOUBLE PRECISION NOT NULL,
+    kind TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gift_pools (server TEXT PRIMARY KEY, data TEXT NOT NULL);
+"""
+TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools")
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    at: float
+    kind: str      # "chat" | "dm" | "session" | ...
+    author: str
+    text: str
+
+
+def _key(name: str) -> str:
+    return name.strip().lower()
+
+
+class SqlStore:
+    """The shared queries. Subclasses set `_ph` (the placeholder) and provide `_conn`."""
+    _ph = "?"
+    _serial = "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+    def _sql(self, sql: str) -> str:
+        return sql.replace("?", self._ph)
+
+    def _exec(self, sql: str, args: tuple = ()) -> list[tuple]:
+        cur = self._conn.cursor()
+        cur.execute(self._sql(sql), args)
+        rows = cur.fetchall() if cur.description else []
+        self._conn.commit()
+        return rows
+
+    def _init_schema(self) -> None:
+        for statement in SCHEMA.format(serial=self._serial).split(";"):
+            if statement.strip():
+                self._exec(statement)
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def wipe(self) -> None:
+        """Empty every table (test databases only)."""
+        for table in TABLES:
+            self._exec(f"DELETE FROM {table}")
+
+    # --- characters -----------------------------------------------------------------
+    def save_character(self, server: str, player: str, ch: Character) -> None:
+        self._exec("INSERT INTO characters (server, name_key, player, data, alive) VALUES (?, ?, ?, ?, 1) "
+                   "ON CONFLICT (server, name_key) DO UPDATE SET player = excluded.player, data = excluded.data, "
+                   "alive = excluded.alive", (server, _key(ch.name), player, json.dumps(ch.to_dict())))
+
+    def character_of(self, server: str, player: str) -> Character | None:
+        """The player's living character on this server."""
+        rows = self._exec("SELECT data FROM characters WHERE server = ? AND player = ? AND alive = 1", (server, player))
+        return Character.from_dict(json.loads(rows[0][0])) if rows else None
+
+    def character_named(self, server: str, name: str) -> tuple[str, Character] | None:
+        rows = self._exec("SELECT player, data FROM characters WHERE server = ? AND name_key = ? AND alive = 1",
+                          (server, _key(name)))
+        return (rows[0][0], Character.from_dict(json.loads(rows[0][1]))) if rows else None
+
+    def mark_dead(self, server: str, player: str) -> None:
+        self._exec("UPDATE characters SET alive = 0 WHERE server = ? AND player = ?", (server, player))
+
+    # --- parties and sessions ---------------------------------------------------------
+    def save_party(self, server: str, party: dict) -> None:
+        self._exec("INSERT INTO parties (server, name_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, name_key) DO UPDATE SET data = excluded.data",
+                   (server, _key(party["name"]), json.dumps(party)))
+
+    def load_party(self, server: str, name: str) -> dict | None:
+        rows = self._exec("SELECT data FROM parties WHERE server = ? AND name_key = ?", (server, _key(name)))
+        return json.loads(rows[0][0]) if rows else None
+
+    def parties(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM parties WHERE server = ? ORDER BY name_key", (server,))
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_party(self, server: str, name: str) -> None:
+        self._exec("DELETE FROM parties WHERE server = ? AND name_key = ?", (server, _key(name)))
+
+    def save_session(self, server: str, party: str, data: dict) -> None:
+        self._exec("INSERT INTO sessions (server, party_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, party_key) DO UPDATE SET data = excluded.data",
+                   (server, _key(party), json.dumps(data)))
+
+    def load_session(self, server: str, party: str) -> dict | None:
+        rows = self._exec("SELECT data FROM sessions WHERE server = ? AND party_key = ?", (server, _key(party)))
+        return json.loads(rows[0][0]) if rows else None
+
+    def delete_session(self, server: str, party: str) -> None:
+        self._exec("DELETE FROM sessions WHERE server = ? AND party_key = ?", (server, _key(party)))
+
+    # --- the party log -------------------------------------------------------------------
+    def append_log(self, server: str, party: str, at: float, kind: str, author: str, text: str) -> None:
+        self._exec("INSERT INTO party_log (server, party_key, at, kind, author, text) VALUES (?, ?, ?, ?, ?, ?)",
+                   (server, _key(party), at, kind, author, text))
+
+    def read_log(self, server: str, party: str, since: float | None = None) -> list[LogEntry]:
+        rows = self._exec("SELECT at, kind, author, text FROM party_log WHERE server = ? AND party_key = ? "
+                          "AND at >= ? ORDER BY at, id", (server, _key(party), -1.0 if since is None else since))
+        return [LogEntry(float(a), k, au, t) for a, k, au, t in rows]
+
+    # --- the Gift pool ----------------------------------------------------------------------
+    def load_pool(self, server: str) -> GiftPool:
+        rows = self._exec("SELECT data FROM gift_pools WHERE server = ?", (server,))
+        return GiftPool.from_dict(json.loads(rows[0][0])) if rows else GiftPool()
+
+    def save_pool(self, server: str, pool: GiftPool) -> None:
+        self._exec("INSERT INTO gift_pools (server, data) VALUES (?, ?) "
+                   "ON CONFLICT (server) DO UPDATE SET data = excluded.data", (server, json.dumps(pool.to_dict())))
+
+
+class SqliteStore(SqlStore):
+    def __init__(self, path: str = ":memory:") -> None:
+        self._conn = sqlite3.connect(path)
+        self._init_schema()
+
+
+class PostgresStore(SqlStore):
+    _ph = "%s"
+    _serial = "BIGSERIAL PRIMARY KEY"
+
+    def __init__(self, url: str) -> None:
+        import psycopg  # the bot extra; imported only here
+
+        self._conn = psycopg.connect(url)
+        self._init_schema()
+
+
+def open_store(database_url: str) -> SqlStore:
+    """sqlite:///path (or sqlite:///:memory:) or postgresql://... ."""
+    if database_url.startswith("sqlite:///"):
+        return SqliteStore(database_url.removeprefix("sqlite:///"))
+    if database_url.startswith(("postgresql://", "postgres://")):
+        return PostgresStore(database_url)
+    raise ValueError(f"DATABASE_URL must start with sqlite:/// or postgresql://, not '{database_url}'.")

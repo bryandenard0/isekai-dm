@@ -14,6 +14,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
+bot = ["discord.py>=2.4", "psycopg[binary]>=3.2"]
 
 [project.scripts]
 isekai-dm = "isekai_dm.cli:main"

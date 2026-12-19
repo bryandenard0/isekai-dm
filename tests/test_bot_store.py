@@ -1,0 +1,92 @@
+"""Store contract tests: always against SQLite, and against Postgres when ISEKAI_TEST_DATABASE_URL is set."""
+import os
+from dataclasses import replace
+
+import pytest
+
+from isekai_dm.bot.store import PostgresStore, SqliteStore, open_store
+from isekai_dm.gifts.library import find
+
+PG_URL = os.environ.get("ISEKAI_TEST_DATABASE_URL")
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def store(request):
+    if request.param == "sqlite":
+        s = SqliteStore(":memory:")
+    else:
+        if not PG_URL:
+            pytest.skip("Set ISEKAI_TEST_DATABASE_URL to run the Postgres contract tests.")
+        s = PostgresStore(PG_URL)
+        s.wipe()
+    yield s
+    s.close()
+
+
+def test_characters(store, kaito, mira):
+    assert store.character_of("s1", "u1") is None
+    store.save_character("s1", "u1", kaito)
+    assert store.character_of("s1", "u1") == kaito
+    assert store.character_named("s1", "kaito") == ("u1", kaito)
+    gifted = replace(kaito, gift_id=find("Ember Veins").id, current_hp=3)
+    store.save_character("s1", "u1", gifted)
+    assert store.character_of("s1", "u1") == gifted
+    store.mark_dead("s1", "u1")
+    assert store.character_of("s1", "u1") is None
+    assert store.character_named("s1", "Kaito") is None
+    store.save_character("s1", "u1", mira)
+    assert store.character_of("s1", "u1") == mira
+
+
+def test_parties_and_sessions(store):
+    store.save_party("s1", {"name": "Lanterns", "leader": "u1", "members": ["u1"]})
+    store.save_party("s1", {"name": "Ravens", "leader": "u2", "members": ["u2"]})
+    assert store.load_party("s1", "lanterns")["leader"] == "u1"
+    store.save_party("s1", {"name": "Lanterns", "leader": "u3", "members": ["u3"]})
+    assert store.load_party("s1", "Lanterns")["leader"] == "u3"
+    assert [p["name"] for p in store.parties("s1")] == ["Lanterns", "Ravens"]
+    store.delete_party("s1", "Ravens")
+    assert store.load_party("s1", "Ravens") is None
+    assert store.load_session("s1", "Lanterns") is None
+    store.save_session("s1", "Lanterns", {"started": 10.0})
+    assert store.load_session("s1", "Lanterns") == {"started": 10.0}
+    store.delete_session("s1", "Lanterns")
+    assert store.load_session("s1", "Lanterns") is None
+
+
+def test_party_log(store):
+    for i, text in enumerate(("hello", "we go north", "a goblin!")):
+        store.append_log("s1", "Lanterns", 100.0 + i, "chat", f"u{i}", text)
+    entries = store.read_log("s1", "Lanterns")
+    assert [e.text for e in entries] == ["hello", "we go north", "a goblin!"]
+    assert [e.text for e in store.read_log("s1", "Lanterns", since=101.0)] == ["we go north", "a goblin!"]
+    assert entries[0].kind == "chat" and entries[0].author == "u0" and entries[0].at == 100.0
+
+
+def test_gift_pool(store):
+    pool = store.load_pool("s1")
+    assert pool.to_dict()["holders"] == {}
+    pool.holders[find("Ember Veins").id] = ["Kaito"]
+    store.save_pool("s1", pool)
+    assert store.load_pool("s1").gift_of("Kaito") == find("Ember Veins").id
+
+
+def test_servers_are_isolated(store, kaito):
+    store.save_character("s1", "u1", kaito)
+    store.save_party("s1", {"name": "Lanterns", "leader": "u1", "members": ["u1"]})
+    store.append_log("s1", "Lanterns", 1.0, "chat", "u1", "hi")
+    pool = store.load_pool("s1")
+    pool.disable(find("Ember Veins").id)
+    store.save_pool("s1", pool)
+    assert store.character_of("s2", "u1") is None and store.character_named("s2", "Kaito") is None
+    assert store.load_party("s2", "Lanterns") is None and store.parties("s2") == []
+    assert store.read_log("s2", "Lanterns") == []
+    assert store.load_pool("s2").disabled == set()
+
+
+def test_open_store(tmp_path):
+    s = open_store(f"sqlite:///{tmp_path / 'x.db'}")
+    assert isinstance(s, SqliteStore)
+    s.close()
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        open_store("mysql://nope")

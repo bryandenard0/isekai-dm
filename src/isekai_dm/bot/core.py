@@ -1,0 +1,207 @@
+"""The bot's handlers, with no Discord in them: commands and messages come in as plain values and go out as Replies.
+
+The bot only speaks in party threads during an active session, plus replies to slash commands. Every handled message
+is in the store before any reply goes out."""
+from __future__ import annotations
+
+import random
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+
+from isekai_dm.bot import BotError
+from isekai_dm.bot.batching import Batcher, placeholder_reply
+from isekai_dm.bot.config import Settings
+from isekai_dm.bot.parties import (
+    create_party,
+    invite,
+    join,
+    leave,
+    member_names,
+    party_by_thread,
+    party_of,
+    roster_lines,
+    set_thread,
+)
+from isekai_dm.bot.pregens import take_pregen
+from isekai_dm.bot.sessions import (
+    active_session,
+    check_pauses,
+    end_session,
+    here,
+    present_count,
+    quorum_needed,
+    record_message,
+    start_session,
+)
+from isekai_dm.gifts.parts import RANK_WORDS
+from isekai_dm.present.status import render_status
+from isekai_dm.srd import Srd
+
+LIMIT = 2000   # Discord's limit for one message
+
+SRD_ATTRIBUTION = (
+    'This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, '
+    "available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 "
+    "International License, available at https://creativecommons.org/licenses/by/4.0/legalcode."
+)
+CREDITS = f"""📜 Credits
+{SRD_ATTRIBUTION}
+Rules data in machine-readable form comes from 5e-bits/5e-database (MIT License).
+Item icons from game-icons.net, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
+🌀 Gifts are this world's house rules, not standard D&D."""
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    ephemeral: bool = False      # only the player who asked sees it
+    code: bool = False           # already fenced, if so
+    thread: str | None = None    # create a party thread with this name, then call BotCore.thread_created
+    channel: str | None = None   # post into this thread (unprompted posts: batch replies and pauses)
+
+
+def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
+    """Split on line breaks so every part fits in one Discord message; code parts are fenced one by one."""
+    room = limit - (len("```\n\n```") if code else 0)
+    parts: list[str] = []
+    current = ""
+    for line in text.split("\n"):
+        while len(line) > room:                       # a single line too long for one message
+            if current:
+                parts.append(current)
+                current = ""
+            parts.append(line[:room])
+            line = line[room:]
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > room and current:
+            parts.append(current)
+            current = line
+        else:
+            current = candidate
+    parts.append(current)
+    return [f"```\n{p}\n```" for p in parts] if code else parts
+
+
+def _replies(text: str, **kw) -> list[Reply]:
+    return [Reply(part, **kw) for part in split_message(text, code=kw.get("code", False))]
+
+
+class BotCore:
+    def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
+                 rng: random.Random | None = None) -> None:
+        self.store, self.srd, self.settings, self.clock = store, srd, settings, clock
+        self.rng = rng or random.Random()
+        self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
+        self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
+
+    # --- slash commands ------------------------------------------------------------------
+    def command(self, server: str, player: str, command: str, /, **args) -> list[Reply]:
+        handler = getattr(self, f"_cmd_{command}", None)
+        if handler is None:
+            raise ValueError(f"Unknown command {command}")
+        try:
+            return handler(server, player, **args)
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+
+    def _name(self, server: str, player: str) -> str:
+        ch = self.store.character_of(server, player)
+        return ch.name if ch else f"<@{player}>"
+
+    def _cmd_pregen(self, server, player, name: str):
+        ch, offers = take_pregen(self.srd, self.store, server, player, name, self.rng)
+        offered = ", ".join(f"{g.name} (Rank {g.rank})" for g in offers)
+        g = next(o for o in offers if o.id == ch.gift_id)
+        return _replies(f"✨ {ch.name} wakes in this world. The goddess offered: {offered}.\n"
+                        f"🌀 {ch.name} takes {g.name}, Rank {g.rank} ({RANK_WORDS[g.rank]}). See it with /status.")
+
+    def _cmd_status(self, server, player):
+        ch = self.store.character_of(server, player)
+        if ch is None:
+            raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+        return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
+
+    def _cmd_party_create(self, server, player, name: str):
+        party = create_party(self.store, server, player, name)
+        return [Reply(f"🏮 Party {party['name']} created, led by {self._name(server, player)}. "
+                      "Invite others with /party invite.", thread=party["name"])]
+
+    def thread_created(self, server: str, party_name: str, thread_id: str) -> None:
+        set_thread(self.store, server, party_name, thread_id)
+
+    def _cmd_party_invite(self, server, player, invitee: str):
+        party = invite(self.store, server, player, invitee)
+        return _replies(f"✉️ {self._name(server, player)} invites <@{invitee}> to {party['name']}. "
+                        f"Accept with /party join {party['name']}.")
+
+    def _cmd_party_join(self, server, player, name: str):
+        party = join(self.store, server, player, name)
+        return _replies(f"🏮 {self._name(server, player)} joins {party['name']}.")
+
+    def _cmd_party_leave(self, server, player):
+        _party, note = leave(self.store, server, player)
+        return _replies(note)
+
+    def _cmd_party_roster(self, server, player):
+        party = party_of(self.store, server, player)
+        if party is None:
+            raise BotError("You're not in a party.")
+        return _replies("\n".join(roster_lines(self.store, server, party)))
+
+    def _cmd_here(self, server, player):
+        party = here(self.store, server, player, self.clock())
+        n = len(party["members"])
+        return _replies(f"🙋 {self._name(server, player)} is here ({present_count(self.store, server, party, self.clock())}"
+                        f" of {n}; a session needs {quorum_needed(n)}).")
+
+    def _cmd_session_start(self, server, player):
+        session = start_session(self.store, server, player, self.clock())
+        party = party_of(self.store, server, player)
+        names = ", ".join(member_names(self.store, server, {"members": session["players"]}))
+        return _replies(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread. "
+                        "(The \"Previously on…\" recap arrives with the AI DM in Plan 6.)")
+
+    def _cmd_session_end(self, server, player):
+        text = end_session(self.store, server, player, self.clock())
+        party = party_of(self.store, server, player)
+        if party.get("thread"):
+            self.batcher.drop(party["thread"])
+        return _replies(f"🌙 {text}")
+
+    def _cmd_credits(self, server, player):
+        return _replies(CREDITS)
+
+    # --- party chat --------------------------------------------------------------------------
+    def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:
+        """A message in a channel the bot can read. Saved and batched in a party thread with a session; else ignored.
+        Never answers directly: the batch reply comes from tick()."""
+        party = party_by_thread(self.store, server, thread_id)
+        if party is None or player not in party["members"]:
+            return []
+        if active_session(self.store, server, party["name"]) is None:
+            return []
+        now = self.clock()
+        record_message(self.store, server, party["name"], player, now)
+        self.store.append_log(server, party["name"], now, "chat", player, text)
+        self.batcher.add(thread_id, self._name(server, player), text, now)
+        self._where[thread_id] = (server, party["name"])
+        return []
+
+    def tick(self, servers: Iterable[str]) -> list[Reply]:
+        """Run on a timer: answer every batch that is due, then pause sessions that went silent."""
+        now = self.clock()
+        out: list[Reply] = []
+        for batch in self.batcher.due(now):
+            server, party_name = self._where.pop(batch.thread)
+            if active_session(self.store, server, party_name) is None:
+                continue
+            text = placeholder_reply(batch)
+            self.store.append_log(server, party_name, now, "dm", "bot", text)
+            out += _replies(text, channel=batch.thread)
+        for server in servers:
+            for party, text in check_pauses(self.store, server, now, self.settings.pause_minutes):
+                if party.get("thread"):
+                    self.batcher.drop(party["thread"])
+                    out += _replies(f"🌙 {text}", channel=party["thread"])
+        return out

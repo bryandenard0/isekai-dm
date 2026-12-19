@@ -1,4 +1,4 @@
-"""Command-line demos of the rules core: `isekai-dm demo`, `fight`, `spells` and `classes --party 1|2|3|4`, `board` and `gifts`."""
+"""Command-line demos of the rules core: `isekai-dm demo`, `fight`, `spells` and `classes --party 1|2|3|4`, `board`, `gifts` and `bot`."""
 from __future__ import annotations
 
 import argparse
@@ -592,6 +592,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="demo (default): offers, Status screen and a fight. build: regenerate the library.")
     gifts.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable demo.")
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
+    bot = sub.add_parser("bot", help="Run the Discord bot (needs DISCORD_TOKEN), or --dry-run a scripted session.")
+    bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
     args = parser.parse_args(argv)
     if args.command == "demo":
         _demo(args.seed)
@@ -618,6 +620,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "gifts":
         from isekai_dm.cli_gifts import GIFTS_SEED, gifts_demo
         gifts_demo(GIFTS_SEED if args.seed is None else args.seed)
+    elif args.command == "bot" and args.dry_run:
+        from isekai_dm.cli_bot import dry_run
+        dry_run()
+    elif args.command == "bot":
+        from isekai_dm.cli_bot import run_bot
+        return run_bot()
     elif args.command == "classes":
         if args.party == 4:
             from isekai_dm.cli_wild import PARTY_4_SEED, classes_wild

@@ -1,0 +1,25 @@
+# Local development: the bot and Postgres, as on the server (Plan 9). Fill .env first (see .env.example).
+services:
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://isekai:isekai@db:5432/isekai
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: isekai
+      POSTGRES_PASSWORD: isekai   # local only; production reads its password from SSM (Plan 9)
+      POSTGRES_DB: isekai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isekai"]
+      interval: 5s
+      retries: 10
+volumes:
+  pgdata:

@@ -141,3 +141,22 @@ def test_gifts_demo_is_reproducible(capsys):
     fight = first.split("Roll for Initiative")[1]
     assert "🌀 " in fight and "Drawback" in fight
     assert "party wins" in first or "knocked out" in first
+
+
+def test_bot_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run"]) == 0
+    first = capsys.readouterr().out
+    main(["bot", "--dry-run"])
+    assert capsys.readouterr().out == first
+    for needle in ("Party Lanterns created", "2 of 4 here; a session needs 3", "🎲 The DM takes in what",
+                   "Session ended", "paused after 30 minutes", "STATUS ─ Kaito", "only Kaito sees this"):
+        assert needle in first, needle
+    shown = first.split("=== The party log")[0]
+    assert shown.count("[#Lanterns thread] 🎲 The DM takes in what") == 3     # three bursts, one reply each
+
+
+def test_bot_without_token(capsys, monkeypatch, tmp_path):
+    monkeypatch.delenv("DISCORD_TOKEN", raising=False)
+    monkeypatch.chdir(tmp_path)                             # no .env here
+    assert main(["bot"]) == 2
+    assert "Set DISCORD_TOKEN (see .env.example)." in capsys.readouterr().err
