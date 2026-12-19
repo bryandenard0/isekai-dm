@@ -1,0 +1,126 @@
+"""Area spells on the battle board: they pick their own targets (Plan 3c, Tasks 3-4)."""
+import re
+from dataclasses import replace
+
+import pytest
+from helpers import board_fight, fight
+
+import isekai_dm.combat.encounter as encounter_module
+from isekai_dm.combat.teaching import TIPS
+from isekai_dm.rules.spellcasting import SpellError, slots_left
+
+GOBS = [("goblin-warrior", "goblin-1"), ("goblin-warrior", "goblin-2"), ("goblin-warrior", "goblin-3")]
+PREPARED = ("magic-missile", "burning-hands", "sleep", "thunderwave", "shatter", "acid-splash")
+
+
+@pytest.fixture
+def rin_areas(wizard3):
+    return replace(wizard3, prepared_spells=PREPARED)
+
+
+def lay(g1="D4", g2="E5", g3="H4", terrain=None, party=("B4",)):
+    return {"size": [12, 8], "party_start": list(party), "terrain": terrain or {},
+            "positions": {"goblin-1": g1, "goblin-2": g2, "goblin-3": g3}}
+
+
+def slots(srd, c):
+    return slots_left(srd, c.character)
+
+
+def test_burning_hands_catches_the_cone(srd, rin_areas):
+    enc, rin, gobs = board_fight(srd, rin_areas, [3, 3, 3, 2, 2], lay(), monsters=GOBS)
+    r = enc.cast(srd, "burning-hands", aim="E")
+    assert [o.target_id for o in r.outcomes] == ["goblin-1", "goblin-2"]
+    assert "🔥 Burning Hands: a 15-foot Cone east from Rin catches Goblin Warrior and Goblin Warrior." in r.notes
+    assert "💡 " + TIPS["area"] in r.notes
+    assert gobs[2].hp == gobs[2].max_hp
+    assert slots(srd, rin)[1] == 3
+
+
+def test_area_hits_allies_too(srd, rin_areas, sora):
+    enc, _, _ = board_fight(srd, rin_areas, [3, 3, 3, 2, 2, 2], lay(party=("B4", "C4")),
+                                 allies=(sora,), monsters=GOBS)
+    r = enc.cast(srd, "burning-hands", aim="E")
+    assert "Sora" in [o.target_id for o in r.outcomes]
+    assert enc.combatants["Sora"].hp < enc.combatants["Sora"].max_hp
+
+
+def test_wall_shields_from_area(srd, rin_areas):
+    terrain = {"wall": ["D3", "D4", "D5"]}
+    enc, _rin, gobs = board_fight(srd, rin_areas, [3, 3, 3, 2], lay(g1="C4", g2="E4", terrain=terrain),
+                                 monsters=GOBS)
+    r = enc.cast(srd, "burning-hands", aim="E")
+    assert [o.target_id for o in r.outcomes] == ["goblin-1"]
+    assert any(re.fullmatch(r"Goblin Warrior is shielded from the Cone by the wall at D[345]\.", n) for n in r.notes)
+    assert gobs[1].hp == gobs[1].max_hp
+
+
+def test_sphere_at_point_range(srd, rin_areas, monkeypatch):
+    real = encounter_module.spell_profile
+    monkeypatch.setattr(encounter_module, "spell_profile",
+                        lambda s, name: replace(real(s, name), range_ft=20) if "shatter" in name else real(s, name))
+    enc, rin, _ = board_fight(srd, rin_areas, [], lay(), monsters=GOBS)
+    with pytest.raises(SpellError, match=r"^H4 is 30 ft away, out of Shatter's range \(20 ft\)\.$"):
+        enc.cast(srd, "shatter", at="H4")
+    assert slots(srd, rin)[2] == 2 and enc.turns["Rin"].action
+
+
+def test_sphere_needs_a_clear_line(srd, rin_areas):
+    enc, rin, _ = board_fight(srd, rin_areas, [], lay(g1="C4", terrain={"wall": ["D3", "D4", "D5"]}),
+                                 monsters=GOBS)
+    with pytest.raises(SpellError, match="^There's no clear line from Rin to E4.$"):
+        enc.cast(srd, "shatter", at="E4")
+    assert slots(srd, rin)[2] == 2 and enc.turns["Rin"].action
+
+
+def test_area_needs_aim_or_at(srd, rin_areas):
+    enc, rin, _ = board_fight(srd, rin_areas, [], lay(), monsters=GOBS)
+    with pytest.raises(SpellError, match=r"Burning Hands fills a 15-foot Cone from Rin: aim it with aim= "
+                                         r"\(N, NE, E, SE, S, SW, W, NW\)\."):
+        enc.cast(srd, "burning-hands")
+    with pytest.raises(SpellError, match=r"Shatter fills a 10-foot-radius Sphere: place it with at= "
+                                         r"\(a square within 60 ft\)\."):
+        enc.cast(srd, "shatter")
+    with pytest.raises(SpellError, match="aim with one of"):
+        enc.cast(srd, "burning-hands", aim="up")
+    assert slots(srd, rin)[1] == 4 and enc.turns["Rin"].action
+
+
+def test_area_refuses_targets(srd, rin_areas):
+    enc, rin, _ = board_fight(srd, rin_areas, [], lay(), monsters=GOBS)
+    with pytest.raises(SpellError, match="Burning Hands catches everyone in its Cone; aim it and leave out targets."):
+        enc.cast(srd, "burning-hands", targets=["goblin-1"], aim="E")
+    assert slots(srd, rin)[1] == 4
+
+
+def test_of_choice_filters(srd, rin_areas):
+    enc, rin, _gobs = board_fight(srd, rin_areas, [2], lay(g1="E4", g2="E5"), monsters=GOBS)
+    with pytest.raises(SpellError, match="^Goblin Warrior isn't in the Sphere.$"):
+        enc.cast(srd, "sleep", targets=["goblin-3"], at="E4")
+    assert slots(srd, rin)[1] == 4
+    r = enc.cast(srd, "sleep", targets=["goblin-1"], at="E4")
+    assert [o.target_id for o in r.outcomes] == ["goblin-1"]
+
+
+def test_catches_no_one_still_spends(srd, rin_areas):
+    enc, rin, _ = board_fight(srd, rin_areas, [], lay(party=("A4",)), monsters=GOBS)
+    r = enc.cast(srd, "burning-hands", aim="W")
+    assert r.outcomes == () and "Burning Hands catches no one." in r.notes
+    assert slots(srd, rin)[1] == 3
+
+
+def test_off_board_unchanged(srd, rin_areas):
+    enc, _rin, _gobs = fight(srd, rin_areas, [3, 3, 3, 2, 2])
+    r = enc.cast(srd, "burning-hands", targets=["goblin-1", "goblin-2"])
+    assert [o.target_id for o in r.outcomes] == ["goblin-1", "goblin-2"]
+    enc2, _, _ = fight(srd, rin_areas, [])
+    with pytest.raises(SpellError, match=r"^at= and aim= need a battle board\.$"):
+        enc2.cast(srd, "burning-hands", targets=["goblin-1"], aim="E")
+
+
+def test_thunderwave_pushes_on_fail(srd, rin_areas):
+    enc, _rin, _gobs = board_fight(srd, rin_areas, [4, 4, 2], lay(g1="C4", g2="J1", g3="J8"), monsters=GOBS)
+    r = enc.cast(srd, "thunderwave", aim="E")
+    assert [o.target_id for o in r.outcomes] == ["goblin-1"]
+    assert str(enc.board.positions["goblin-1"]) == "E4"
+    assert any(n.startswith("Goblin Warrior is pushed to E4.") for n in r.outcomes[0].notes)

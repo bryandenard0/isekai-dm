@@ -42,7 +42,8 @@ def test_touch_needs_5_ft(srd, cleric1, barbarian3):
 def test_self_spells_not_range_checked(srd, wizard3, monkeypatch):
     enc, _, _ = board_fight(srd, wizard3, [1, 1, 1, 10, 10], lay())
     monkeypatch.setattr(enc.board, "distance", lambda a, b: 50)
-    assert enc.cast(srd, "Burning Hands", targets=["goblin-1"]).outcomes
+    # Plan 3c: on a board a Self area is aimed, and the area picks the targets
+    assert [o.target_id for o in enc.cast(srd, "Burning Hands", aim="S").outcomes] == ["goblin-1"]
 
 
 def test_spell_attack_threatened(srd, wizard3):

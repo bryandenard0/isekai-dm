@@ -20,6 +20,11 @@ TIPS: dict[str, str] = {
                   "through fog.",
     "torch": "A torch lights 20 feet brightly and 20 more dimly. Anyone carrying one is easy to see; drop it to "
              "slip away.",
+    "area": "Area spells hit everyone in their shape, friend or foe. A wall between the spell's point of origin and "
+            "a creature shields it, and partial cover adds to Dexterity saves.",
+    "magical-darkness": "Magical Darkness blocks darkvision too, and ordinary light like torches can't brighten it.",
+    "fog": "Fog is heavily obscured: no one can see into it, darkvision or not, so creatures inside can hide.",
+    "range": "Class features reach only so far. Check the distance on the board before you spend your turn.",
 }
 
 
