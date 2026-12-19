@@ -1,0 +1,123 @@
+"""An enemy's turn, played by the engine: pick the nearest foe it can see, close in, attack. Simple and readable on
+purpose: every move and roll goes through the same Encounter calls a player's turn does."""
+from __future__ import annotations
+
+from isekai_dm.combat import ActionError
+from isekai_dm.combat.board import Square, shortest_path, step_cost
+from isekai_dm.combat.movement import RANGE_RE, reach_of
+from isekai_dm.combat.sight import can_see
+from isekai_dm.present.combat_explain import explain_attack_line, explain_damage
+from isekai_dm.srd import Srd
+
+
+def attack_text(enc, a) -> list[str]:
+    """The lines for one attack, as the engine reports it."""
+    if a.target_id is None:
+        return list(a.notes)
+    attacker, target = enc.combatants[a.attacker_id], enc.combatants[a.target_id]
+    lines = [f"⚔️ {attacker.name} attacks {target.name} with {a.name}.",
+             explain_attack_line(a, {cid: c.name for cid, c in enc.combatants.items()}, target.ac)]
+    if a.damage:
+        lines.append(explain_damage(a.damage, target.name, kind=target.kind))
+    return lines
+
+
+def _actions(srd: Srd, monster) -> tuple[list[str], list[tuple[str, int, int]]]:
+    """(melee action names, ranged (name, normal range, long range)) from the monster's stat block."""
+    melee, ranged = [], []
+    for a in srd.monster(monster.monster_index).get("actions", []):
+        if "attack_bonus" not in a:
+            continue
+        desc = a.get("desc", "")
+        if "Melee" in desc:
+            melee.append(a["name"])
+        elif "Ranged" in desc:
+            m = RANGE_RE.search(desc)
+            if m:
+                ranged.append((a["name"], int(m.group(1)), int(m.group(2) or m.group(1))))
+    return melee, ranged
+
+
+def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
+    """Walk as far as this turn's movement allows toward the cheapest of `goal_squares`."""
+    board = enc.board
+    blocked = enc._enemy_squares(me)
+    best = None
+    for goal in goal_squares:
+        if board.terrain_at(goal) == "wall" or (board.occupant(goal) not in (None, me.id)):
+            continue
+        found = shortest_path(board, board.positions[me.id], goal, blocked=blocked)
+        if found and (best is None or found[0] < best[0]):
+            best = found
+    if best is None:
+        return []
+    budget, stop = enc.turns[me.id].movement, None
+    for sq in best[1]:
+        budget -= step_cost(board, sq)
+        if budget < 0:
+            break
+        if board.occupant(sq) is None:
+            stop = sq
+    if stop is None:
+        return []
+    try:
+        result = enc.move(srd, str(stop), confirm=True)
+    except ActionError:
+        return []
+    lines = list(result.notes)
+    for a in result.attacks:
+        lines += attack_text(enc, a)
+    return lines
+
+
+def _in_reach(enc, me, target, reach: int) -> bool:
+    return enc.board.distance_between(me.id, target.id) <= reach
+
+
+def enemy_turn(enc, srd: Srd) -> list[str]:
+    """The current (enemy) combatant's turn: target, move, attack. Returns the engine's lines."""
+    me = enc.actor
+    if not me.conscious:
+        return []
+    board = enc.board
+    foes = [c for c in enc.combatants.values()
+            if c.side != me.side and c.conscious and c.id in board.positions and can_see(enc, srd, me.id, c.id)]
+    if not foes:
+        known = list(enc.known.get(me.side, {}).values())
+        lines = _approach(enc, srd, me, [sq for s in known for sq in _squares_near(board, s, 5)])
+        if not lines:
+            enc.dodge()
+            lines = [f"🛡️ {me.name} can't find anyone and takes the Dodge action."]
+        return lines
+    target = min(foes, key=lambda c: (board.distance_between(me.id, c.id), c.hp, c.name))
+    melee, ranged = _actions(srd, me)
+    reach = reach_of(srd, me)
+    dist = board.distance_between(me.id, target.id)
+    lines: list[str] = []
+    if melee and dist <= reach:
+        return lines + attack_text(enc, enc.attack(srd, target.id, melee[0]))
+    if ranged and dist <= ranged[0][2]:
+        return lines + attack_text(enc, enc.attack(srd, target.id, ranged[0][0]))
+    near = [sq for sq in _squares_near(board, board.positions[target.id], reach if melee else ranged[0][1])]
+    lines += _approach(enc, srd, me, near)
+    if not me.conscious:
+        return lines
+    target_alive = target.conscious and target.id in board.positions
+    if melee and target_alive and _in_reach(enc, me, target, reach):
+        lines += attack_text(enc, enc.attack(srd, target.id, melee[0]))
+    elif ranged and target_alive and board.distance_between(me.id, target.id) <= ranged[0][2]:
+        lines += attack_text(enc, enc.attack(srd, target.id, ranged[0][0]))
+    elif not lines:
+        enc.dodge()
+        lines.append(f"🛡️ {me.name} takes the Dodge action.")
+    return lines
+
+
+def _squares_near(board, center: Square, feet: int) -> list[Square]:
+    out = []
+    for col in range(board.width):
+        for row in range(board.height):
+            sq = Square(col, row)
+            if sq != center and board.distance(sq, center) <= feet:
+                out.append(sq)
+    return out
