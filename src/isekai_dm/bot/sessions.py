@@ -1,0 +1,108 @@
+"""Sessions: a leader starts one when at least 60% of the party is here (rounded up); /session end or 30 minutes of
+silence ends it, with a summary entry in the party log. Times are seconds from an injected clock."""
+from __future__ import annotations
+
+from isekai_dm.bot import BotError
+from isekai_dm.bot.parties import member_names, party_of
+
+HERE_WINDOW = 10 * 60.0     # a /here (or /session start) counts for 10 minutes
+
+
+def quorum_needed(members: int) -> int:
+    """ceil(0.6 * n), in integers: 1 of 1, 2 of 2, 2 of 3, 3 of 4, 3 of 5, 4 of 6, 5 of 7, 5 of 8."""
+    return (3 * members + 4) // 5
+
+
+def active_session(store, server: str, party_name: str) -> dict | None:
+    return store.load_session(server, party_name)
+
+
+def _member_party(store, server: str, player: str) -> dict:
+    party = party_of(store, server, player)
+    if party is None:
+        raise BotError("You're not in a party. Make one with /party create, or ask a leader for an invite.")
+    return party
+
+
+def here(store, server: str, player: str, now: float) -> dict:
+    """Say you're here, for the quorum. Counts for 10 minutes."""
+    party = _member_party(store, server, player)
+    party.setdefault("here", {})[player] = now
+    store.save_party(server, party)
+    return party
+
+
+def _present(party: dict, now: float) -> list[str]:
+    marks = party.get("here", {})
+    return [p for p in party["members"] if p in marks and now - marks[p] <= HERE_WINDOW]
+
+
+def present_count(store, server: str, party: dict, now: float) -> int:
+    return len(_present(party, now))
+
+
+def _names(store, server: str, players: list[str]) -> str:
+    return ", ".join(member_names(store, server, {"members": players}))
+
+
+def start_session(store, server: str, player: str, now: float) -> dict:
+    party = _member_party(store, server, player)
+    if party["leader"] != player:
+        raise BotError("Only the leader can start a session.")
+    if active_session(store, server, party["name"]) is not None:
+        raise BotError(f"A session is already running for {party['name']}.")
+    party = here(store, server, player, now)
+    present, n = _present(party, now), len(party["members"])
+    need = quorum_needed(n)
+    if len(present) < need:
+        raise BotError(f"{len(present)} of {n} here; a session needs {need}. Others can type /here.")
+    session = {"started": now, "last": now, "players": present, "messages": 0}
+    store.save_session(server, party["name"], session)
+    store.append_log(server, party["name"], now, "session", "bot", f"Session started with {_names(store, server, present)}.")
+    return session
+
+
+def record_message(store, server: str, party_name: str, player: str, now: float) -> dict:
+    """Count a message in the active session: it keeps the session awake and adds late arrivals to the players."""
+    session = active_session(store, server, party_name)
+    if session is None:
+        raise BotError("There's no session running.")
+    session["last"] = now
+    session["messages"] += 1
+    if player not in session["players"]:
+        session["players"].append(player)
+    store.save_session(server, party_name, session)
+    return session
+
+
+def _close(store, server: str, party: dict, session: dict, now: float, opening: str) -> str:
+    players = sorted(member_names(store, server, {"members": session["players"]}))
+    minutes = round((now - session["started"]) / 60)
+    count = session["messages"]
+    text = (f"{opening} after {minutes} minute{'s' if minutes != 1 else ''}. Played: {', '.join(players)} · "
+            f"{count} message{'s' if count != 1 else ''}.")
+    store.append_log(server, party["name"], now, "session", "bot", text)
+    store.delete_session(server, party["name"])
+    return text
+
+
+def end_session(store, server: str, player: str, now: float) -> str:
+    party = _member_party(store, server, player)
+    session = active_session(store, server, party["name"])
+    if session is None:
+        raise BotError(f"There's no session running for {party['name']}.")
+    if party["leader"] != player:
+        raise BotError("Only the leader can end a session.")
+    return _close(store, server, party, session, now, "Session ended")
+
+
+def check_pauses(store, server: str, now: float, pause_minutes: float = 30) -> list[tuple[dict, str]]:
+    """End every session on this server that has been silent for pause_minutes."""
+    out = []
+    for party in store.parties(server):
+        session = active_session(store, server, party["name"])
+        if session is not None and now - session["last"] >= pause_minutes * 60:
+            text = _close(store, server, party, session, now, f"Session paused after {pause_minutes:g} minutes of "
+                                                              "silence. It ran")
+            out.append((party, text))
+    return out
