@@ -21,13 +21,32 @@ def make_intents() -> discord.Intents:
     return intents
 
 
+def has_admin_role(member, settings: Settings) -> bool:
+    """Admin rights belong to a Discord role, so co-admins can be added later."""
+    return any(role.name == settings.admin_role for role in getattr(member, "roles", ()))
+
+
+STYLES = {"success": discord.ButtonStyle.success, "danger": discord.ButtonStyle.danger,
+          "secondary": discord.ButtonStyle.secondary}
+
+
+def make_view(buttons) -> discord.ui.View | None:
+    if not buttons:
+        return None
+    view = discord.ui.View(timeout=None)      # persistent: presses are routed by ClaimButton's template
+    for b in buttons:
+        view.add_item(discord.ui.Button(label=b.label, custom_id=b.custom_id, style=STYLES[b.style]))
+    return view
+
+
 async def send_replies(interaction, replies: list[Reply]) -> None:
     """The first reply answers the slash command; the rest follow up."""
     for r in replies:
+        extra = {"view": make_view(r.buttons)} if r.buttons else {}
         if not interaction.response.is_done():
-            await interaction.response.send_message(r.text, ephemeral=r.ephemeral)
+            await interaction.response.send_message(r.text, ephemeral=r.ephemeral, **extra)
         else:
-            await interaction.followup.send(r.text, ephemeral=r.ephemeral)
+            await interaction.followup.send(r.text, ephemeral=r.ephemeral, **extra)
 
 
 async def post_replies(client, replies: list[Reply]) -> None:
@@ -39,11 +58,60 @@ async def post_replies(client, replies: list[Reply]) -> None:
         await channel.send(r.text)
 
 
+def admin_channel(guild, settings: Settings):
+    return discord.utils.get(guild.text_channels, name=settings.admin_channel)
+
+
+async def post_admin(core: BotCore, guild, r: Reply) -> None:
+    """Post a request into the admin channel (and remember its message), or edit one posted before."""
+    channel = admin_channel(guild, core.settings)
+    if channel is None:
+        log.warning("No #%s channel on server %s; an admin message was dropped.", core.settings.admin_channel, guild.id)
+        return
+    if r.message_id:
+        message = await channel.fetch_message(int(r.message_id))
+        await message.edit(content=r.text, view=None)
+        return
+    message = await channel.send(r.text, view=make_view(r.buttons))
+    if r.buttons:
+        core.request_posted(str(guild.id), r.buttons[0].custom_id.split(":")[3], str(message.id))
+
+
+async def send_dm(client, player: str, text: str) -> None:
+    user = client.get_user(int(player)) or await client.fetch_user(int(player))
+    await user.send(text)
+
+
+async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
+    """Route each Reply: a DM, the admin channel, an edit of the pressed message, a party thread, or the answer."""
+    answer = []
+    for r in replies:
+        if r.dm:
+            await send_dm(interaction.client, r.dm, r.text)
+        elif r.admin:
+            await post_admin(core, interaction.guild, r)
+        elif r.edit:
+            if not interaction.response.is_done():
+                await interaction.response.edit_message(content=r.text, view=None)
+            else:
+                await interaction.message.edit(content=r.text, view=None)
+        elif r.channel:
+            await post_replies(interaction.client, [r])
+        else:
+            answer.append(r)
+    await send_replies(interaction, answer)
+
+
 async def run_command(core: BotCore, interaction, command: str, settings: Settings | None = None, **args) -> None:
     settings = settings or core.settings
     server, player = str(interaction.guild_id), str(interaction.user.id)
-    replies = core.command(server, player, command, **args)
-    await send_replies(interaction, replies)
+    if command == "sibling" and admin_channel(interaction.guild, settings) is None:
+        await interaction.response.send_message(
+            f"The goddess can't reach the admins: ask the server owner to create #{settings.admin_channel}.",
+            ephemeral=True)
+        return
+    replies = core.command(server, player, command, is_admin=has_admin_role(interaction.user, settings), **args)
+    await apply_replies(core, interaction, replies)
     for r in replies:
         if r.thread:
             channel = discord.utils.get(interaction.guild.text_channels, name=settings.adventures_channel)
@@ -55,6 +123,30 @@ async def run_command(core: BotCore, interaction, command: str, settings: Settin
             thread = await channel.create_thread(name=r.thread, type=discord.ChannelType.public_thread,
                                                  auto_archive_duration=10080)
             core.thread_created(server, r.thread, str(thread.id))
+
+
+class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
+                  template=r"isekai:(?P<action>approve|deny):(?P<server>[^:]+):(?P<request>[^:]+)"):
+    """Approve and Deny in the admin channel. Routed by custom id, so presses work after a restart."""
+
+    def __init__(self, action: str, server: str, request: str) -> None:
+        super().__init__(discord.ui.Button(
+            label=action.title(), custom_id=f"isekai:{action}:{server}:{request}",
+            style=STYLES["success" if action == "approve" else "danger"]))
+
+    @classmethod
+    def from_parts(cls, action: str, server: str, request: str) -> ClaimButton:
+        return cls(action, server, request)
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match) -> ClaimButton:
+        return cls(match["action"], match["server"], match["request"])
+
+    async def callback(self, interaction) -> None:
+        core: BotCore = interaction.client.core
+        replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id,
+                              is_admin=has_admin_role(interaction.user, core.settings))
+        await apply_replies(core, interaction, replies)
 
 
 def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
@@ -69,6 +161,14 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     @character.command(name="pregen", description="Take a ready-made character: Goro, Kaito, Mei, Mira, Rin or Sora")
     async def pregen(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "pregen", name=name)
+
+    @character.command(name="sibling", description="Claim to be the sibling of a Gift holder (an admin decides)")
+    async def sibling(interaction: discord.Interaction, name: str, of: str) -> None:
+        await run(interaction, "sibling", name=name, of=of)
+
+    @character.command(name="withdraw", description="Withdraw your sibling claim and take three offers instead")
+    async def withdraw(interaction: discord.Interaction) -> None:
+        await run(interaction, "withdraw")
 
     party = app_commands.Group(name="party", description="Parties of 1 to 8 players")
 
@@ -114,7 +214,30 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def credits(interaction: discord.Interaction) -> None:
         await run(interaction, "credits")
 
-    for cmd in (character, party, session, here, status, credits):
+    admin = app_commands.Group(name="admin", description="Admin tools (the admin role only)")
+    gift_group = app_commands.Group(name="gift", description="Switch a Gift off or on", parent=admin)
+
+    @gift_group.command(name="off", description="Switch a Gift off: no new offers or sibling claims")
+    async def gift_off(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_gift_off", name=name)
+
+    @gift_group.command(name="on", description="Put a switched-off Gift back in the pool")
+    async def gift_on(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_gift_on", name=name)
+
+    @admin.command(name="gifts", description="List switched-off Gifts")
+    async def admin_gifts(interaction: discord.Interaction) -> None:
+        await run(interaction, "admin_gifts")
+
+    @admin.command(name="claims", description="Open sibling claims, with their buttons")
+    async def admin_claims(interaction: discord.Interaction) -> None:
+        await run(interaction, "admin_claims")
+
+    @admin.command(name="spend", description="This month's AI and image spend against the caps")
+    async def admin_spend(interaction: discord.Interaction) -> None:
+        await run(interaction, "admin_spend")
+
+    for cmd in (character, party, session, here, status, credits, admin):
         tree.add_command(cmd)
     return tree
 
@@ -127,6 +250,7 @@ class IsekaiBot(discord.Client):
         self._ticker: asyncio.Task | None = None
 
     async def setup_hook(self) -> None:
+        self.add_dynamic_items(ClaimButton)
         await self.tree.sync()
         self._ticker = asyncio.create_task(self._tick_forever())
 

@@ -23,8 +23,13 @@ CREATE TABLE IF NOT EXISTS party_log (
     id {serial}, server TEXT NOT NULL, party_key TEXT NOT NULL, at DOUBLE PRECISION NOT NULL,
     kind TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS gift_pools (server TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS spend (
+    id {serial}, server TEXT NOT NULL, at DOUBLE PRECISION NOT NULL, kind TEXT NOT NULL, cents INTEGER NOT NULL,
+    note TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_requests (
+    server TEXT NOT NULL, request_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, request_id));
 """
-TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools")
+TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests")
 
 
 @dataclass(frozen=True)
@@ -33,6 +38,14 @@ class LogEntry:
     kind: str      # "chat" | "dm" | "session" | ...
     author: str
     text: str
+
+
+@dataclass(frozen=True)
+class SpendEntry:
+    at: float
+    kind: str      # "ai" | "image"
+    cents: int
+    note: str
 
 
 def _key(name: str) -> str:
@@ -133,6 +146,31 @@ class SqlStore:
     def save_pool(self, server: str, pool: GiftPool) -> None:
         self._exec("INSERT INTO gift_pools (server, data) VALUES (?, ?) "
                    "ON CONFLICT (server) DO UPDATE SET data = excluded.data", (server, json.dumps(pool.to_dict())))
+
+
+    # --- admin requests (sibling claims now; lethal PvP in Phase 2) ---------------------------
+    def save_request(self, server: str, request: dict) -> None:
+        self._exec("INSERT INTO admin_requests (server, request_id, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, request_id) DO UPDATE SET data = excluded.data",
+                   (server, request["id"], json.dumps(request)))
+
+    def load_request(self, server: str, request_id: str) -> dict | None:
+        rows = self._exec("SELECT data FROM admin_requests WHERE server = ? AND request_id = ?", (server, request_id))
+        return json.loads(rows[0][0]) if rows else None
+
+    def requests(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM admin_requests WHERE server = ? ORDER BY request_id", (server,))
+        return [json.loads(r[0]) for r in rows]
+
+    # --- spend --------------------------------------------------------------------------------
+    def record_spend(self, server: str, at: float, kind: str, cents: int, note: str) -> None:
+        self._exec("INSERT INTO spend (server, at, kind, cents, note) VALUES (?, ?, ?, ?, ?)",
+                   (server, at, kind, cents, note))
+
+    def spend_since(self, server: str, since: float) -> list[SpendEntry]:
+        rows = self._exec("SELECT at, kind, cents, note FROM spend WHERE server = ? AND at >= ? ORDER BY at, id",
+                          (server, since))
+        return [SpendEntry(float(a), k, int(c), n) for a, k, c, n in rows]
 
 
 class SqliteStore(SqlStore):

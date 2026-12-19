@@ -8,8 +8,22 @@ import random
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from isekai_dm.bot import BotError
+from isekai_dm.bot.admin import (
+    claim_buttons,
+    claim_sibling,
+    decide,
+    gift_switch,
+    outcome_text,
+    pending_text,
+    request_text,
+    require_admin,
+    spend_text,
+    switched_off_text,
+    withdraw_claim,
+)
 from isekai_dm.bot.batching import Batcher, placeholder_reply
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.parties import (
@@ -34,6 +48,7 @@ from isekai_dm.bot.sessions import (
     record_message,
     start_session,
 )
+from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
 from isekai_dm.srd import Srd
@@ -53,12 +68,24 @@ Item icons from game-icons.net, licensed under CC BY 3.0 (https://creativecommon
 
 
 @dataclass(frozen=True)
+class Button:
+    label: str
+    custom_id: str          # isekai:<action>:<server>:<id>
+    style: str = "secondary"   # success | danger | secondary
+
+
+@dataclass(frozen=True)
 class Reply:
     text: str
     ephemeral: bool = False      # only the player who asked sees it
     code: bool = False           # already fenced, if so
     thread: str | None = None    # create a party thread with this name, then call BotCore.thread_created
     channel: str | None = None   # post into this thread (unprompted posts: batch replies and pauses)
+    admin: bool = False          # post into the admin channel instead
+    dm: str | None = None        # send privately to this player
+    buttons: tuple[Button, ...] = ()
+    edit: bool = False           # replace the message whose button was pressed (and drop its buttons)
+    message_id: str | None = None  # with admin: edit this admin-channel message instead of posting
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -96,13 +123,16 @@ class BotCore:
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
 
     # --- slash commands ------------------------------------------------------------------
-    def command(self, server: str, player: str, command: str, /, **args) -> list[Reply]:
+    def command(self, server: str, player: str, command: str, /, *, is_admin: bool = False, **args) -> list[Reply]:
+        """Run a slash command. `is_admin` comes from the adapter (the member's roles); admin commands check it."""
         handler = getattr(self, f"_cmd_{command}", None)
         if handler is None:
             raise ValueError(f"Unknown command {command}")
         try:
+            if command.startswith("admin_"):
+                require_admin(is_admin, self.settings)
             return handler(server, player, **args)
-        except BotError as e:
+        except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
 
     def _name(self, server: str, player: str) -> str:
@@ -118,9 +148,25 @@ class BotCore:
 
     def _cmd_status(self, server, player):
         ch = self.store.character_of(server, player)
+        pending = pending_text(self.store, server, player) if ch is None else None
+        if pending:
+            return [Reply(pending, ephemeral=True)]
         if ch is None:
             raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
         return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
+
+    def _cmd_sibling(self, server, player, name: str, of: str):
+        request = claim_sibling(self.store, self.srd, server, player, name, of)
+        return [Reply(pending_text(self.store, server, player), ephemeral=True),
+                Reply(request_text(request), admin=True, buttons=claim_buttons(server, request["id"]))]
+
+    def _cmd_withdraw(self, server, player):
+        request = withdraw_claim(self.store, server, player)
+        out = [Reply("Your claim is withdrawn. Take three offers with /character pregen.", ephemeral=True)]
+        if request.get("message"):
+            out.append(Reply(f"{request_text(request)}\n↩️ Withdrawn by the player.", admin=True,
+                             message_id=request["message"]))
+        return out
 
     def _cmd_party_create(self, server, player, name: str):
         party = create_party(self.store, server, player, name)
@@ -171,6 +217,58 @@ class BotCore:
 
     def _cmd_credits(self, server, player):
         return _replies(CREDITS)
+
+    # --- admin -------------------------------------------------------------------------------
+    def _cmd_admin_gift_off(self, server, player, name: str):
+        return [Reply(gift_switch(self.store, server, name, on=False), ephemeral=True)]
+
+    def _cmd_admin_gift_on(self, server, player, name: str):
+        return [Reply(gift_switch(self.store, server, name, on=True), ephemeral=True)]
+
+    def _cmd_admin_gifts(self, server, player):
+        return _replies(switched_off_text(self.store, server), ephemeral=True)
+
+    def _cmd_admin_spend(self, server, player):
+        now = self.clock()
+        month = datetime.fromtimestamp(now, UTC).strftime("%B %Y")
+        return [Reply(f"📅 {month} · {spend_text(self.store, server, self.settings, now)}", ephemeral=True)]
+
+    def _cmd_admin_claims(self, server, player):
+        open_ = [r for r in self.store.requests(server) if r["status"] == "pending"]
+        if not open_:
+            return [Reply("No open claims.", ephemeral=True)]
+        return [Reply(request_text(r), ephemeral=True, buttons=claim_buttons(server, r["id"])) for r in open_]
+
+    def request_posted(self, server: str, request_id: str, message_id: str) -> None:
+        """The adapter posted a request in the admin channel: remember the message, to update it when settled."""
+        request = self.store.load_request(server, request_id)
+        if request is not None:
+            request["message"] = message_id
+            self.store.save_request(server, request)
+
+    # --- buttons -----------------------------------------------------------------------------
+    def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False) -> list[Reply]:
+        """An Approve or Deny press in the admin channel. Admin rights and the request's state are checked on every
+        press, so a decision is applied once."""
+        try:
+            _prefix, action, target_server, request_id = custom_id.split(":", 3)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target_server != server:
+            return [Reply("That request belongs to another server.", ephemeral=True)]
+        try:
+            require_admin(is_admin, self.settings)
+            request = self.store.load_request(server, request_id)
+            if request is None:
+                raise BotError("That request no longer exists.")
+            if request["status"] != "pending":
+                settled = outcome_text(request)
+                return [Reply(f"{request_text(request)}\n{settled}", edit=True),
+                        Reply(f"That claim was already settled: {settled[2:].strip()}", ephemeral=True)]
+            dm = decide(self.store, self.srd, server, player, request, approve=(action == "approve"))
+        except (BotError, GiftError) as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply(f"{request_text(request)}\n{outcome_text(request)}", edit=True), Reply(dm, dm=request["player"])]
 
     # --- party chat --------------------------------------------------------------------------
     def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:

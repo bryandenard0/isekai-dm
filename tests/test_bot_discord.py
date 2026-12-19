@@ -10,7 +10,9 @@ discord = pytest.importorskip("discord")
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.discord_app import (
+    ClaimButton,
     IsekaiBot,
+    has_admin_role,
     make_intents,
     post_replies,
     run_command,
@@ -30,6 +32,10 @@ class FakeResponse:
         self._done = True
         self.sent.append(("response", content, ephemeral))
 
+    async def edit_message(self, content=None, view=None):
+        self._done = True
+        self.sent.append(("edit", content, view))
+
 
 class FakeFollowup:
     def __init__(self, sent):
@@ -39,12 +45,26 @@ class FakeFollowup:
         self.sent.append(("followup", content, ephemeral))
 
 
+class FakeMessage:
+    def __init__(self, mid, content, view):
+        self.id, self.content, self.view = mid, content, view
+
+    async def edit(self, content=None, view=None):
+        self.content, self.view = content, view
+
+
 class FakeChannel:
     def __init__(self, cid, name="adventures"):
-        self.id, self.name, self.sent, self.threads = cid, name, [], []
+        self.id, self.name, self.sent, self.threads, self.messages = cid, name, [], [], {}
 
-    async def send(self, content):
+    async def send(self, content, view=None):
         self.sent.append(content)
+        msg = FakeMessage(500 + len(self.messages), content, view)
+        self.messages[msg.id] = msg
+        return msg
+
+    async def fetch_message(self, mid):
+        return self.messages[mid]
 
     async def create_thread(self, name, type=None, auto_archive_duration=None):
         thread = FakeChannel(1000 + len(self.threads), name)
@@ -52,11 +72,31 @@ class FakeChannel:
         return thread
 
 
-def interaction(user=1, guild=7, channels=()):
+class FakeUser:
+    def __init__(self, uid):
+        self.id, self.dms = uid, []
+
+    async def send(self, content):
+        self.dms.append(content)
+
+
+class FakeClient:
+    def __init__(self, core=None):
+        self.core, self.users = core, {}
+
+    def get_user(self, uid):
+        return self.users.setdefault(uid, FakeUser(uid))
+
+    async def fetch_user(self, uid):
+        return self.get_user(uid)
+
+
+def interaction(user=1, guild=7, channels=(), roles=(), client=None, message=None):
     sent = []
     guild_obj = SimpleNamespace(id=guild, text_channels=list(channels))
-    return SimpleNamespace(guild_id=guild, guild=guild_obj, user=SimpleNamespace(id=user),
-                           response=FakeResponse(sent), followup=FakeFollowup(sent), sent=sent)
+    member = SimpleNamespace(id=user, roles=[SimpleNamespace(name=r) for r in roles])
+    return SimpleNamespace(guild_id=guild, guild=guild_obj, user=member, client=client or FakeClient(),
+                           message=message, response=FakeResponse(sent), followup=FakeFollowup(sent), sent=sent)
 
 
 @pytest.fixture
@@ -69,16 +109,22 @@ def test_asks_for_the_message_content_intent():
     assert intents.message_content and intents.guilds and intents.guild_messages
 
 
-def test_the_command_tree_holds_the_5a_commands(core):
-    bot = IsekaiBot(core, Settings())
-    names = set()
-    for cmd in bot.tree.get_commands():
+def _names(cmds, prefix=""):
+    out = set()
+    for cmd in cmds:
         if isinstance(cmd, discord.app_commands.Group):
-            names |= {f"{cmd.name} {sub.name}" for sub in cmd.commands}
+            out |= _names(cmd.commands, f"{prefix}{cmd.name} ")
         else:
-            names.add(cmd.name)
-    assert names == {"character pregen", "status", "party create", "party invite", "party join", "party leave",
-                     "party roster", "session start", "session end", "here", "credits"}
+            out.add(prefix + cmd.name)
+    return out
+
+
+def test_the_command_tree(core):
+    bot = IsekaiBot(core, Settings())
+    assert _names(bot.tree.get_commands()) == {
+        "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
+        "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
+        "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend"}
 
 
 def test_replies_map_to_response_then_followups():
@@ -109,3 +155,81 @@ def test_unprompted_replies_post_into_their_thread():
     client = SimpleNamespace(get_channel=lambda cid: {9: t9, 3: t3}.get(cid))
     asyncio.run(post_replies(client, [Reply("🎲 batch", channel="9"), Reply("🌙 paused", channel="3")]))
     assert t9.sent == ["🎲 batch"] and t3.sent == ["🌙 paused"]
+
+
+# --- Plan 5b: roles, the admin channel, DMs and buttons ------------------------------------------
+
+def test_admin_comes_from_the_role(core):
+    assert has_admin_role(interaction(roles=["isekai-admin"]).user, Settings())
+    assert not has_admin_role(interaction(roles=["Member"]).user, Settings())
+    assert has_admin_role(interaction(roles=["GM"]).user, Settings(admin_role="GM"))
+    i = interaction(user=2, roles=["isekai-admin"])
+    asyncio.run(run_command(core, i, "admin_spend"))
+    assert i.sent[0][1].startswith("📅 ") and i.sent[0][2]
+    i = interaction(user=3, roles=["Member"])
+    asyncio.run(run_command(core, i, "admin_spend"))
+    assert "isekai-admin role" in i.sent[0][1]
+
+
+def _claim_in_discord(core):
+    desk = FakeChannel(6, "isekai-admin")
+    asyncio.run(run_command(core, interaction(user=1), "pregen", name="Kaito"))
+    i = interaction(user=2, channels=[FakeChannel(5), desk])
+    asyncio.run(run_command(core, i, "sibling", name="Mei", of="Kaito"))
+    return desk, i
+
+
+def test_a_claim_posts_to_the_admin_channel_with_buttons(core):
+    desk, i = _claim_in_discord(core)
+    assert i.sent == [("response", i.sent[0][1], True)] and "considers the claim" in i.sent[0][1]
+    [msg] = desk.messages.values()
+    assert msg.content.startswith("🩸 Sibling claim")
+    assert [(b.label, b.custom_id) for b in msg.view.children] == [
+        ("Approve", "isekai:approve:7:claim-1"), ("Deny", "isekai:deny:7:claim-1")]
+    assert msg.view.timeout is None
+    assert core.store.load_request("7", "claim-1")["message"] == str(msg.id)
+
+
+def test_no_admin_channel_means_no_claim(core):
+    asyncio.run(run_command(core, interaction(user=1), "pregen", name="Kaito"))
+    i = interaction(user=2, channels=[FakeChannel(5)])
+    asyncio.run(run_command(core, i, "sibling", name="Mei", of="Kaito"))
+    assert i.sent == [("response", "The goddess can't reach the admins: ask the server owner to create #isekai-admin.",
+                       True)]
+    assert core.store.requests("7") == [] and core.store.load_pool("7").claims == {}
+
+
+def test_the_button_approves_edits_and_sends_a_dm(core):
+    desk, _ = _claim_in_discord(core)
+    item = ClaimButton.from_parts("approve", "7", "claim-1")
+    client = FakeClient(core)
+    press = interaction(user=9, roles=["isekai-admin"], client=client, message=desk.messages[500])
+    asyncio.run(item.callback(press))
+    assert press.sent[0][0] == "edit" and press.sent[0][1].endswith("✅ Approved by <@9>.") and press.sent[0][2] is None
+    assert client.users[2].dms[0].startswith("The goddess agrees: Mei is Kaito's sibling")
+    assert core.store.character_of("7", "2").name == "Mei"
+
+
+def test_the_button_parses_its_custom_id():
+    import re
+    m = re.fullmatch(ClaimButton.__discord_ui_compiled_template__, "isekai:deny:123:claim-4")
+    assert m and m["action"] == "deny" and m["server"] == "123" and m["request"] == "claim-4"
+
+
+def test_withdraw_edits_the_admin_message(core):
+    desk, _ = _claim_in_discord(core)
+    i = interaction(user=2, channels=[FakeChannel(5), desk])
+    asyncio.run(run_command(core, i, "withdraw"))
+    msg = desk.messages[500]
+    assert msg.content.endswith("↩️ Withdrawn by the player.") and msg.view is None
+    assert "withdrawn" in i.sent[0][1] and i.sent[0][2]
+
+
+def test_a_stale_press_edits_and_answers_privately(core):
+    desk, _ = _claim_in_discord(core)
+    first = interaction(user=9, roles=["isekai-admin"], client=FakeClient(core), message=desk.messages[500])
+    asyncio.run(ClaimButton.from_parts("approve", "7", "claim-1").callback(first))
+    again = interaction(user=8, roles=["isekai-admin"], client=FakeClient(core), message=desk.messages[500])
+    asyncio.run(ClaimButton.from_parts("deny", "7", "claim-1").callback(again))
+    assert again.sent[0][0] == "edit" and again.sent[0][1].endswith("✅ Approved by <@9>.")
+    assert again.sent[1] == ("followup", "That claim was already settled: Approved by <@9>.", True)

@@ -594,6 +594,8 @@ def main(argv: list[str] | None = None) -> int:
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
     bot = sub.add_parser("bot", help="Run the Discord bot (needs DISCORD_TOKEN), or --dry-run a scripted session.")
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
+    bot.add_argument("scene", nargs="?", choices=("party", "admin"), default="party",
+                     help="With --dry-run: a party's evening (default) or the admin desk.")
     args = parser.parse_args(argv)
     if args.command == "demo":
         _demo(args.seed)
@@ -620,6 +622,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "gifts":
         from isekai_dm.cli_gifts import GIFTS_SEED, gifts_demo
         gifts_demo(GIFTS_SEED if args.seed is None else args.seed)
+    elif args.command == "bot" and args.dry_run and args.scene == "admin":
+        from isekai_dm.cli_bot import admin_dry_run
+        admin_dry_run()
     elif args.command == "bot" and args.dry_run:
         from isekai_dm.cli_bot import dry_run
         dry_run()
