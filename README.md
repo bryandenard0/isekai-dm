@@ -29,7 +29,15 @@ To run it on your own test server:
 
 With Docker installed, `docker compose up --build` runs the bot with Postgres instead. The Postgres store tests run when `ISEKAI_TEST_DATABASE_URL` points at an empty test database.
 
-Commands: `/character pregen`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/credits`.
+Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/credits`, and for admins `/admin gift off|on`, `/admin gifts`, `/admin claims`, `/admin spend`.
+
+### Admins
+
+1. Create a role named `isekai-admin` (or set `ADMIN_ROLE`) and give it to yourself and any co-admins.
+2. Create a private text channel named `isekai-admin` (or set `ADMIN_CHANNEL`): visible to the admin role and the bot, hidden from everyone else.
+3. Sibling claims arrive there with Approve and Deny buttons, which keep working after the bot restarts. Players hear the outcome by DM.
+
+`isekai-dm bot --dry-run admin` plays an evening at the admin desk offline. `MONTHLY_AI_CAP_USD` and `MONTHLY_IMAGE_CAP_USD` set the caps `/admin spend` reports against.
 
 ## Attribution
 

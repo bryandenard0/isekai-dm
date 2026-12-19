@@ -160,3 +160,15 @@ def test_bot_without_token(capsys, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)                             # no .env here
     assert main(["bot"]) == 2
     assert "Set DISCORD_TOKEN (see .env.example)." in capsys.readouterr().err
+
+
+def test_admin_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "admin"]) == 0
+    first = capsys.readouterr().out
+    main(["bot", "--dry-run", "admin"])
+    assert capsys.readouterr().out == first
+    for needle in ("The goddess considers the claim.", "🩸 Sibling claim", "[Approve] [Deny]",
+                   "Only members with the isekai-admin role", "✅ Approved", "STATUS ─ Mei", "switched off",
+                   "🤖 AI: $0.00 of $20.00", "📨 DM to"):
+        assert needle in first, needle
+    assert "<@" not in first                                 # mentions are shown as names

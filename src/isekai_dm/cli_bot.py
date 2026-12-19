@@ -131,3 +131,77 @@ def run_bot() -> int:
     core = BotCore(open_store(settings.database_url), load_srd(), settings)
     IsekaiBot(core, settings).run(token)
     return 0
+
+
+ADMIN_SEED = 1
+ADMIN_PEOPLE = {"u1": "Kaito", "u2": "Aoi", "u3": "Rin", "u4": "Hiro", "a1": "Yuki"}
+
+
+def admin_dry_run(seed: int = ADMIN_SEED) -> None:
+    """An evening at the admin desk: a sibling claim, a refused press, an approval, a Gift switched off, the spend."""
+    clock = DemoClock()
+    clock.now = 1_798_761_600.0         # 2027-01-01 00:00 UTC
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed))
+    pressed: dict[str, str] = {}        # request id -> the admin-channel message shown
+
+    def name(text: str) -> str:
+        for pid, who in ADMIN_PEOPLE.items():
+            text = text.replace(f"<@{pid}>", f"@{who}")
+        return text
+
+    def show(replies: list[Reply], who: str) -> None:
+        for r in replies:
+            text = name(r.text)
+            if r.dm:
+                head = f"   📨 DM to {ADMIN_PEOPLE[r.dm]}: "
+            elif r.admin:
+                head = "   [#isekai-admin, message updated] " if r.message_id else "   [#isekai-admin] "
+            elif r.edit:
+                head = "   [#isekai-admin, message updated] "
+            else:
+                head = "   "
+            lines = text.split("\n")
+            print(head + lines[0])
+            for line in lines[1:]:
+                print("   " + line)
+            if r.buttons:
+                print("   " + " ".join(f"[{b.label}]" for b in r.buttons))
+                request_id = r.buttons[0].custom_id.split(":")[3]
+                if r.admin and request_id not in pressed:
+                    pressed[request_id] = "m1"
+                    core.request_posted(SERVER, request_id, "m1")
+            if r.ephemeral:
+                print(f"   (only {who} sees this)")
+
+    def cmd(player: str, command: str, label: str, admin: bool = False, **args) -> None:
+        who = ADMIN_PEOPLE[player]
+        print(f"{who}{' (admin)' if admin else ''}: /{label}")
+        show(core.command(SERVER, player, command, is_admin=admin, **args), who)
+
+    def press(player: str, label: str, custom_id: str, admin: bool) -> None:
+        who = ADMIN_PEOPLE[player]
+        print(f"{who}{' (admin)' if admin else ''} presses [{label}]")
+        show(core.button(SERVER, player, custom_id, is_admin=admin), who)
+
+    print("=== A sibling claim ===")
+    cmd("u1", "pregen", "character pregen Kaito", name="Kaito")
+    cmd("u2", "sibling", "character sibling Mei Kaito", name="Mei", of="Kaito")
+    cmd("u2", "status", "status")
+    print()
+    print("=== Only admins decide ===")
+    cmd("u3", "pregen", "character pregen Rin", name="Rin")
+    press("u3", "Approve", f"isekai:approve:{SERVER}:claim-1", admin=False)
+    cmd("u3", "admin_claims", "admin claims")
+    cmd("a1", "admin_claims", "admin claims", admin=True)
+    press("a1", "Approve", f"isekai:approve:{SERVER}:claim-1", admin=True)
+    press("a1", "Deny", f"isekai:deny:{SERVER}:claim-1", admin=True)
+    cmd("u2", "status", "status")
+    print()
+    print("=== A Gift turns out broken ===")
+    cmd("a1", "admin_gift_off", "admin gift off Spark Bloom", admin=True, name="Spark Bloom")
+    cmd("u4", "sibling", "character sibling Sora Kaito", name="Sora", of="Kaito")
+    cmd("a1", "admin_gifts", "admin gifts", admin=True)
+    cmd("a1", "admin_gift_on", "admin gift on Spark Bloom", admin=True, name="Spark Bloom")
+    print()
+    print("=== The month's spend (the AI DM arrives in Plan 6) ===")
+    cmd("a1", "admin_spend", "admin spend", admin=True)
