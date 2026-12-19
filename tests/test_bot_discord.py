@@ -143,7 +143,10 @@ def test_the_command_tree(core):
         "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
-        "tips", "lessons", "character story", "reincarnate", "character retire"}
+        "tips", "lessons", "character story", "reincarnate", "character retire", "move", "attack", "cast", "do",
+        "board"}
+    do = next(c for c in bot.tree.get_commands() if c.name == "do")
+    assert [c.value for c in do.parameters[0].choices] == ["dodge", "dash", "disengage", "hide", "search", "help"]
 
 
 def test_replies_map_to_response_then_followups():
@@ -358,6 +361,26 @@ def test_core_button_template_matches_void_and_retire():
     t = CoreButton.__discord_ui_compiled_template__
     assert re.fullmatch(t, "isekai:void:1:2:skills:toggle:stealth")
     assert re.fullmatch(t, "isekai:retire:1:2:yes") and not re.fullmatch(t, "isekai:approve:1:claim-1")
+    assert re.fullmatch(t, "isekai:fight:1:Lanterns:more")
+
+
+def test_private_boards_go_by_dm_and_thread_only_replies_still_answer():
+    client = FakeClient()
+    dms = []
+
+    async def fake_dm(c, player, text):
+        dms.append((player, text))
+    import isekai_dm.bot.discord_app as app
+    real, app.send_dm = app.send_dm, fake_dm
+    try:
+        asyncio.run(post_replies(client, [Reply("```board```", dm="42")]))
+        t9 = FakeChannel(9)
+        i = interaction(client=SimpleNamespace(get_channel=lambda cid: {9: t9}.get(cid)))
+        asyncio.run(app.apply_replies(None, i, [Reply("📝 Kaito: dodge.", channel="9")]))
+    finally:
+        app.send_dm = real
+    assert dms == [("42", "```board```")]
+    assert i.sent == [("response", app.POSTED, True)]
 
 
 def test_archive_after_posting():

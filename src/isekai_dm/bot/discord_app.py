@@ -14,6 +14,8 @@ from isekai_dm.bot.core import BotCore, Reply
 
 log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
+POSTED = "✅ Posted in the thread."
+DO_ACTIONS = ("dodge", "dash", "disengage", "hide", "search", "help")
 
 
 def make_intents() -> discord.Intents:
@@ -52,8 +54,12 @@ async def send_replies(interaction, replies: list[Reply]) -> None:
 
 
 async def post_replies(client, replies: list[Reply]) -> None:
-    """Unprompted posts (batch replies, pauses, the White Void's steps) into their threads."""
+    """Unprompted posts (batch replies, pauses, the White Void's steps, fight rounds) into their threads, and private
+    boards to hidden fighters."""
     for r in replies:
+        if r.dm:
+            await send_dm(client, r.dm, r.text)
+            continue
         channel = client.get_channel(int(r.channel))
         if channel is None:
             channel = await client.fetch_channel(int(r.channel))
@@ -116,6 +122,8 @@ async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> Non
             await post_replies(interaction.client, [r])
         else:
             answer.append(r)
+    if not answer and not interaction.response.is_done():   # everything went elsewhere: still answer Discord
+        answer = [Reply(POSTED, ephemeral=True)]
     await send_replies(interaction, answer)
 
 
@@ -189,8 +197,10 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
         await apply_replies(core, interaction, replies)
 
 
-class CoreButton(discord.ui.DynamicItem[discord.ui.Button], template=r"isekai:(?P<kind>void|retire):(?P<rest>.+)"):
-    """White Void choices and the retire confirmation. Routed by custom id, so presses work after a restart."""
+class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
+                 template=r"isekai:(?P<kind>void|retire|fight):(?P<rest>.+)"):
+    """White Void choices, the retire confirmation and Need more time. Routed by custom id, so presses work after a
+    restart."""
 
     def __init__(self, item: discord.ui.Button) -> None:
         super().__init__(item)
@@ -285,6 +295,29 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         else:
             await run(interaction, "reincarnate", display=interaction.user.display_name)
 
+    @app_commands.command(name="move", description="In a fight: add a move to your plan this round")
+    async def move(interaction: discord.Interaction, square: str) -> None:
+        await run(interaction, "move", square=square)
+
+    @app_commands.command(name="attack", description="In a fight: add an attack to your plan this round")
+    async def attack(interaction: discord.Interaction, target: str, weapon: str | None = None) -> None:
+        await run(interaction, "attack", target=target, weapon=weapon)
+
+    @app_commands.command(name="cast", description="In a fight: add a spell to your plan this round")
+    async def cast(interaction: discord.Interaction, spell: str, target: str | None = None,
+                   square: str | None = None) -> None:
+        await run(interaction, "cast", spell=spell, target=target, square=square)
+
+    @app_commands.command(name="do", description="In a fight: dodge, dash, disengage, hide, search or help")
+    @app_commands.choices(action=[app_commands.Choice(name=a, value=a) for a in DO_ACTIONS])
+    async def do(interaction: discord.Interaction, action: app_commands.Choice[str],
+                 target: str | None = None) -> None:
+        await run(interaction, "do", action=action.value, target=target)
+
+    @app_commands.command(name="board", description="In a fight: the board as you see it (only you)")
+    async def board(interaction: discord.Interaction) -> None:
+        await run(interaction, "board")
+
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:
         await run(interaction, "credits")
@@ -351,7 +384,8 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, here, status, credits, journal, tips, lessons, reincarnate, admin):
+    for cmd in (character, party, session, here, status, credits, journal, tips, lessons, reincarnate, admin, move,
+                attack, cast, do, board):
         tree.add_command(cmd)
     return tree
 
