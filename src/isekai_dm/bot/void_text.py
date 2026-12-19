@@ -1,0 +1,212 @@
+"""The goddess's words in the White Void: one screen (text and buttons) per step. Class pitches are written out;
+species and background summaries and the kit are built from the SRD and the kit tables, so they can't drift from the
+rules."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from isekai_dm.bot.kits import KITS
+from isekai_dm.bot.void import QUESTIONS, skill_choice
+from isekai_dm.gifts.library import gift
+from isekai_dm.gifts.model import drawback_text, heat_text, power_text
+from isekai_dm.gifts.parts import RANK_WORDS
+from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier
+from isekai_dm.rules.character import Character
+from isekai_dm.srd import Srd
+
+ASK = "Ask me anything about this before you choose."
+PITCHES = {
+    "Barbarian": "Rage, shrug off blows, and hit hardest up close.",
+    "Bard": "Magic through music and words; help your friends shine.",
+    "Cleric": "A god's power to heal, protect and smite.",
+    "Druid": "Nature's magic; heal, entangle, and later take beast shapes.",
+    "Fighter": "The best with weapons and armor; steady in any fight.",
+    "Monk": "Fast, unarmored, with martial arts and focus.",
+    "Paladin": "A holy knight: heavy armor, healing touch, smiting strikes.",
+    "Ranger": "A hunter and tracker with bow, blade and nature magic.",
+    "Rogue": "Sneaky, precise, hits hard when the enemy is not looking.",
+    "Sorcerer": "Born with magic; bends spells to your will.",
+    "Warlock": "Magic from a pact with a mysterious patron.",
+    "Wizard": "Learned magic from a spellbook; the widest choice of spells.",
+}
+GIFT_LABEL = "🌀 A Gift is this world's house rule, not standard D&D."
+
+
+@dataclass(frozen=True)
+class VoidButton:
+    label: str
+    value: str
+    style: str = "secondary"
+
+
+@dataclass(frozen=True)
+class Screen:
+    text: str
+    buttons: tuple[VoidButton, ...] = ()
+
+
+def _signed(n: int) -> str:
+    return f"+{n}" if n >= 0 else str(n)
+
+
+def chosen_text(srd: Srd, step: str, c: dict) -> str:
+    """What the goddess says right after a choice."""
+    if step == "class":
+        return (f"{c['class']} it is. Your class sets your hit points, your saving throws and what you're trained "
+                "in. On your Status screen: the top line, Hit Points, and the ◆ marks beside two saving throws.")
+    if step == "background":
+        return (f"{c['background']} it is. Your background raises your ability scores and gives you two skills and "
+                "a feat.")
+    if step == "species":
+        return f"{c['species']} it is. Your species sets your size and speed and gives you its traits."
+    return ""
+
+
+def background_summary(srd: Srd, name: str) -> str:
+    b = srd.background(name)
+    abilities = ", ".join(ABILITY_NAMES[a["index"]] for a in b["ability_scores"])
+    skills = [p["name"].removeprefix("Skill: ") for p in b["proficiencies"] if p["index"].startswith("skill-")]
+    tools = [p["name"].removeprefix("Tool: ") for p in b["proficiencies"] if p["index"].startswith("tool-")]
+    tools += [c["desc"].split(" (")[0].removeprefix("Choose ") for c in b.get("proficiency_choices", [])]
+    tool = tools[0] if tools else "none"
+    return (f"{b['name']}: raises {abilities}; skills {' and '.join(skills)}; tool {tool}; "
+            f"Origin feat {b['feat']['name']}.")
+
+
+def species_summary(srd: Srd, name: str) -> str:
+    s = srd.species(name)
+    traits = ", ".join(t["name"] for t in s["traits"])
+    size = s.get("size") or " or ".join(o["size"] for o in s["size_options"]["from"]["options"])
+    return f"{s['name']}: {size}, speed {s['speed']} ft.; {traits}."
+
+
+def _scores_text(c: dict) -> str:
+    rows = []
+    for a in ABILITIES:
+        base, inc = c["scores"][a], c["increase"].get(a, 0)
+        extra = f" + {inc}" if inc else ""
+        rows.append(f"{ABILITY_NAMES[a]} {base}{extra} → {base + inc} ({_signed(modifier(base + inc))})")
+    return "\n".join(rows)
+
+
+def kit_lines(srd: Srd, cls: str) -> list[str]:
+    kit = KITS[cls]
+    lines = []
+    if kit.armor:
+        lines.append(f"Armor: {srd.equipment(kit.armor)['name']}" + (" and a shield" if kit.shield else ""))
+    elif kit.shield:
+        lines.append("A shield")
+    if kit.weapons:
+        lines.append(f"Weapons: {', '.join(kit.weapons)}")
+    for key, value in kit.options.items():
+        label = {"weapon_masteries": "Weapon masteries", "fighting_style": "Fighting Style", "order": "Order",
+                 "invocations": "Eldritch Invocation", "pact_weapon": "Pact weapon"}.get(key, key)
+        lines.append(f"{label}: {', '.join(value) if isinstance(value, list) else value}")
+    if kit.expertise:
+        lines.append("Expertise: your two best-fitting trained skills (proficiency counts double)")
+    if kit.cantrips:
+        lines.append(f"Cantrips: {', '.join(kit.cantrips)}")
+    if kit.prepared:
+        lines.append(f"Prepared spells: {', '.join(kit.prepared)}")
+    if kit.spellbook:
+        lines.append(f"Spellbook: {', '.join(kit.spellbook)}")
+    return lines or ["Your fists, your wits and the clothes you died in. Monks fight best that way."]
+
+
+def gift_offer_text(gift_id: str) -> str:
+    g = gift(gift_id)
+    lines = [f"{g.name} · Rank {g.rank} ({RANK_WORDS[g.rank]})", f"   {power_text(g)}",
+             f"   Drawback: {drawback_text(g)}"]
+    heat = heat_text(g)
+    if heat:
+        lines.append(f"   Story heat: {heat}")
+    return "\n".join(lines)
+
+
+def screen(srd: Srd, c: dict) -> Screen:
+    """The goddess's message and buttons for the creation's current step."""
+    step = c["step"]
+    if step == "class":
+        lines = ["✨ Welcome, traveler. You died, and you are not done. Let's choose who you'll be in Aetheris.",
+                 "First, your class: what you're best at.", ""]
+        lines += [f"{name}: {pitch}" for name, pitch in PITCHES.items()]
+        lines += ["", "(In a hurry? /reincarnate cancel, then /character pregen gives you a ready-made character.)",
+                  "", ASK]
+        return Screen("\n".join(lines), tuple(VoidButton(n, n) for n in PITCHES))
+    if step == "background":
+        names = [b["name"] for b in srd._backgrounds.records]
+        text = "\n".join(["Your background: who you were in this world's story before you arrived.", "",
+                          *(background_summary(srd, n) for n in names), "", ASK])
+        return Screen(text, tuple(VoidButton(n, n) for n in names))
+    if step == "species":
+        names = [s["name"] for s in srd._species.records]
+        text = "\n".join(["Your species: the body you wake in.", "", *(species_summary(srd, n) for n in names),
+                          "", ASK])
+        return Screen(text, tuple(VoidButton(n, n) for n in names))
+    if step == "scores":
+        lines = [(f"Your ability scores: the standard array, 15, 14, 13, 12, 10 and 8, arranged for a {c['class']}, "
+                 f"with your {c['background']} background's increase."), "", _scores_text(c), "",
+                 ("Each score gives a modifier: (score − 10) ÷ 2, rounded down. That modifier is added to every d20 "
+                 "roll that uses the ability. On your Status screen: the six boxes at the top.")]
+        if c["swap"]:
+            lines += ["", f"Swapping {ABILITY_NAMES[c['swap'][0]]} with…"]
+        lines += ["", ASK]
+        spread = sorted(c["increase"].values()) == [1, 1, 1]
+        buttons = [VoidButton("Use this", "use", "success")]
+        buttons += [VoidButton(f"Swap {ABILITY_NAMES[a][:3]}", f"swap:{a}") for a in ABILITIES]
+        buttons.append(VoidButton("+2/+1 instead", "focus") if spread else VoidButton("Spread it +1/+1/+1", "spread"))
+        return Screen("\n".join(lines), tuple(buttons))
+    if step == "skills":
+        count, options, known = skill_choice(srd, c)
+        names = {s: srd.skill(s)["name"] for s in [*options, *known]}
+        picked = ", ".join(names[s] for s in c["skills"]) or "none yet"
+        text = "\n".join([
+            (f"Pick {count} skills your {c['class']} trained in. Your {c['background']} background already gives "
+            f"you {' and '.join(names[s] for s in sorted(known))}."),
+            f"Picked: {picked}.", "",
+            ("Skills you're trained in add your proficiency bonus (+2 at level 1). On your Status screen: the ◆ marks "
+            "in the skill list."), "", ASK])
+        buttons = [VoidButton(("✅ " if s in c["skills"] else "") + names[s], f"toggle:{s}") for s in options]
+        buttons.append(VoidButton("Done", "done", "success"))
+        return Screen(text, tuple(buttons))
+    if step == "kit":
+        text = "\n".join([f"Your starting kit as a {c['class']}:", "", *(f"• {x}" for x in kit_lines(srd, c['class'])),
+                          "", "Choosing your own options and spells comes later; this kit is a sound start.", "",
+                          ASK])
+        return Screen(text, (VoidButton("Take it", "take", "success"),))
+    if step == "gift":
+        text = "\n\n".join(["Now, my gift to you. Choose one of three.", GIFT_LABEL,
+                            *(gift_offer_text(g) for g in c["offers"]), ASK])
+        return Screen(text, tuple(VoidButton(gift(g).name, g) for g in c["offers"]))
+    if step == "name":
+        return Screen("What is your name in this world? Type it here.")
+    if step == "appearance":
+        return Screen(f"{c['name']}. How do you look? Describe yourself in your own words (under 80 words).")
+    if step in QUESTIONS:
+        return Screen(QUESTIONS[step])
+    if step == "draft":
+        if c["draft"] is None:
+            return Screen("The goddess writes your story…")
+        d = c["draft"]
+        text = "\n\n".join(["Here is your story as I see it.", f"Old life: {d['backstory']}", f"Goal: {d['goal']}",
+                            f"Unfinished: {d['unfinished']}", "Keep it, ask me once more, or write your own."])
+        buttons = [VoidButton("Keep it", "keep", "success")]
+        if not c["redrafted"]:
+            buttons.append(VoidButton("Redraft (once)", "redraft"))
+        buttons.append(VoidButton("I'll write my own", "own"))
+        return Screen(text, tuple(buttons))
+    return Screen("")
+
+
+def status_tour(srd: Srd, ch: Character) -> str:
+    saves = sorted(ch.save_proficiencies, key=ABILITIES.index)
+    trained = " and ".join(ABILITY_NAMES[a] for a in saves)
+    return ("The top line is your class, level and species. Hit Points: how much harm you can take. Armor Class: what "
+            "an attack must reach to hit you. Abilities: your six scores, each with its modifier. Saving Throws: the "
+            f"◆ marks are the two you're trained in, {trained}; when the DM asks for a save, that's the line you "
+            "roll. Skills: the ◆ marks add your proficiency bonus. 🌀 marks your Gift, this world's house rule.")
+
+
+def arrival_text(ch: Character) -> str:
+    return (f"{ch.name} opens their eyes in Aetheris. Find a party with /party create, or ask a leader for an "
+            "invite.")
