@@ -7,7 +7,8 @@ from isekai_dm.combat.board import Square
 
 TERRAIN_CELLS = {"wall": "███", "rubble": " ▒ ", "water": " ≈ ", "darkness": " ▓ ", "fog": " ░ "}
 TERRAIN_KEY = {"wall": "███ wall", "rubble": "▒ rubble", "water": "≈ water", "darkness": "▓ darkness", "fog": "░ fog"}
-EMPTY, DEAD, HIDDEN = " · ", " ✝ ", " ? "
+EMPTY, DEAD, HIDDEN, AREA = " · ", " ✝ ", " ? ", " * "
+ZONE_TERRAIN = {"fog": "fog", "magical-darkness": "darkness"}  # how a spell's zone draws
 _LETTERS = "ABCDEFGHIJKL"
 
 
@@ -43,11 +44,15 @@ def _hidden_spots(enc, viewer: str | None) -> dict[str, Square | None]:
     return spots
 
 
-def render_board_text(enc, names: dict[str, str], viewer: str | None = None) -> str:
+def render_board_text(enc, names: dict[str, str], viewer: str | None = None, area=None) -> str:
     """The public board, or with `viewer` the view only that player gets: their own true square while hidden.
     A hidden creature shows as '?' where the other side last saw or heard it, and not at all if it was never
-    seen or heard; its HP never shows."""
+    seen or heard; its HP never shows. `area`: a spell's squares, drawn as '*' where nothing else stands.
+    Fog Cloud and Darkness draw as fog and darkness."""
     board = enc.board
+    area = frozenset(area or ())
+    zoned = {sq: ZONE_TERRAIN[z.kind] for z in getattr(enc, "zones", ()) for sq in z.squares}
+    drew_area = False
     labels = token_labels(enc)
     spots = _hidden_spots(enc, viewer)
     marks = {sq: cid for cid, sq in spots.items() if sq is not None}
@@ -66,8 +71,13 @@ def render_board_text(enc, names: dict[str, str], viewer: str | None = None) -> 
             elif sq in marks:
                 cells.append(HIDDEN)
                 drew_mark = True
+            elif board.terrain_at(sq) == "wall":
+                cells.append(TERRAIN_CELLS["wall"])
+            elif sq in area:
+                cells.append(AREA)
+                drew_area = True
             else:
-                cells.append(TERRAIN_CELLS.get(board.terrain_at(sq), EMPTY))
+                cells.append(TERRAIN_CELLS.get(zoned.get(sq) or board.terrain_at(sq), EMPTY))
         lines.append(f"{row + 1:>2} " + "".join(cells))
     lines.append("")
     for c in enc.combatants.values():
@@ -81,11 +91,18 @@ def render_board_text(enc, names: dict[str, str], viewer: str | None = None) -> 
             hidden = " (hidden)" if c.id == viewer and c.id in getattr(enc, "hide_totals", {}) else ""
             lines.append(f"{labels[c.id]} {name} {c.hp}/{c.max_hp} HP{hidden}")
     for light in getattr(enc, "lights", ()):
+        icon = "✨" if light.magical else "🔥"
         if light.carrier is not None:
-            lines.append(f"🔥 {light.kind}: {names.get(light.carrier, enc.combatants[light.carrier].name)}")
+            lines.append(f"{icon} {light.kind}: {names.get(light.carrier, enc.combatants[light.carrier].name)}")
         elif light.square is not None:
-            lines.append(f"🔥 {light.kind} at {light.square}")
-    key = [TERRAIN_KEY[k] for k in TERRAIN_KEY if k in board.terrain.values()]
+            lines.append(f"{icon} {light.kind} at {light.square}")
+    for z in getattr(enc, "zones", ()):
+        caster = names.get(z.caster_id, enc.combatants[z.caster_id].name if z.caster_id in enc.combatants else "")
+        lines.append(f"{TERRAIN_CELLS[ZONE_TERRAIN[z.kind]].strip()} {z.name} ({caster})")
+    kinds = set(board.terrain.values()) | set(zoned.values())
+    key = [TERRAIN_KEY[k] for k in TERRAIN_KEY if k in kinds]
+    if drew_area:
+        key.append("* spell area")
     if drew_mark:
         key.append("? last seen or heard")
     if key:

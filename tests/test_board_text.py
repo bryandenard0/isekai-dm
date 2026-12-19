@@ -131,3 +131,34 @@ def test_public_view_never_leaks(srd, kaito):
         cell = lines[1 + true.row][3 + 3 * true.col: 6 + 3 * true.col]
         assert cell == (" ? " if true == known else " · ")
     assert 0 < heard < 30
+
+
+# --- Plan 3c: spell areas, zones and magical light on the text board ----------------------------------
+
+def test_area_overlay(srd, kaito):
+    from isekai_dm.combat.areas import area_squares
+
+    enc, _, _ = board_fight(srd, kaito, [], lay())
+    cone = area_squares(enc.board, "cone", 15, origin=enc.board.square("A3"), aim="E")  # B3, C2-C4, D2-D4
+    text = render_board_text(enc, NAMES, area=cone)
+    rows = text.splitlines()
+    assert rows[3] == " 3 Ka  *  * ███ · g1  ·  · "
+    assert rows[2] == " 2  ·  ·  * ███ ·  ·  ·  · "
+    assert "Key: ███ wall · ▒ rubble · * spell area" in text
+
+
+def test_zones_drawn(srd, kaito):
+    from isekai_dm.combat.sight import Light, Zone
+
+    enc, _, _ = board_fight(srd, kaito, [], lay())
+    sq = enc.board.square
+    enc.zones.append(Zone("fog", frozenset({sq("E5"), sq("F5"), sq("F3")}), "Kaito", "fog-cloud", "Fog Cloud"))
+    enc.zones.append(Zone("magical-darkness", frozenset({sq("A8")}), "Kaito", "darkness", "Darkness"))
+    enc.lights.append(Light("light", 20, 20, carrier="Kaito", magical=True, caster_id="Kaito"))
+    text = render_board_text(enc, NAMES)
+    rows = text.splitlines()
+    assert rows[5] == " 5  ·  ·  ·  ·  ░  ░  ·  · "
+    assert rows[3] == " 3 Ka  ·  · ███ · g1  ·  · "  # a token stays on top of the fog
+    assert rows[8].startswith(" 8  ▓ ")
+    assert "░ Fog Cloud (Kaito)" in text and "▓ Darkness (Kaito)" in text and "✨ light: Kaito" in text
+    assert "Key: ███ wall · ▒ rubble · ▓ darkness · ░ fog" in text
