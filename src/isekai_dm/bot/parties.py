@@ -1,0 +1,126 @@
+"""Parties of 1 to 8 players. The creator leads and invites; a leaver leaves the roster and the quorum.
+
+A party is a JSON record: name, leader, members (player ids in join order), invites, and its thread id."""
+from __future__ import annotations
+
+from isekai_dm.bot import BotError
+
+PARTY_CAP = 8
+NAME_MAX = 40
+
+
+def party_of(store, server: str, player: str) -> dict | None:
+    return next((p for p in store.parties(server) if player in p["members"]), None)
+
+
+def party_by_thread(store, server: str, thread_id: str) -> dict | None:
+    return next((p for p in store.parties(server) if p.get("thread") == thread_id), None)
+
+
+def _character(store, server: str, player: str):
+    ch = store.character_of(server, player)
+    if ch is None:
+        raise BotError("You need a character first: take a ready-made character with /character pregen.")
+    return ch
+
+
+def _load(store, server: str, name: str) -> dict:
+    party = store.load_party(server, name)
+    if party is None:
+        raise BotError(f"There's no party called {name.strip()}.")
+    return party
+
+
+def create_party(store, server: str, player: str, name: str) -> dict:
+    name = " ".join(name.split())
+    if not name or len(name) > NAME_MAX:
+        raise BotError(f"A party name needs 1 to {NAME_MAX} characters.")
+    _character(store, server, player)
+    current = party_of(store, server, player)
+    if current is not None:
+        raise BotError(f"You're already in {current['name']}. Leave it first with /party leave.")
+    existing = store.load_party(server, name)
+    if existing is not None:
+        raise BotError(f"There's already a party called {existing['name']} on this server.")
+    party = {"name": name, "leader": player, "members": [player], "invites": [], "thread": None}
+    store.save_party(server, party)
+    return party
+
+
+def invite(store, server: str, leader: str, invitee: str) -> dict:
+    party = party_of(store, server, leader)
+    if party is None or party["leader"] != leader:
+        raise BotError("Only the leader of a party can invite.")
+    if invitee in party["members"]:
+        raise BotError("They're already in your party.")
+    if invitee in party["invites"]:
+        raise BotError("They're already invited.")
+    if len(party["members"]) + len(party["invites"]) >= PARTY_CAP:
+        raise BotError(f"A party holds at most {PARTY_CAP} players, counting pending invites.")
+    party["invites"].append(invitee)
+    store.save_party(server, party)
+    return party
+
+
+def join(store, server: str, player: str, name: str) -> dict:
+    party = _load(store, server, name)
+    if player not in party["invites"]:
+        raise BotError(f"You aren't invited to {party['name']}. Ask its leader for a /party invite.")
+    _character(store, server, player)
+    current = party_of(store, server, player)
+    if current is not None:
+        raise BotError(f"You're already in {current['name']}. Leave it first with /party leave.")
+    party["invites"].remove(player)
+    party["members"].append(player)
+    store.save_party(server, party)
+    return party
+
+
+def leave(store, server: str, player: str) -> tuple[dict | None, str]:
+    """Leave the roster and the quorum. The lead passes to the longest-standing member; the last one out disbands."""
+    party = party_of(store, server, player)
+    if party is None:
+        raise BotError("You're not in a party.")
+    party["members"].remove(player)
+    if not party["members"]:
+        store.delete_party(server, party["name"])
+        store.delete_session(server, party["name"])
+        return None, f"{party['name']} has disbanded."
+    note = f"You left {party['name']}."
+    if party["leader"] == player:
+        party["leader"] = party["members"][0]
+        ch = store.character_of(server, party["leader"])
+        note += f" {ch.name if ch else 'The longest-standing member'} now leads {party['name']}."
+    store.save_party(server, party)
+    return party, note
+
+
+def set_thread(store, server: str, name: str, thread_id: str) -> dict:
+    party = _load(store, server, name)
+    party["thread"] = thread_id
+    store.save_party(server, party)
+    return party
+
+
+def member_names(store, server: str, party: dict) -> list[str]:
+    out = []
+    for p in party["members"]:
+        ch = store.character_of(server, p)
+        out.append(ch.name if ch else p)
+    return out
+
+
+def roster_lines(store, server: str, party: dict) -> list[str]:
+    from isekai_dm.srd import load_srd
+
+    srd = load_srd()
+    lines = [f"🏮 {party['name']} ({len(party['members'])} of {PARTY_CAP})"]
+    for p in party["members"]:
+        ch = store.character_of(server, p)
+        mark = "👑" if p == party["leader"] else "·"
+        who = f"{ch.name} · Lv {ch.level} {srd.cls(ch.class_index)['name']}" if ch else p
+        lines.append(f"{mark} {who}")
+    if party["invites"]:
+        n = len(party["invites"])
+        lines.append(f"✉️ {n} invite{'s' if n != 1 else ''} pending")
+    return lines
