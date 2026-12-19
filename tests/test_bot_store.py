@@ -110,3 +110,23 @@ def test_admin_requests(store):
     assert store.load_request("s1", "claim-1")["status"] == "withdrawn"
     assert [r["id"] for r in store.requests("s1")] == ["claim-1", "claim-2"]
     assert store.load_request("s3", "claim-1") is None
+
+
+def test_update_session_is_one_step_across_threads():
+    import threading
+
+    from isekai_dm.bot.store import SqliteStore
+    store = SqliteStore()
+    store.save_session("g", "P", {"messages": 0, "tokens": 0})
+
+    def bump(key):
+        for _ in range(200):
+            store.update_session("g", "P", lambda s: s.__setitem__(key, s[key] + 1))
+
+    threads = [threading.Thread(target=bump, args=(k,)) for k in ("messages", "tokens", "messages")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert store.load_session("g", "P") == {"messages": 400, "tokens": 200}
+    assert store.update_session("g", "missing", lambda s: None) is None

@@ -45,7 +45,7 @@ class DM:
 
     # --- public -------------------------------------------------------------------------------
     def turn(self, server: str, party_name: str, batch: list[str], *, since: float | None = None) -> list[str]:
-        """Answer a batch of party chat. `since` is when the batch began: log entries from then on are the batch."""
+        """Answer a batch of party chat. `since` is when the batch began: chat logged from then on is the batch."""
         return self._run(server, party_name, batch, since=since, opening=False)
 
     def opening(self, server: str, party_name: str) -> list[str]:
@@ -69,7 +69,9 @@ class DM:
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
                               p in present) for p, ch in chars.items() if ch]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
-        entries = [e for e in self.store.read_log(server, party_name) if since is None or e.at < since]
+        # chat from `since` on is the batch itself (or the next one), so it is not repeated as story
+        entries = [e for e in self.store.read_log(server, party_name)
+                   if since is None or e.kind != "chat" or e.at < since]
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
                                 tools=[CHECK_TOOL], party=party_lines(members),
@@ -116,10 +118,8 @@ class DM:
             return
         model = result.model if result.model in RATES else self.settings.dm_model   # a fallback model we don't price
         record_spend(self.store, server, "ai", price_cents(model, result.usage), f"dm turn {party_name}", now)
-        session = active_session(self.store, server, party_name)
-        if session is not None:
-            session["tokens"] = session.get("tokens", 0) + result.usage.total
-            self.store.save_session(server, party_name, session)
+        tokens = result.usage.total
+        self.store.update_session(server, party_name, lambda s: s.__setitem__("tokens", s.get("tokens", 0) + tokens))
 
 
 def _tool_answer(tool_use_id: str, text: str, is_error: bool) -> dict:

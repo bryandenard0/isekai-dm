@@ -148,11 +148,12 @@ def test_bot_dry_run_is_reproducible(capsys):
     first = capsys.readouterr().out
     main(["bot", "--dry-run"])
     assert capsys.readouterr().out == first
-    for needle in ("Party Lanterns created", "2 of 4 here; a session needs 3", "🎲 The DM takes in what",
+    for needle in ("Party Lanterns created", "2 of 4 here; a session needs 3", "🎲 The DM is not connected yet",
                    "Session ended", "paused after 30 minutes", "STATUS ─ Kaito", "only Kaito sees this"):
         assert needle in first, needle
     shown = first.split("=== The party log")[0]
-    assert shown.count("[#Lanterns thread] 🎲 The DM takes in what") == 3     # three bursts, one reply each
+    # with no API key the DM is offline: two opening scenes and three bursts, one reply each
+    assert shown.count("[#Lanterns thread] 🎲 The DM is not connected yet") == 5
 
 
 def test_bot_without_token(capsys, monkeypatch, tmp_path):

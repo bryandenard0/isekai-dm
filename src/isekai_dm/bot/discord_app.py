@@ -58,6 +58,15 @@ async def post_replies(client, replies: list[Reply]) -> None:
         await channel.send(r.text)
 
 
+async def tick_once(client, server_ids: list[str]) -> None:
+    """One timer tick: post pause notices, then run each due DM turn in a worker thread (a model call takes seconds
+    and must not block Discord's event loop) and post its replies."""
+    turns, notices = client.core.due(server_ids)
+    await post_replies(client, notices)
+    for turn in turns:
+        await post_replies(client, await asyncio.to_thread(client.core.run, turn))
+
+
 def admin_channel(guild, settings: Settings):
     return discord.utils.get(guild.text_channels, name=settings.admin_channel)
 
@@ -268,7 +277,7 @@ class IsekaiBot(discord.Client):
         await self.wait_until_ready()
         while not self.is_closed():
             try:
-                await post_replies(self, self.core.tick([str(g.id) for g in self.guilds]))
+                await tick_once(self, [str(g.id) for g in self.guilds])
             except Exception:  # keep the loop alive; the error is logged
                 log.exception("tick failed")
             await asyncio.sleep(TICK_SECONDS)

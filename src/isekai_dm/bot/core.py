@@ -10,6 +10,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from isekai_dm.ai.client import AnthropicClient, DMClient, OfflineClient
+from isekai_dm.ai.pricing import check_model
+from isekai_dm.ai.primer import dm_rules, load_primer
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -24,8 +27,9 @@ from isekai_dm.bot.admin import (
     switched_off_text,
     withdraw_claim,
 )
-from isekai_dm.bot.batching import Batcher, placeholder_reply
+from isekai_dm.bot.batching import Batcher, batch_lines
 from isekai_dm.bot.config import Settings
+from isekai_dm.bot.dm import DM
 from isekai_dm.bot.parties import (
     create_party,
     invite,
@@ -110,17 +114,38 @@ def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str
     return [f"```\n{p}\n```" for p in parts] if code else parts
 
 
+@dataclass(frozen=True)
+class Turn:
+    """A DM call waiting to run: a due batch of chat, or a session's opening scene."""
+    server: str
+    party: str
+    thread: str
+    lines: tuple[str, ...] = ()
+    since: float | None = None
+    opening: bool = False
+
+
+def make_client(settings: Settings) -> DMClient:
+    """Claude when there is a key; otherwise an offline DM that says so and spends nothing."""
+    return AnthropicClient(settings.anthropic_api_key) if settings.anthropic_api_key else OfflineClient()
+
+
 def _replies(text: str, **kw) -> list[Reply]:
     return [Reply(part, **kw) for part in split_message(text, code=kw.get("code", False))]
 
 
 class BotCore:
     def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
-                 rng: random.Random | None = None) -> None:
+                 rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None) -> None:
         self.store, self.srd, self.settings, self.clock = store, srd, settings, clock
         self.rng = rng or random.Random()
         self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
+        self._openings: list[Turn] = []                  # sessions started since the last tick
+        check_model(settings.dm_model)                   # an unpriced model is a startup error
+        self.dm = DM(client=client or make_client(settings), srd=srd, store=store, settings=settings,
+                     rules=dm_rules(), primer=primer if primer is not None else load_primer(settings.world_primer),
+                     clock=clock, rng=self.rng)
 
     # --- slash commands ------------------------------------------------------------------
     def command(self, server: str, player: str, command: str, /, *, is_admin: bool = False, **args) -> list[Reply]:
@@ -205,8 +230,10 @@ class BotCore:
         session = start_session(self.store, server, player, self.clock())
         party = party_of(self.store, server, player)
         names = ", ".join(member_names(self.store, server, {"members": session["players"]}))
-        return _replies(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread. "
-                        "(The \"Previously on…\" recap arrives with the AI DM in Plan 6.)")
+        if party.get("thread"):
+            self._openings.append(Turn(server, party["name"], party["thread"], opening=True))
+        return _replies(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
+                        "the DM opens the scene there.")
 
     def _cmd_session_end(self, server, player):
         text = end_session(self.store, server, player, self.clock())
@@ -287,19 +314,33 @@ class BotCore:
         return []
 
     def tick(self, servers: Iterable[str]) -> list[Reply]:
-        """Run on a timer: answer every batch that is due, then pause sessions that went silent."""
+        """Run on a timer: pause silent sessions, then run every due DM turn. (The adapter runs the turns in a
+        worker thread through due() and run(), so a model call never blocks Discord.)"""
+        turns, out = self.due(servers)
+        for turn in turns:
+            out += self.run(turn)
+        return out
+
+    def due(self, servers: Iterable[str]) -> tuple[list[Turn], list[Reply]]:
+        """The DM turns that are due (openings first, then batches), and the pause notices. Quick: no model calls."""
         now = self.clock()
-        out: list[Reply] = []
+        turns, self._openings = self._openings, []
         for batch in self.batcher.due(now):
             server, party_name = self._where.pop(batch.thread)
-            if active_session(self.store, server, party_name) is None:
-                continue
-            text = placeholder_reply(batch)
-            self.store.append_log(server, party_name, now, "dm", "bot", text)
-            out += _replies(text, channel=batch.thread)
+            if active_session(self.store, server, party_name) is not None:
+                turns.append(Turn(server, party_name, batch.thread, tuple(batch_lines(batch)), batch.messages[0].at))
+        out: list[Reply] = []
         for server in servers:
             for party, text in check_pauses(self.store, server, now, self.settings.pause_minutes):
                 if party.get("thread"):
                     self.batcher.drop(party["thread"])
                     out += _replies(f"🌙 {text}", channel=party["thread"])
-        return out
+        return turns, out
+
+    def run(self, turn: Turn) -> list[Reply]:
+        """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
+        if turn.opening:
+            posts = self.dm.opening(turn.server, turn.party)
+        else:
+            posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)
+        return [r for text in posts for r in _replies(text, channel=turn.thread)]
