@@ -143,7 +143,7 @@ def test_the_command_tree(core):
         "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
-        "tips", "lessons", "character story", "reincarnate"}
+        "tips", "lessons", "character story", "reincarnate", "character retire"}
 
 
 def test_replies_map_to_response_then_followups():

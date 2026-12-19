@@ -228,6 +228,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
                     unfinished: str | None = None) -> None:
         await run(interaction, "story", backstory=backstory, goal=goal, unfinished=unfinished)
 
+    @character.command(name="retire", description="Retire your character for good and start over in the White Void")
+    async def retire(interaction: discord.Interaction) -> None:
+        await run(interaction, "retire")
+
     @character.command(name="withdraw", description="Withdraw your sibling claim and take three offers instead")
     async def withdraw(interaction: discord.Interaction) -> None:
         await run(interaction, "withdraw")

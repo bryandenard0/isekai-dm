@@ -559,3 +559,58 @@ def test_offline_draft(core):
     out = core.run(core.due(["g"])[0][0])
     assert out[0].text.startswith("The goddess can't put pen to paper right now. I kept your answers")
     assert out[-1].buttons[0].label == "Keep it"
+
+
+def _arrive(core, player="u5"):
+    _walk_to(core, "draft", player)
+    out = core.run(core.due(["g"])[0][0])                     # offline: the answers become the backstory
+    return _press(core, out, "Keep it", player)
+
+
+def test_keep_arrives_in_aetheris(core):
+    out = _arrive(core)
+    ch = core.store.character_of("g", "u5")
+    assert ch.name == "Haru" and ch.class_index == "rogue" and ch.gift_id
+    texts = [r.text for r in out]
+    assert texts[1] == "Then it's yours."
+    status = next(r for r in out if r.code)
+    assert "STATUS ─ Haru" in status.text and status.channel == "v1"
+    assert any(t.startswith("The top line is your class, level and species.") for t in texts)
+    assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
+                         "an invite.") and out[-1].archive
+    p = core.store.load_profile("g", "Haru")
+    assert p["appearance"] == "Tall, with a scar." and p["backstory"] == "A clerk. A truck. My brother."
+    [r] = core.command("g", "u5", "reincarnate", display="Haru")
+    assert r.text.startswith("You already play Haru.")
+
+
+def test_write_my_own_points_to_character_story(core):
+    _walk_to(core, "draft")
+    out = core.run(core.due(["g"])[0][0])
+    out = _press(core, out, "I'll write my own")
+    assert out[1].text == "Then it's yours. If it ever stops fitting, rewrite any of it with /character story."
+
+
+def test_retire_then_reincarnate(core):
+    _party(core)
+    [r] = core.command("g", "u1", "retire")
+    assert r.ephemeral and r.text == ("Retiring is permanent: Kaito leaves the story, and you start over in the White "
+                                      "Void. Kaito's Gift returns to the world.")
+    assert [b.label for b in r.buttons] == ["Retire Kaito", "Keep playing"] and r.buttons[0].style == "danger"
+    [keep] = core.button("g", "u1", r.buttons[1].custom_id)
+    assert keep.edit and keep.text == "Kaito keeps going." and core.store.character_of("g", "u1")
+    [other] = core.button("g", "u2", r.buttons[0].custom_id)
+    assert other.ephemeral and other.text == "That isn't your choice to make."
+    gift_id = core.store.character_of("g", "u1").gift_id
+    [done] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert done.edit and done.text == "🕯️ Kaito has retired. Use /reincarnate when you're ready."
+    assert core.store.character_of("g", "u1") is None
+    assert core.store.load_pool("g").is_free(gift_id)
+    assert core.store.load_profile("g", "Kaito")["retired"] is True
+    party = core.store.load_party("g", "Lanterns")
+    assert party["members"] == ["u2"] and party["leader"] == "u2"
+    assert any(e.text == "🕯️ Kaito retired from adventuring." for e in core.store.read_log("g", "Lanterns"))
+    [again] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert again.ephemeral and again.text == "That choice has passed."
+    [r] = core.command("g", "u1", "reincarnate", display="Kai")
+    assert r.text == "✨ The White Void opens for you."

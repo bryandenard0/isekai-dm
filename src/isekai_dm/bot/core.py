@@ -7,7 +7,7 @@ from __future__ import annotations
 import random
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from isekai_dm.ai.client import AnthropicClient, DMClient, DMClientError, OfflineClient
@@ -68,20 +68,23 @@ from isekai_dm.bot.sessions import (
     start_session,
 )
 from isekai_dm.bot.void import (
+    RETIRE_WARNING,
     TYPED,
     VoidOpen,
     answer,
     ask,
     by_thread,
     cancel,
+    finish,
     open_void,
     press,
+    retire,
     set_draft,
     take_asks,
 )
 from isekai_dm.bot.void import load as load_creation
 from isekai_dm.bot.void import set_thread as set_void_thread
-from isekai_dm.bot.void_text import chosen_text, screen
+from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_tour
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
@@ -214,7 +217,8 @@ class BotCore:
         if pending:
             return [Reply(pending, ephemeral=True)]
         if ch is None:
-            raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+            raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
+                           "with /character pregen.")
         return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
 
     def _cmd_sibling(self, server, player, name: str, of: str):
@@ -297,8 +301,44 @@ class BotCore:
         return out + self._void_next(server, player, step, c)
 
     def _void_next(self, server: str, player: str, step: str, c: dict) -> list[Reply]:
-        """What the goddess says after a step is done."""
-        return self._void_posts(server, player, c, lead=chosen_text(self.srd, step, c))
+        """What the goddess says after a step is done; after the last one, the arrival in Aetheris."""
+        lead = chosen_text(self.srd, step, c)
+        if c["step"] != "status":
+            return self._void_posts(server, player, c, lead=lead)
+        try:
+            ch = finish(self.srd, self.store, server, player)
+        except (BotError, GiftError) as e:
+            return _replies(f"{e} Start over with /reincarnate cancel, then /reincarnate.", channel=c["thread"])
+        out = _replies(lead, channel=c["thread"]) if lead else []
+        out += _replies(render_status(self.srd, ch), channel=c["thread"], code=True)
+        out += _replies(status_tour(self.srd, ch), channel=c["thread"])
+        arrival = _replies(arrival_text(ch), channel=c["thread"])
+        return out + arrival[:-1] + [replace(arrival[-1], archive=True)]
+
+    # --- retiring ---------------------------------------------------------------------------------
+    def _cmd_retire(self, server, player):
+        ch = self.store.character_of(server, player)
+        if ch is None:
+            raise BotError("You don't have a character to retire.")
+        key = f"isekai:retire:{server}:{player}"
+        return [Reply(RETIRE_WARNING.format(name=ch.name), ephemeral=True,
+                      buttons=(Button(f"Retire {ch.name}"[:80], f"{key}:yes:{ch.name}"[:100], "danger"),
+                               Button("Keep playing", f"{key}:no:{ch.name}"[:100])))]
+
+    def _retire_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        try:
+            _prefix, _kind, target, owner, choice, name = custom_id.split(":", 5)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target != server or owner != player:
+            return [Reply("That isn't your choice to make.", ephemeral=True)]
+        if choice != "yes":
+            return [Reply(f"{name} keeps going.", edit=True)]
+        try:
+            text = retire(self.store, server, player, name, self.clock())
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply(text, edit=True)]
 
     def _void_message(self, server: str, player: str, c: dict, text: str) -> list[Reply]:
         """At a typed step a message is the answer; at any other step it's a question for the goddess."""
@@ -446,7 +486,8 @@ class BotCore:
     def _own_character(self, server, player):
         ch = self.store.character_of(server, player)
         if ch is None:
-            raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+            raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
+                           "with /character pregen.")
         return ch
 
     def _cmd_tips(self, server, player, setting: str):
@@ -493,7 +534,8 @@ class BotCore:
         else:
             ch = self.store.character_of(server, player)
             if ch is None:
-                raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+                raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
+                           "with /character pregen.")
         journal = self.store.load_journal(server, ch.name)
         if not journal:
             return [Reply(f"{ch.name}'s story hasn't been written yet. It begins when a session ends.",
@@ -526,6 +568,8 @@ class BotCore:
         state are checked on every press, so a decision is applied once."""
         if custom_id.startswith("isekai:void:"):
             return self._void_press(server, player, custom_id)
+        if custom_id.startswith("isekai:retire:"):
+            return self._retire_press(server, player, custom_id)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
