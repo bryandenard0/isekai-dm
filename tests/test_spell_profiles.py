@@ -121,3 +121,19 @@ def test_smites_are_riders(srd):
     p = spell_profile(srd, "Searing Smite")
     assert (p.kind, p.casting) == ("rider", "bonus_action")
     assert spell_profile(srd, "Spirit Guardians").kind == "rider"
+
+
+@pytest.mark.parametrize("spell, area", [
+    ("burning-hands", ("cone", 15)), ("thunderwave", ("cube", 15)), ("shatter", ("sphere", 10)),
+    ("acid-splash", ("sphere", 5)), ("sleep", ("sphere", 5)), ("color-spray", ("cone", 15)),
+    ("fog-cloud", ("sphere", 20)), ("darkness", ("sphere", 15)), ("moonbeam", ("cylinder", 5)),
+    ("faerie-fire", ("cube", 20)), ("fire-bolt", None), ("guiding-bolt", None),
+])
+def test_area_shapes_from_text(srd, spell, area):
+    assert spell_profile(srd, spell).area == area
+
+
+def test_of_choice(srd):
+    assert spell_profile(srd, "sleep").of_choice
+    assert not spell_profile(srd, "shatter").of_choice
+    assert not spell_profile(srd, "burning-hands").of_choice

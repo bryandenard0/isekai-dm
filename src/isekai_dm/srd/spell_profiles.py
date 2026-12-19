@@ -28,6 +28,8 @@ _UP_TO = re.compile(r"[Uu]p to (two|three|four|five|six|seven|eight|nine|ten) cr
 _AREA = re.compile(r"[Ee]ach (?:creature|Humanoid)|any number of creatures|creatures of your choice"
                    r"|\b(?:Cube|Sphere|Cylinder|Cone|Line|Emanation)\b|-foot square|-foot-radius")
 _MORE_TARGETS = re.compile(r"(?:target|affect) one additional (?:creature|Humanoid|Beast|target) for each")
+_AREA_SHAPE = re.compile(r"(\d+)-foot(-radius)?(?:-[a-z]+)*(?:,? [\w-]+)*? (Cone|Cube|Sphere|Cylinder|Line|Emanation)\b")
+_OF_CHOICE = re.compile(r"(?:creatures? of your choice|creatures you choose) in")
 _NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 
 
@@ -60,6 +62,8 @@ class SpellProfile:
     per_slot_targets: int = 0        # extra targets per slot level above `level` (Hold Person, Bless)
     ends_next_turn: bool = False     # its conditions last "until the end of your next turn"
     range_ft: int | None = None      # feet; 5 for Touch, 0 for Self, None for no limit (Sight, miles, Special)
+    area: tuple[str, int] | None = None  # (shape, feet): ("cone", 15), ("sphere", 10) = radius
+    of_choice: bool = False          # the caster picks which creatures in the area are affected
 
 
 OVERRIDES: dict[str, dict] = {
@@ -118,6 +122,12 @@ def _max_targets(description: str) -> int | None:
     return None if _AREA.search(description) else 1
 
 
+def parse_area(description: str) -> tuple[str, int] | None:
+    """The spell's first area: '15-foot Cone' -> ("cone", 15); '10-foot-radius Sphere' -> ("sphere", 10)."""
+    m = _AREA_SHAPE.search(description)
+    return (m.group(3).lower(), int(m.group(1))) if m else None
+
+
 def _compact(dice: str) -> str:
     return re.sub(r"\s+", "", dice)
 
@@ -174,6 +184,8 @@ def _parse(record: dict) -> SpellProfile:
         per_slot_targets=1 if _MORE_TARGETS.search(text) else 0,
         ends_next_turn="until the end of your next turn" in description,
         range_ft=parse_range(record.get("range", "")),
+        area=parse_area(description),
+        of_choice=bool(_OF_CHOICE.search(description)),
     )
 
 
