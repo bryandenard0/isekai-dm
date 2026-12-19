@@ -1,0 +1,126 @@
+"""One DM turn: check the caps, build the prompt, call the model, roll any checks it asks for, price every call, and
+log everything to the party log before it is posted. No Discord; the client and clock are injected."""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from isekai_dm.ai.checks import CHECK_TOOL, resolve_check
+from isekai_dm.ai.client import DMClient, DMClientError, DMResult
+from isekai_dm.ai.pricing import RATES, price_cents
+from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
+from isekai_dm.bot.admin import over_cap, record_spend
+from isekai_dm.bot.config import Settings
+from isekai_dm.bot.sessions import active_session
+from isekai_dm.srd import Srd
+
+OVER_CAP_TEXT = "📜 The DM has run out of ink for this month. An admin can raise MONTHLY_AI_CAP_USD."
+OVER_BUDGET_TEXT = "📜 This session has run long. End it with /session end and start a fresh one."
+REFUSAL_TEXT = "🌫️ The scene blurs for a moment. Try that another way."
+LOST_TEXT = "🌫️ The DM lost the thread for a moment; say that again."
+NARRATE_NOW = "No more rolls this turn: narrate the outcome now."
+MAX_TOOL_ROUNDS = 4
+
+_SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]*_]*(?=\s|$)")
+
+
+def trim_to_sentence(text: str) -> str:
+    """A reply cut off by max_tokens, trimmed back to its last full sentence."""
+    text = text.strip()
+    ends = list(_SENTENCE_END.finditer(text))
+    return text[:ends[-1].end()] if ends else f"{text}…"
+
+
+@dataclass
+class DM:
+    client: DMClient
+    srd: Srd
+    store: object
+    settings: Settings
+    rules: str
+    primer: str
+    clock: Callable[[], float]
+    rng: object
+
+    # --- public -------------------------------------------------------------------------------
+    def turn(self, server: str, party_name: str, batch: list[str], *, since: float | None = None) -> list[str]:
+        """Answer a batch of party chat. `since` is when the batch began: log entries from then on are the batch."""
+        return self._run(server, party_name, batch, since=since, opening=False)
+
+    def opening(self, server: str, party_name: str) -> list[str]:
+        return self._run(server, party_name, [], since=None, opening=True)
+
+    # --- the turn -----------------------------------------------------------------------------
+    def _run(self, server, party_name, batch, *, since, opening) -> list[str]:
+        session = active_session(self.store, server, party_name)
+        if session is None:
+            return []
+        now = self.clock()
+        if over_cap(self.store, server, "ai", self.settings, now):
+            return self._post(server, party_name, ["notice"], [OVER_CAP_TEXT])
+        if session.get("tokens", 0) >= self.settings.session_token_budget:
+            return self._post(server, party_name, ["notice"], [OVER_BUDGET_TEXT])
+
+        party = self.store.load_party(server, party_name)
+        chars = {p: self.store.character_of(server, p) for p in party["members"]}
+        names = {p: ch.name for p, ch in chars.items() if ch}
+        present = set(session["players"])
+        members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
+                              p in present) for p, ch in chars.items() if ch]
+        roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
+        entries = [e for e in self.store.read_log(server, party_name) if since is None or e.at < since]
+        request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
+                                effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
+                                tools=[CHECK_TOOL], party=party_lines(members),
+                                log=log_lines(entries, names, self.settings.dm_log_lines), batch=batch,
+                                opening=opening)
+
+        posts: list[str] = []
+        rounds = 0
+        while True:
+            try:
+                result = self.client.respond(request)
+            except DMClientError:
+                return posts + self._post(server, party_name, ["notice"], [LOST_TEXT])
+            self._spend(server, party_name, result, now)
+            if result.stop_reason == "refusal":
+                return posts + self._post(server, party_name, ["notice"], [REFUSAL_TEXT])
+            calls = result.tool_calls if result.stop_reason == "tool_use" else []
+            text = trim_to_sentence(result.text) if result.stop_reason == "max_tokens" else result.text
+            if text:
+                posts += self._post(server, party_name, ["dm"], [text])
+            if not calls or rounds > MAX_TOOL_ROUNDS:
+                return posts
+            rounds += 1
+            answers = []
+            for call in calls:
+                if rounds > MAX_TOOL_ROUNDS:
+                    answers.append(_tool_answer(call["id"], NARRATE_NOW, True))
+                    continue
+                outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng)
+                if outcome.line:
+                    posts += self._post(server, party_name, ["roll"], [outcome.line])
+                answers.append(_tool_answer(call["id"], outcome.result, outcome.is_error))
+            request.messages = [*request.messages, {"role": "assistant", "content": result.content},
+                                {"role": "user", "content": answers}]
+
+    def _post(self, server, party_name, kinds: list[str], texts: list[str]) -> list[str]:
+        now = self.clock()
+        for kind, text in zip(kinds, texts, strict=True):
+            self.store.append_log(server, party_name, now, kind, "bot", text)
+        return texts
+
+    def _spend(self, server: str, party_name: str, result: DMResult, now: float) -> None:
+        if result.usage.total == 0:
+            return
+        model = result.model if result.model in RATES else self.settings.dm_model   # a fallback model we don't price
+        record_spend(self.store, server, "ai", price_cents(model, result.usage), f"dm turn {party_name}", now)
+        session = active_session(self.store, server, party_name)
+        if session is not None:
+            session["tokens"] = session.get("tokens", 0) + result.usage.total
+            self.store.save_session(server, party_name, session)
+
+
+def _tool_answer(tool_use_id: str, text: str, is_error: bool) -> dict:
+    return {"type": "tool_result", "tool_use_id": tool_use_id, "content": text, "is_error": is_error}
