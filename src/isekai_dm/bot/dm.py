@@ -10,8 +10,9 @@ from isekai_dm.ai.checks import CHECK_TOOL, resolve_check
 from isekai_dm.ai.client import DMClient, DMClientError, DMResult
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
+from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
-from isekai_dm.bot.bible import bible_text
+from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.srd import Srd
@@ -22,6 +23,10 @@ REFUSAL_TEXT = "🌫️ The scene blurs for a moment. Try that another way."
 LOST_TEXT = "🌫️ The DM lost the thread for a moment; say that again."
 NARRATE_NOW = "No more rolls this turn: narrate the outcome now."
 MAX_TOOL_ROUNDS = 4
+LOST_PAGE_TEXT = "📖 The chronicler lost the page; this session's summary will be retried."
+WRAPUP_TRIES = 3
+WRAPUP_MIN_CHAT = 3
+WRAPUP_LOG_LINES = 400
 
 _SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]*_]*(?=\s|$)")
 
@@ -87,7 +92,7 @@ class DM:
                 result = self.client.respond(request)
             except DMClientError:
                 return posts + self._post(server, party_name, ["notice"], [LOST_TEXT])
-            self._spend(server, party_name, result, now)
+            self._spend(server, party_name, result, now, f"dm turn {party_name}")
             if result.stop_reason == "refusal":
                 return posts + self._post(server, party_name, ["notice"], [REFUSAL_TEXT])
             calls = result.tool_calls if result.stop_reason == "tool_use" else []
@@ -109,17 +114,71 @@ class DM:
             request.messages = [*request.messages, {"role": "assistant", "content": result.content},
                                 {"role": "user", "content": answers}]
 
+    # --- the session wrap-up --------------------------------------------------------------------
+    def wrapup(self, server: str, party_name: str) -> list[str]:
+        """Summarize a finished session: the summary (posted and logged), each player's journal, and new world facts.
+        Runs from the worker thread; a failure is retried on later ticks, at most WRAPUP_TRIES times."""
+        job = self.store.load_wrapup(server, party_name)
+        if job is None:
+            return []
+        now = self.clock()
+        entries = [e for e in self.store.read_log(server, party_name, since=job["started"]) if e.at <= job["ended"]]
+        if sum(e.kind == "chat" for e in entries) < WRAPUP_MIN_CHAT:
+            return self._end_wrapup(server, party_name, "Nothing to summarize: fewer than 3 messages.")
+        if getattr(self.client, "offline", False):
+            return self._end_wrapup(server, party_name, "No summary: the DM is not connected.")
+        if over_cap(self.store, server, "ai", self.settings, now):
+            return self._end_wrapup(server, party_name, "No summary: this month's AI budget is spent.")
+
+        names = {}
+        for p in job["players"]:
+            ch = self.store.character_of(server, p)
+            names[p] = ch.name if ch else p
+        players = [names[p] for p in job["players"]]
+        journals = {n: (self.store.load_journal(server, n) or {}).get("text", "") for n in players}
+        request = wrapup_request(model=self.settings.helper_model, log=log_lines(entries, names, WRAPUP_LOG_LINES),
+                                 players=players, journals=journals,
+                                 existing=[e["name"] for e in self.store.entries(server)])
+        try:
+            result = self.client.respond(request)
+            self._spend(server, party_name, result, now, f"wrap-up {party_name}", model=self.settings.helper_model)
+            done = validate(result.json(), players)
+        except (DMClientError, WrapupError):
+            job["tries"] += 1
+            if job["tries"] >= WRAPUP_TRIES:
+                return self._end_wrapup(server, party_name, "The session's summary was skipped after 3 tries.")
+            self.store.save_wrapup(server, party_name, job)
+            return [LOST_PAGE_TEXT]
+
+        self.store.append_log(server, party_name, now, "summary", "bot", done.summary)
+        for name, text in done.journals.items():
+            old = self.store.load_journal(server, name) or {}
+            self.store.save_journal(server, name, {"text": text, "sessions": old.get("sessions", 0) + 1})
+        for kind, name, text in done.facts:
+            if not record_fact(self.store, server, kind, name, text, f"party:{party_name}", now):
+                kept = self.store.load_entry(server, name)["name"]
+                self.store.append_log(server, party_name, now, "note", "bot",
+                                      f"Another party's account of {kept} was kept.")
+        self.store.delete_wrapup(server, party_name)
+        return [f"📖 Session summary: {done.summary}"]
+
+    def _end_wrapup(self, server: str, party_name: str, note: str) -> list[str]:
+        self.store.append_log(server, party_name, self.clock(), "note", "bot", note)
+        self.store.delete_wrapup(server, party_name)
+        return []
+
     def _post(self, server, party_name, kinds: list[str], texts: list[str]) -> list[str]:
         now = self.clock()
         for kind, text in zip(kinds, texts, strict=True):
             self.store.append_log(server, party_name, now, kind, "bot", text)
         return texts
 
-    def _spend(self, server: str, party_name: str, result: DMResult, now: float) -> None:
+    def _spend(self, server: str, party_name: str, result: DMResult, now: float, note: str,
+               model: str | None = None) -> None:
         if result.usage.total == 0:
             return
-        model = result.model if result.model in RATES else self.settings.dm_model   # a fallback model we don't price
-        record_spend(self.store, server, "ai", price_cents(model, result.usage), f"dm turn {party_name}", now)
+        model = result.model if result.model in RATES else (model or self.settings.dm_model)   # an unpriced fallback
+        record_spend(self.store, server, "ai", price_cents(model, result.usage), note, now)
         tokens = result.usage.total
         self.store.update_session(server, party_name, lambda s: s.__setitem__("tokens", s.get("tokens", 0) + tokens))
 

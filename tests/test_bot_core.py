@@ -264,3 +264,36 @@ def test_reply_targets():
     r = Reply("x", admin=True, buttons=(Button("Approve", "isekai:approve:g:claim-1", "success"),))
     assert r.admin and r.buttons[0].custom_id == "isekai:approve:g:claim-1" and r.dm is None and not r.edit
     assert Reply("y", dm="u3").dm == "u3"
+
+
+def test_session_end_then_the_wrapup_posts_in_the_thread(core):
+    from isekai_dm.ai.client import ScriptedClient, Usage, json_result, text_result
+    summary = {"summary": "Kaito opened the gate.", "journals": [], "facts": []}
+    core.dm.client = ScriptedClient([text_result("Scene."), text_result("Gate."),
+                                     json_result(summary, Usage(10, 5))])
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    core.tick(["g"])
+    for i, text in enumerate(("a", "b", "c")):
+        core.clock_.now = float(i)
+        core.message("g", "u1", "t9", text)
+    core.clock_.now = 10.0
+    core.tick(["g"])
+    [r] = core.command("g", "u1", "session_end")
+    assert r.text.startswith("🌙 Session ended")
+    [r] = core.tick(["g"])
+    assert r.channel == "t9" and r.text == "📖 Session summary: Kaito opened the gate."
+
+
+def test_a_pause_queues_a_wrapup(core):
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    core.tick(["g"])
+    core.clock_.now = 31 * 60.0
+    out = core.tick(["g"])
+    assert "paused after 30 minutes" in out[0].text
+    assert core.store.wrapups("g") == []          # offline: noted in the log, not retried
+    assert core.store.read_log("g", "Lanterns")[-1].text in ("No summary: the DM is not connected.",
+                                                            "Nothing to summarize: fewer than 3 messages.")

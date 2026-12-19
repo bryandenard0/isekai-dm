@@ -103,6 +103,7 @@ class ScriptedClient:
 
 class OfflineClient:
     """Used when there is no API key: every turn says so and spends nothing."""
+    offline = True
 
     def respond(self, request: DMRequest) -> DMResult:
         return text_result(OFFLINE_TEXT, Usage(0, 0), model="offline")

@@ -123,6 +123,7 @@ class Turn:
     lines: tuple[str, ...] = ()
     since: float | None = None
     opening: bool = False
+    wrapup: bool = False
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -322,24 +323,34 @@ class BotCore:
         return out
 
     def due(self, servers: Iterable[str]) -> tuple[list[Turn], list[Reply]]:
-        """The DM turns that are due (openings first, then batches), and the pause notices. Quick: no model calls."""
+        """The pause notices and the DM turns that are due (wrap-ups, openings, then batches). Quick: no model calls."""
         now = self.clock()
-        turns, self._openings = self._openings, []
-        for batch in self.batcher.due(now):
-            server, party_name = self._where.pop(batch.thread)
-            if active_session(self.store, server, party_name) is not None:
-                turns.append(Turn(server, party_name, batch.thread, tuple(batch_lines(batch)), batch.messages[0].at))
         out: list[Reply] = []
         for server in servers:
             for party, text in check_pauses(self.store, server, now, self.settings.pause_minutes):
                 if party.get("thread"):
                     self.batcher.drop(party["thread"])
                     out += _replies(f"🌙 {text}", channel=party["thread"])
+        turns: list[Turn] = []
+        for server in servers:                       # wrap-ups first, so a new session's recap can use them
+            for job in self.store.wrapups(server):
+                party = self.store.load_party(server, job["party"]) or {}
+                turns.append(Turn(server, job["party"], party.get("thread") or "", wrapup=True))
+        turns += self._openings
+        self._openings = []
+        for batch in self.batcher.due(now):
+            server, party_name = self._where.pop(batch.thread)
+            if active_session(self.store, server, party_name) is not None:
+                turns.append(Turn(server, party_name, batch.thread, tuple(batch_lines(batch)), batch.messages[0].at))
         return turns, out
 
     def run(self, turn: Turn) -> list[Reply]:
         """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
-        if turn.opening:
+        if turn.wrapup:
+            posts = self.dm.wrapup(turn.server, turn.party)
+            if not turn.thread:                      # the party is gone: its records are still written
+                return []
+        elif turn.opening:
             posts = self.dm.opening(turn.server, turn.party)
         else:
             posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)

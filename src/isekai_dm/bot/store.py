@@ -34,9 +34,11 @@ CREATE TABLE IF NOT EXISTS world_bible (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
 CREATE TABLE IF NOT EXISTS journals (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS wrapups (
+    server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
-          "journals")
+          "journals", "wrapups")
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,23 @@ class SqlStore:
     def load_journal(self, server: str, character: str) -> dict | None:
         rows = self._exec("SELECT data FROM journals WHERE server = ? AND name_key = ?", (server, _name_key(character)))
         return json.loads(rows[0][0]) if rows else None
+
+    # --- session wrap-ups waiting to run (own table: the DM's worker thread owns them) -----------
+    def save_wrapup(self, server: str, party: str, data: dict) -> None:
+        self._exec("INSERT INTO wrapups (server, party_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, party_key) DO UPDATE SET data = excluded.data",
+                   (server, _key(party), json.dumps(data)))
+
+    def load_wrapup(self, server: str, party: str) -> dict | None:
+        rows = self._exec("SELECT data FROM wrapups WHERE server = ? AND party_key = ?", (server, _key(party)))
+        return json.loads(rows[0][0]) if rows else None
+
+    def wrapups(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM wrapups WHERE server = ? ORDER BY party_key", (server,))
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_wrapup(self, server: str, party: str) -> None:
+        self._exec("DELETE FROM wrapups WHERE server = ? AND party_key = ?", (server, _key(party)))
 
     # --- spend --------------------------------------------------------------------------------
     def record_spend(self, server: str, at: float, kind: str, cents: int, note: str) -> None:
