@@ -8,12 +8,14 @@ from dataclasses import dataclass
 
 from isekai_dm.ai.checks import CHECK_TOOL, resolve_check
 from isekai_dm.ai.client import DMClient, DMClientError, DMResult
+from isekai_dm.ai.fight_ai import FIGHT_STARTED, FIGHT_TOOL
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
+from isekai_dm.bot.fights import FightError, opening_text, start_fight
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.sessions import active_session
@@ -91,9 +93,11 @@ class DM:
             story = [f"Previously: {e.text}" for e in summaries[-2:]]
             entries = entries[last + 1:]
         story += log_lines(entries, names, self.settings.dm_log_lines)
+        fighting = self.store.load_fight(server, party_name) is not None
+        tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
-                                tools=[CHECK_TOOL], party=party_lines(members),
+                                tools=tools, party=party_lines(members),
                                 log=story, batch=batch,
                                 opening=opening,
                                 bible=bible_text(self.store.entries(server), self.settings.bible_max_chars),
@@ -123,6 +127,13 @@ class DM:
                 if rounds > MAX_TOOL_ROUNDS:
                     answers.append(_tool_answer(call["id"], NARRATE_NOW, True))
                     continue
+                if call.get("name") == FIGHT_TOOL["name"]:
+                    text, is_error = self._start_fight(server, party_name, call.get("input", {}), session, now)
+                    if not is_error:
+                        posts += self._post(server, party_name, ["fight"], [text])
+                        text = FIGHT_STARTED
+                    answers.append(_tool_answer(call["id"], text, is_error))
+                    continue
                 outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng)
                 if outcome.line:
                     posts += self._post(server, party_name, ["roll"], [outcome.line])
@@ -133,6 +144,17 @@ class DM:
                 answers.append(_tool_answer(call["id"], outcome.result, outcome.is_error))
             request.messages = [*request.messages, {"role": "assistant", "content": result.content},
                                 {"role": "user", "content": answers}]
+
+    def _start_fight(self, server, party_name, spec: dict, session: dict, now: float) -> tuple[str, bool]:
+        """(the fight's opening post, False), or (why the layout was refused, True)."""
+        if self.store.load_fight(server, party_name) is not None:
+            return "A fight is already on.", True
+        try:
+            fight = start_fight(self.srd, self.store, server, party_name, spec, self.rng, now,
+                                players=set(session["players"]))
+        except FightError as e:
+            return f"The engine refused that layout: {e} Fix it and call start_fight again.", True
+        return opening_text(fight), False
 
     def _teach(self, server: str, outcome, session_started: float) -> str:
         """Mark the roll's lesson learned and decide its tip, in one profile write. Tips on: once per kind of roll

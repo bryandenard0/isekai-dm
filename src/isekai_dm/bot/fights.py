@@ -12,6 +12,8 @@ from isekai_dm.bot import BotError
 from isekai_dm.combat.board import BoardError, board_from_layout
 from isekai_dm.combat.combatant import from_character, from_monster, sync_to_character
 from isekai_dm.combat.encounter import Encounter
+from isekai_dm.present.board_text import render_board_text
+from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.srd import Srd
 from isekai_dm.srd.loader import SrdLookupError
 
@@ -35,6 +37,8 @@ class Fight:
     enc: Encounter
     fighters: dict[str, str]                 # player -> character name (its combatant id)
     reason: str = ""
+    round: int = 1
+    announced: bool = False                  # the round's prompt has been posted
     deadline: float = 0.0
     extended: bool = False
     plans: dict[str, list[dict]] = field(default_factory=dict)   # character name -> planned steps this round
@@ -51,7 +55,8 @@ class Fight:
     def to_doc(self) -> dict:
         blob = base64.b64encode(pickle.dumps(self.enc)).decode("ascii")
         return {"format": FORMAT, "party": self.party, "thread": self.thread, "encounter": blob,
-                "fighters": self.fighters, "reason": self.reason, "deadline": self.deadline,
+                "fighters": self.fighters, "reason": self.reason, "round": self.round,
+                "announced": self.announced, "deadline": self.deadline,
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
                 "hurt": sorted(self.hurt)}
 
@@ -60,8 +65,8 @@ class Fight:
         if doc.get("format") != FORMAT:
             raise ValueError("Another fight format.")
         enc = pickle.loads(base64.b64decode(doc["encounter"]))
-        return cls(doc["party"], doc["thread"], enc, doc["fighters"], doc["reason"], doc["deadline"],
-                   doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]))
+        return cls(doc["party"], doc["thread"], enc, doc["fighters"], doc["reason"], doc["round"], doc["announced"],
+                   doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -89,26 +94,38 @@ def cr_cap(level: int) -> float:
     return max(0.25, level / 4)
 
 
-def _present_fighters(store, server: str, party: dict, now: float) -> dict[str, str]:
+def _present_fighters(store, server: str, party: dict, now: float, players=None) -> dict[str, str]:
     from isekai_dm.bot.sessions import HERE_WINDOW
     marks = party.get("here", {})
     out = {}
     for p in party["members"]:
         ch = store.character_of(server, p)
-        if ch is not None and p in marks and now - marks[p] <= HERE_WINDOW:
+        here = p in players if players is not None else p in marks and now - marks[p] <= HERE_WINDOW
+        if ch is not None and not ch.dead and here:
             out[p] = ch.name
     return out
 
 
+def _terrain(spec_terrain) -> dict[str, list[str]]:
+    """The tool sends [{"kind", "squares"}]; a dict of kind -> squares is taken too."""
+    if isinstance(spec_terrain, dict):
+        return spec_terrain
+    out: dict[str, list[str]] = {}
+    for t in spec_terrain or []:
+        out.setdefault(str(t.get("kind")), []).extend(t.get("squares") or [])
+    return out
+
+
 def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: random.Random,
-                now: float) -> Fight:
-    """Check the DM's layout against the rules and the budget, then roll initiative. Raises FightError."""
+                now: float, players=None) -> Fight:
+    """Check the DM's layout against the rules and the budget, then roll initiative. Fighters are `players` (the
+    session's) or, without it, the members marked here. Raises FightError."""
     if store.load_fight(server, party_name) is not None:
         raise FightError("A fight is already on.")
     party = store.load_party(server, party_name)
     if party is None:
         raise FightError(f"There's no party called {party_name}.")
-    fighters = _present_fighters(store, server, party, now)
+    fighters = _present_fighters(store, server, party, now, players)
     if not fighters:
         raise FightError("No one in the party is here to fight.")
     characters = {p: store.character_of(server, p) for p in fighters}
@@ -145,7 +162,7 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
     party_side = [from_character(srd, characters[p], protected=True) for p in fighters]
     combatants = [*party_side, *enemies]
-    layout = {"size": spec.get("size"), "terrain": spec.get("terrain") or {}, "positions": positions,
+    layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
               "party_start": list(spec.get("party_start") or [])}
     try:
         board = board_from_layout(layout, combatants, ambient=light)
@@ -155,9 +172,25 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     surprised = ({c.id for c in party_side} if surprise == "party"
                  else {c.id for c in enemies} if surprise == "enemies" else set())
     enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board)
-    fight = Fight(party_name, party.get("thread") or "", enc, fighters, str(spec.get("reason", "")))
+    fight = Fight(party_name, party.get("thread") or "", enc, fighters, str(spec.get("reason", "")),
+                  deadline=now + ROUND_SECONDS)
     save_fight(store, server, fight)
     return fight
+
+
+# --- what the thread sees --------------------------------------------------------------------------
+def board_text(fight: Fight, viewer: str | None = None) -> str:
+    return "```\n" + render_board_text(fight.enc, fight.names, viewer) + "\n```"
+
+
+def opening_text(fight: Fight) -> str:
+    return (f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}\n"
+            f"{board_text(fight)}")
+
+
+def round_prompt(fight: Fight) -> str:
+    return (f"Round {fight.round}. Post what you do, in any order: move, attack, cast, hide… (A message starting with "
+            f"( is table talk.) The round plays out when everyone has posted, or <t:{int(fight.deadline)}:R>.")
 
 
 def end_fight(store, server: str, fight: Fight) -> list[str]:
