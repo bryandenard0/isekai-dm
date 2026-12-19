@@ -125,7 +125,8 @@ def test_the_command_tree(core):
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
         "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
-        "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show"}
+        "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
+        "tips", "lessons", "character story"}
 
 
 def test_replies_map_to_response_then_followups():
@@ -282,3 +283,9 @@ def test_lore_kind_is_a_choice_list(core):
     add = next(c for c in lore.commands if c.name == "add")
     kind = next(p for p in add.parameters if p.name == "kind")
     assert [c.value for c in kind.choices] == ["place", "person", "faction", "event", "item"]
+
+
+def test_tips_is_a_choice_list(core):
+    bot = IsekaiBot(core, Settings())
+    tips = next(c for c in bot.tree.get_commands() if c.name == "tips")
+    assert [c.value for c in tips.parameters[0].choices] == ["on", "off"]

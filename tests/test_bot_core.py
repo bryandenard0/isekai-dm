@@ -346,3 +346,42 @@ def test_a_long_lore_list_splits(core):
                      text="Something happened that the whole town still talks about. " * 4)
     replies = core.command("g", "a1", "admin_lore_list", is_admin=True)
     assert len(replies) > 1 and all(len(r.text) <= 2000 and r.ephemeral for r in replies)
+
+
+# --- Plan 6c: tips, lessons and story threads ------------------------------------------------------
+def test_tips_command(core):
+    core.command("g", "u1", "pregen", name="Kaito")
+    [r] = core.command("g", "u1", "tips", setting="off")
+    assert r.ephemeral and r.text == ("💡 Tips are off. You'll still get one tip the first time you meet a rule "
+                                      "you've never seen.")
+    [r] = core.command("g", "u1", "tips", setting="on")
+    assert r.text == "💡 Tips are on. The bot explains each roll the first time it comes up in a session."
+    assert core.store.load_profile("g", "Kaito")["tips"] is True
+    [r] = core.command("g", "u7", "tips", setting="on")
+    assert "/character pregen" in r.text
+
+
+def test_lessons_command(core):
+    from isekai_dm.bot.profiles import change_profile
+    core.command("g", "u1", "pregen", name="Kaito")
+    change_profile(core.store, "g", "Kaito", lambda p: p["learned"].append("saving-throw"))
+    [r] = core.command("g", "u2", "lessons", name="kaito")
+    assert r.ephemeral and r.code
+    lines = r.text.split("\n")[1:]                 # past the code fence
+    assert lines[:5] == ["LESSONS ─ Kaito", "", "⬜ Ability checks", "✅ Saving throws",
+                         "⬜ Attack rolls and AC · comes with fights"]
+    assert "⬜ Sneak Attack · comes with fights" in lines
+    [r] = core.command("g", "u2", "lessons", name="Nobody")
+    assert r.text == "There's no character called Nobody on this server."
+
+
+def test_character_story_command(core):
+    core.command("g", "u1", "pregen", name="Kaito")
+    [r] = core.command("g", "u1", "story")
+    assert r.ephemeral and r.code and r.text.startswith("```\nSTORY THREADS ─ Kaito\n\nOld life: A night-shift clerk")
+    assert "Goal: Become someone people tell stories about." in r.text
+    replies = core.command("g", "u1", "story", goal="Find my brother's number.")
+    assert replies[0].text == "🧵 Saved. The DM reads these every turn." and replies[0].ephemeral
+    assert "Goal: Find my brother's number." in replies[1].text and replies[1].code
+    [r] = core.command("g", "u1", "story", unfinished="word " * 30)
+    assert r.text == "Keep the unfinished thing under 25 words."
