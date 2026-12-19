@@ -1,4 +1,4 @@
-from isekai_dm.bot.batching import Batcher, placeholder_reply
+from isekai_dm.bot.batching import Batcher, batch_lines
 
 
 def test_a_burst_flushes_once_in_order():
@@ -38,11 +38,9 @@ def test_threads_batch_apart():
     assert b.due(50.0) == [] and b.next_due() is None
 
 
-def test_placeholder_names_everyone():
+def test_batch_lines_name_every_message():
     b = Batcher()
-    for who in ("Kaito", "Mira", "Rin", "Mira"):
-        b.add("t", who, "x", 0.0)
+    for who, text in (("Kaito", "I open it"), ("Mira", "careful"), ("Kaito", "quietly")):
+        b.add("t", who, text, 0.0)
     [batch] = b.due(10.0)
-    assert placeholder_reply(batch) == "🎲 The DM takes in what Kaito, Mira and Rin said… (the AI DM arrives in Plan 6)"
-    b.add("t", "Kaito", "x", 20.0)
-    assert placeholder_reply(b.due(30.0)[0]).startswith("🎲 The DM takes in what Kaito said…")
+    assert batch_lines(batch) == ["Kaito: I open it", "Mira: careful", "Kaito: quietly"]

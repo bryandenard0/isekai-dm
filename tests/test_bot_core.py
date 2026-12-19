@@ -136,11 +136,17 @@ def test_the_bot_stays_quiet(core):
     assert core.store.read_log("g", "Lanterns") == []
 
 
-def test_a_burst_gets_one_reply_and_everything_is_logged(core):
+def test_a_burst_gets_one_dm_turn_and_everything_is_logged(core):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result
+    core.dm.client = client = ScriptedClient([text_result("Morning mist over the harbor.", Usage(10, 5)),
+                                              text_result("The door groans open.", Usage(10, 5))])
     _party(core)
     core.command("g", "u2", "here")
     [r] = core.command("g", "u1", "session_start")
     assert "Session started for Lanterns with Kaito, Mira" in r.text and not r.ephemeral
+    assert "the DM opens the scene there" in r.text
+    [r] = core.tick(["g"])                                         # the opening scene
+    assert r.channel == "t9" and r.text == "Morning mist over the harbor."
     for i, (who, text) in enumerate((("u1", "I open the door"), ("u2", "I follow"), ("u1", "quietly"))):
         core.clock_.now = float(i)
         assert core.message("g", who, "t9", text) == []
@@ -150,11 +156,64 @@ def test_a_burst_gets_one_reply_and_everything_is_logged(core):
     assert core.tick(["g"]) == []
     core.clock_.now = 6.0
     [r] = core.tick(["g"])
-    assert r.channel == "t9" and r.text.startswith("🎲 The DM takes in what Kaito and Mira said")
+    assert r.channel == "t9" and r.text == "The door groans open."
+    text = client.requests[1].messages[0]["content"]
+    assert "Kaito: I open the door\nMira: I follow\nKaito: quietly" in text
+    assert "DM: Morning mist over the harbor." in text and text.count("I open the door") == 1
     assert core.store.read_log("g", "Lanterns")[-1].kind == "dm"
     [r] = core.command("g", "u1", "session_end")
     assert r.text.startswith("🌙 Session ended")
     assert core.message("g", "u1", "t9", "hello?") == []
+
+
+def test_without_a_key_the_dm_is_offline(core):
+    from isekai_dm.ai.client import OFFLINE_TEXT, AnthropicClient, OfflineClient
+    from isekai_dm.bot.core import make_client
+    assert isinstance(core.dm.client, OfflineClient)
+    assert isinstance(make_client(Settings()), OfflineClient)
+    assert isinstance(make_client(Settings(anthropic_api_key="sk-test")), AnthropicClient)
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    [r] = core.tick(["g"])
+    assert r.text == OFFLINE_TEXT
+    from isekai_dm.bot.admin import month_totals
+    assert month_totals(core.store, "g", 0.0)["ai"] == (0, 0)
+
+
+def test_a_batch_whose_session_ended_is_dropped(core):
+    from isekai_dm.ai.client import ScriptedClient
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    core.tick(["g"])
+    core.dm.client = client = ScriptedClient([])
+    core.message("g", "u1", "t9", "one more thing")
+    core.store.delete_session("g", "Lanterns")
+    core.clock_.now = 20.0
+    assert core.tick(["g"]) == [] and client.requests == []
+
+
+def test_due_then_run_is_the_same_as_tick(core):
+    from isekai_dm.ai.client import ScriptedClient, text_result
+    core.dm.client = ScriptedClient([text_result("Scene.")])
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    turns, notices = core.due(["g"])
+    assert notices == [] and len(turns) == 1 and turns[0].opening and turns[0].thread == "t9"
+    assert core.due(["g"]) == ([], [])
+    assert [r.text for r in core.run(turns[0])] == ["Scene."]
+
+
+def test_an_unpriced_model_is_a_startup_error(srd):
+    import pytest as _pytest
+
+    from isekai_dm.ai.pricing import UnknownModel
+    from isekai_dm.bot.core import BotCore
+    from isekai_dm.bot.store import SqliteStore
+    with _pytest.raises(UnknownModel):
+        BotCore(SqliteStore(), srd, Settings(dm_model="claude-unknown"))
 
 
 def test_silence_pauses_the_session_in_its_thread(core):

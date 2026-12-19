@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from isekai_dm.gifts.pool import GiftPool
@@ -56,16 +58,19 @@ class SqlStore:
     """The shared queries. Subclasses set `_ph` (the placeholder) and provide `_conn`."""
     _ph = "?"
     _serial = "INTEGER PRIMARY KEY AUTOINCREMENT"
+    _lock: threading.RLock
 
     def _sql(self, sql: str) -> str:
         return sql.replace("?", self._ph)
 
     def _exec(self, sql: str, args: tuple = ()) -> list[tuple]:
-        cur = self._conn.cursor()
-        cur.execute(self._sql(sql), args)
-        rows = cur.fetchall() if cur.description else []
-        self._conn.commit()
-        return rows
+        """One statement, committed. The lock lets the DM's worker thread share the store with the event loop."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(self._sql(sql), args)
+            rows = cur.fetchall() if cur.description else []
+            self._conn.commit()
+            return rows
 
     def _init_schema(self) -> None:
         for statement in SCHEMA.format(serial=self._serial).split(";"):
@@ -125,6 +130,15 @@ class SqlStore:
         rows = self._exec("SELECT data FROM sessions WHERE server = ? AND party_key = ?", (server, _key(party)))
         return json.loads(rows[0][0]) if rows else None
 
+    def update_session(self, server: str, party: str, change: Callable[[dict], None]) -> dict | None:
+        """Load, change and save a session as one step, so two threads never undo each other's changes."""
+        with self._lock:
+            session = self.load_session(server, party)
+            if session is not None:
+                change(session)
+                self.save_session(server, party, session)
+            return session
+
     def delete_session(self, server: str, party: str) -> None:
         self._exec("DELETE FROM sessions WHERE server = ? AND party_key = ?", (server, _key(party)))
 
@@ -175,7 +189,8 @@ class SqlStore:
 
 class SqliteStore(SqlStore):
     def __init__(self, path: str = ":memory:") -> None:
-        self._conn = sqlite3.connect(path)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(path, check_same_thread=False)
         self._init_schema()
 
 
@@ -186,6 +201,7 @@ class PostgresStore(SqlStore):
     def __init__(self, url: str) -> None:
         import psycopg  # the bot extra; imported only here
 
+        self._lock = threading.RLock()
         self._conn = psycopg.connect(url)
         self._init_schema()
 

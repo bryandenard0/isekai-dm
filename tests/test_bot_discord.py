@@ -157,6 +157,45 @@ def test_unprompted_replies_post_into_their_thread():
     assert t9.sent == ["🎲 batch"] and t3.sent == ["🌙 paused"]
 
 
+def test_dm_turns_run_off_the_event_loop(core):
+    import threading
+    import time as _time
+
+    from isekai_dm.ai.client import text_result
+    from isekai_dm.bot.discord_app import tick_once
+
+    class SlowClient:
+        def __init__(self):
+            self.thread = None
+
+        def respond(self, request):
+            self.thread = threading.current_thread()
+            _time.sleep(0.3)
+            return text_result("The fog lifts.")
+
+    core.dm.client = slow = SlowClient()
+    core.command("7", "1", "pregen", name="Kaito")
+    core.command("7", "1", "party_create", name="Lanterns")
+    core.thread_created("7", "Lanterns", "9")
+    core.command("7", "1", "session_start")
+    t9 = FakeChannel(9)
+    client = SimpleNamespace(core=core, get_channel=lambda cid: {9: t9}.get(cid))
+    ticks = []
+
+    async def heartbeat():
+        for _ in range(5):
+            ticks.append(_time.monotonic())
+            await asyncio.sleep(0.02)
+
+    async def main():
+        await asyncio.gather(tick_once(client, ["7"]), heartbeat())
+
+    asyncio.run(main())
+    assert t9.sent == ["The fog lifts."]
+    assert slow.thread is not threading.main_thread()
+    assert len(ticks) == 5 and ticks[-1] - ticks[0] < 0.25      # the loop kept running during the 0.3 s call
+
+
 # --- Plan 5b: roles, the admin channel, DMs and buttons ------------------------------------------
 
 def test_admin_comes_from_the_role(core):

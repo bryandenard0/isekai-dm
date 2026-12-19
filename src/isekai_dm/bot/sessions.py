@@ -64,14 +64,15 @@ def start_session(store, server: str, player: str, now: float) -> dict:
 
 def record_message(store, server: str, party_name: str, player: str, now: float) -> dict:
     """Count a message in the active session: it keeps the session awake and adds late arrivals to the players."""
-    session = active_session(store, server, party_name)
+    def bump(session: dict) -> None:
+        session["last"] = now
+        session["messages"] += 1
+        if player not in session["players"]:
+            session["players"].append(player)
+
+    session = store.update_session(server, party_name, bump)
     if session is None:
         raise BotError("There's no session running.")
-    session["last"] = now
-    session["messages"] += 1
-    if player not in session["players"]:
-        session["players"].append(player)
-    store.save_session(server, party_name, session)
     return session
 
 

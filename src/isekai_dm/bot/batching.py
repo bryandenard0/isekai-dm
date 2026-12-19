@@ -49,9 +49,6 @@ class Batcher:
         self._open.pop(thread, None)
 
 
-def _and(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-
-
-def placeholder_reply(batch: Batch) -> str:
-    return f"🎲 The DM takes in what {_and(batch.authors)} said… (the AI DM arrives in Plan 6)"
+def batch_lines(batch: Batch) -> list[str]:
+    """The batch as the DM reads it: one `Name: text` line per message."""
+    return [f"{m.author}: {m.text}" for m in batch.messages]

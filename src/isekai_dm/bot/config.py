@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class MissingToken(RuntimeError):
@@ -22,6 +22,14 @@ class Settings:
     admin_channel: str = "isekai-admin"
     ai_cap_usd: float = 20
     image_cap_usd: float = 5
+    anthropic_api_key: str = field(default="", repr=False)
+    world_primer: str = "lore/aetheris.md"
+    dm_model: str = "claude-sonnet-5-5"
+    helper_model: str = "claude-haiku-5-5"
+    dm_effort: str = "low"
+    dm_max_tokens: int = 1500
+    session_token_budget: int = 400_000
+    dm_log_lines: int = 40
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -38,6 +46,14 @@ class Settings:
             admin_channel=env.get("ADMIN_CHANNEL", "").strip() or d.admin_channel,
             ai_cap_usd=float(env.get("MONTHLY_AI_CAP_USD") or d.ai_cap_usd),
             image_cap_usd=float(env.get("MONTHLY_IMAGE_CAP_USD") or d.image_cap_usd),
+            anthropic_api_key=env.get("ANTHROPIC_API_KEY", "").strip(),
+            world_primer=env.get("WORLD_PRIMER", "").strip() or d.world_primer,
+            dm_model=env.get("DM_MODEL", "").strip() or d.dm_model,
+            helper_model=env.get("HELPER_MODEL", "").strip() or d.helper_model,
+            dm_effort=env.get("DM_EFFORT", "").strip() or d.dm_effort,
+            dm_max_tokens=int(env.get("DM_MAX_TOKENS") or d.dm_max_tokens),
+            session_token_budget=int(env.get("SESSION_TOKEN_BUDGET") or d.session_token_budget),
+            dm_log_lines=int(env.get("DM_LOG_LINES") or d.dm_log_lines),
         )
 
     def require_token(self) -> str:
