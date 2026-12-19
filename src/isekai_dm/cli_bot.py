@@ -537,6 +537,104 @@ def teach_dry_run(seed: int = DM_SEED) -> None:
     print(client.requests[-1].messages[0]["content"].split("\n\n## The story so far")[0])
 
 
+VOID_THREAD = "thread-void"
+VOID_ANSWERS = ("Haru Sato", "Short, wiry, a burn scar on one hand, and an old office lanyard he can't take off.",
+                "I did the night accounts at a ferry company. Quiet work. I liked the numbers.",
+                "I stepped off the late ferry in a storm and the gangway wasn't there.",
+                "My little sister. I promised I'd come to her recital and I never did.")
+VOID_DRAFTS = (
+    {"backstory": "You balanced a ferry company's books by lamplight, and the numbers were kind to you. One stormy "
+                  "night you stepped off the last ferry onto a gangway that wasn't there.",
+     "goal": "Find a way to send one message home.",
+     "unfinished": "An empty seat at your sister's recital."},
+    {"backstory": "You kept the night ledgers for a ferry line, the only one awake with the tide charts. A storm, a "
+                  "missing gangway, and the cold water took you before the dawn shift.",
+     "goal": "Keep the promises you make here, every one.",
+     "unfinished": "Your sister's recital, and the seat you promised to fill."},
+)
+
+
+def void_script() -> list[DMResult]:
+    haiku = "claude-haiku-5-5"
+    return [text_result("Criminal fits a Rogue nicely: you start trained in Sleight of Hand and Stealth, and the Alert "
+                        "feat means you're rarely caught off guard. But a Sage Rogue who knows too much is fun too. "
+                        "Any choice works.", Usage(1900, 70), model=haiku),
+            json_result(VOID_DRAFTS[0], Usage(700, 110)),
+            json_result(VOID_DRAFTS[1], Usage(700, 110))]
+
+
+def void_dry_run(seed: int = DM_SEED) -> None:
+    """The White Void: a new player makes a character with the goddess, from class to arrival."""
+    clock = DemoClock()
+    clock.now = DM_START
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed),
+                   client=ScriptedClient(void_script()))
+    last: list[Reply] = []
+
+    def show(replies: list[Reply]) -> None:
+        nonlocal last
+        for r in replies:
+            head = "   [✨ The White Void · Haru] " if r.channel else ("   [edited] " if r.edit else "   ")
+            lines = r.text.split("\n")
+            if r.edit and not r.buttons:                   # the pressed message keeps its text and ends with the pick
+                lines = ["…", lines[-1]]
+            for i, line in enumerate(lines):
+                print(f"{head if i == 0 else '   '}{line}")
+            if r.buttons:
+                print("   " + " · ".join(f"[{'(off) ' if b.disabled else ''}{b.label}]" for b in r.buttons))
+            if r.ephemeral:
+                print("   (only Haru sees this)")
+            if r.private_thread:
+                print(f"   (a private thread opens: {r.private_thread})")
+                last = core.void_thread_created(SERVER, "u7", VOID_THREAD)
+                show(last)
+            if r.buttons:
+                last = replies
+
+    def press(label: str) -> None:
+        button = next(b for r in last for b in r.buttons if b.label == label)
+        print(f"Haru presses [{label}]")
+        show(core.button(SERVER, "u7", button.custom_id))
+
+    def say(text: str) -> None:
+        clock.now += 5
+        print(f"Haru in the White Void: {text}")
+        show(core.message(SERVER, "u7", VOID_THREAD, text))
+
+    def wait() -> None:
+        clock.now += 5
+        show(core.tick([SERVER]))
+
+    print("=== A new player wakes in the White Void ===")
+    print("Haru: /reincarnate")
+    show(core.command(SERVER, "u7", "reincarnate", display="Haru"))
+    press("Rogue")
+    say("Which background suits a Rogue?")
+    wait()
+    press("Criminal")
+    press("Human")
+    press("Swap Str")
+    press("Swap Int")
+    press("Use this")
+    for label in ("Acrobatics", "Insight", "Perception", "Deception", "Investigation", "Done"):
+        if label == "Investigation":
+            press("✅ Insight")
+        press(label)
+    press("Take it")
+    gift = next(b.label for r in last for b in r.buttons)
+    press(gift)
+    for text in VOID_ANSWERS:
+        say(text)
+    wait()
+    press("Redraft (once)")
+    wait()
+    press("Keep it")
+    print()
+    print("=== Later: Haru checks the character ===")
+    print("Haru: /status")
+    show(core.command(SERVER, "u7", "status"))
+
+
 class _Recording:
     def __init__(self, inner) -> None:
         self.inner, self.results = inner, []
@@ -548,8 +646,9 @@ class _Recording:
 
 
 def live_check() -> int:
-    """One real opening scene for a two-character party, twice, then one real wrap-up, printing tokens, cache reads
-    and the cost. Opt-in only: it spends real money (about 5 cents)."""
+    """One real opening scene for a two-character party, twice, then one real wrap-up, one real question to the
+    goddess and one real backstory draft, printing tokens, cache reads and the cost. Opt-in only: it spends real money
+    (about 5 cents)."""
     settings = Settings.from_env({**load_dotenv(), **os.environ})
     if not settings.anthropic_api_key:
         print("Set ANTHROPIC_API_KEY (see .env.example).", file=sys.stderr)
@@ -599,6 +698,21 @@ def live_check() -> int:
     print(f"tokens: {r.usage.input_tokens} in, {r.usage.output_tokens} out · "
           f"{price_cents(settings.helper_model, r.usage)}¢")
     print()
+    print("=== The White Void: one real question and one real backstory draft ===")
+    from isekai_dm.ai.void_ai import draft_request, question_request, validate_draft
+    for request in (question_request(model=settings.helper_model, step_text="Pick a class: Fighter, Rogue or Wizard.",
+                                     question="Which is easiest for my first game?"),
+                    draft_request(model=settings.helper_model, answers=list(VOID_ANSWERS[2:]), cls="Rogue",
+                                  background="Criminal", species="Human")):
+        try:
+            r = core.dm.helper(SERVER, request, "live check")
+            print(validate_draft(r.json()) if request.output_schema else r.text)
+        except (DMClientError, ValueError) as e:
+            print(f"The call failed: {e}", file=sys.stderr)
+            return 1
+        print(f"tokens: {r.usage.input_tokens} in, {r.usage.output_tokens} out · "
+              f"{price_cents(settings.helper_model, r.usage)}¢")
+        print()
     if client.results[1].usage.cache_read_tokens == 0:
         print("No cache reads on the second call: the rules and primer may be shorter than the model's minimum "
               "cacheable prefix. Caching starts working as the primer grows.")

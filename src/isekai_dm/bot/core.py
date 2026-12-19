@@ -204,7 +204,14 @@ class BotCore:
         ch = self.store.character_of(server, player)
         return ch.name if ch else f"<@{player}>"
 
+    def _no_void(self, server: str, player: str) -> None:
+        c = load_creation(self.store, server, player)
+        if c is not None:
+            where = f": <#{c['thread']}>" if c.get("thread") else ""
+            raise BotError(f"Your White Void is still open{where}. Finish it, or close it with /reincarnate cancel.")
+
     def _cmd_pregen(self, server, player, name: str):
+        self._no_void(server, player)
         ch, offers = take_pregen(self.srd, self.store, server, player, name, self.rng)
         offered = ", ".join(f"{g.name} (Rank {g.rank})" for g in offers)
         g = next(o for o in offers if o.id == ch.gift_id)
@@ -222,6 +229,7 @@ class BotCore:
         return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
 
     def _cmd_sibling(self, server, player, name: str, of: str):
+        self._no_void(server, player)
         request = claim_sibling(self.store, self.srd, server, player, name, of)
         return [Reply(pending_text(self.store, server, player), ephemeral=True),
                 Reply(request_text(request), admin=True, buttons=claim_buttons(server, request["id"]))]
@@ -272,11 +280,13 @@ class BotCore:
     def _void_posts(self, server: str, player: str, c: dict, lead: str = "") -> list[Reply]:
         """The current step's message(s) in the void thread; buttons ride on the last part."""
         sc = screen(self.srd, c)
-        text = f"{lead}\n\n{sc.text}" if lead and sc.text else (lead or sc.text)
-        parts = split_message(text)
+        out = _replies(lead, channel=c["thread"]) if lead else []    # its own message, so edits of the step keep it
+        if not sc.text:
+            return out
+        parts = split_message(sc.text)
         buttons = self._void_buttons(server, player, c, sc)
-        return [Reply(part, channel=c["thread"], buttons=buttons if i == len(parts) - 1 else ())
-                for i, part in enumerate(parts)]
+        return out + [Reply(part, channel=c["thread"], buttons=buttons if i == len(parts) - 1 else ())
+                      for i, part in enumerate(parts)]
 
     def _void_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         try:

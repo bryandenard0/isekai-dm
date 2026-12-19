@@ -74,7 +74,7 @@ As before, everything is built and tested against the scripted fake client; real
   - Sorcerer "Born with magic; bends spells to your will."
   - Warlock "Magic from a pact with a mysterious patron."
   - Wizard "Learned magic from a spellbook; the widest choice of spells."
-  - After the press: "<Class> it is. Your class sets your hit points, your saving throws and what you're trained in. On your Status screen: the top line, Hit Points, and the ◆ marks beside two saving throws."
+  - After the press: "<Class> it is. Your class sets your hit points, your saving throws and what you're trained in. On your Status screen: the top line, HP, and the ★ beside the two saving throws your class is trained in."
 - **Background and species steps:** one button each for the SRD's backgrounds and species. The text for each is built from its SRD record, not written by hand:
   - backgrounds: the three abilities it can raise, its two skills, its tool and its Origin feat;
   - species: size, speed and its trait names.
@@ -83,7 +83,7 @@ As before, everything is built and tested against the scripted fake client; real
   - The standard array, 15, 14, 13, 12, 10 and 8, is shown in the class's suggested arrangement (below), with the background increase suggested as +2 to the highest of the background's three abilities and +1 to the next.
   - Buttons: "Use this" and "Swap two". "Swap two" shows six ability buttons; pressing two swaps their scores and shows the result again.
   - The increase can be changed with "Spread it +1/+1/+1".
-  - The explanation: "Each score gives a modifier: (score − 10) ÷ 2, rounded down. That modifier is added to every d20 roll that uses the ability. On your Status screen: the six boxes at the top."
+  - The explanation: "Each score gives a modifier: (score − 10) ÷ 2, rounded down. That modifier is added to every d20 roll that uses the ability. On your Status screen: the six scores at the top."
 - **Suggested arrangements (STR, DEX, CON, INT, WIS, CHA):**
   - Barbarian 15,13,14,8,12,10
   - Bard 8,14,13,10,12,15
@@ -99,7 +99,7 @@ As before, everything is built and tested against the scripted fake client; real
   - Wizard 8,14,13,15,12,10
 - **Skills step:** a toggle button for each of the class's skill options. The background's two skills are shown as already known and are not offered.
   - Each press edits the message to show what is picked. "Done" is enabled only when exactly the class's number is picked.
-  - "Skills you're trained in add your proficiency bonus (+2 at level 1). On your Status screen: the ◆ marks in the skill list."
+  - "Skills you're trained in add your proficiency bonus (+2 at level 1) whenever the DM asks for that check. /lessons shows what you've tried so far." (The Status screen marks saves with ★ and has no skill list yet.)
 - **Kit step:** the class's suggested kit, explained line by line, with one button, "Take it". Kits live in `bot/kits.py`:
   - the six classes with ready-made characters use those characters' armor, weapons, options and spells;
   - the other six (Druid, Monk, Paladin, Ranger, Sorcerer, Warlock) are written in Task 1.
@@ -130,7 +130,7 @@ As before, everything is built and tested against the scripted fake client; real
 - **Finishing (`status` step):**
   - The character is built with `build_character`, `choose_class_options` and `choose_spells` (from the kit), with `gift_id` set, then saved.
   - The pool records the pick; the profile gets the threads and appearance.
-  - The thread then gets the Status screen (`render_status`), then the tour (exact copy, filled from the character): "The top line is your class, level and species. Hit Points: how much harm you can take. Armor Class: what an attack must reach to hit you. Abilities: your six scores, each with its modifier. Saving Throws: the ◆ marks are the two you're trained in, <Ability> and <Ability>; when the DM asks for a save, that's the line you roll. Skills: the ◆ marks add your proficiency bonus. 🌀 marks your Gift, this world's house rule."
+  - The thread then gets the Status screen (`render_status`), then the tour (exact copy, filled from the character): "The top line is your name, level and class. STR to CHA: your six scores, each with its modifier. HP: how much harm you can take. AC: what an attack must reach to hit you. Prof: your proficiency bonus, added to what you're trained in. Saves: the ★ marks the two you're trained in, <Ability> and <Ability>; when the DM asks for a save, that's the line you roll. 🌀 marks your Gift, this world's house rule."
   - Then: "<Name> opens their eyes in Aetheris. Find a party with /party create, or ask a leader for an invite." The thread is archived.
 - **Retire:** `/character retire` replies privately with a warning and two buttons, "Retire <Name>" (danger) and "Keep playing".
   - The warning: "Retiring is permanent: <Name> leaves the story, and you start over in the White Void. <Name>'s Gift returns to the world."

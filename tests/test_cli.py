@@ -225,3 +225,27 @@ def test_teach_dry_run_is_reproducible(capsys):
         at = found + 1
     second_save = out.index("🎲 Kaito · Dexterity save", out.index("🎲 Mira"))
     assert not out[second_save:].split("\n", 2)[1].strip().startswith("[#Lanterns thread] 💡")
+
+
+def test_void_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "void"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "void"])
+    assert capsys.readouterr().out == out
+    steps = ["Haru: /reincarnate", "(a private thread opens: ✨ The White Void · Haru)",
+             "Rogue: Sneaky, precise, hits hard when the enemy is not looking.", "✔️ Rogue",
+             "Criminal: raises Dexterity, Constitution, Intelligence",
+             "Haru in the White Void: Which background suits a Rogue?", "✨ Criminal fits a Rogue nicely", "✔️ Criminal", "Human: Medium, speed 30 ft.",
+             "Dexterity 15 + 2 → 17 (+3)", "Swapping Strength with…", "Strength 12 → 12 (+1)",
+             "Picked: Acrobatics, Perception, Deception, Investigation.", "Your starting kit as a Rogue:",
+             "🌀 A Gift is this world's house rule", "What is your name in this world?",
+             "Kept. When portraits arrive", "Who were you in your old life?", "How did you die?",
+             "What do you miss, or still want?", "[Keep it] · [Redraft (once)] · [I'll write my own]",
+             "Goal: Keep the promises you make here, every one.", "[Keep it] · [I'll write my own]",
+             "STATUS ─ Haru Sato · Lv 1 Rogue", ("Saves: the ★ marks the two you're trained in, Dexterity and "
+             "Intelligence"), "Haru Sato opens their eyes in Aetheris."]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + 1

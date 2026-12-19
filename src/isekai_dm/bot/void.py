@@ -237,6 +237,8 @@ def finish(srd: Srd, store, server: str, player: str) -> Character:
     c = _need(store, server, player)
     if c["step"] != "status":
         raise BotError(PASSED)
+    if store.character_of(server, player) is not None:
+        raise BotError("You already have a character on this server.")
     ch = build(srd, c)
     pool = store.load_pool(server)
     pool.pick(player, ch.name, c["gift"])

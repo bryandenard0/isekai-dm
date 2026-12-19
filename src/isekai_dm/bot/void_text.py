@@ -54,7 +54,8 @@ def chosen_text(srd: Srd, step: str, c: dict) -> str:
     """What the goddess says right after a choice."""
     if step == "class":
         return (f"{c['class']} it is. Your class sets your hit points, your saving throws and what you're trained "
-                "in. On your Status screen: the top line, Hit Points, and the ◆ marks beside two saving throws.")
+                "in. On your Status screen: the top line, HP, and the ★ beside the two saving throws your class is "
+                "trained in.")
     if step == "background":
         return (f"{c['background']} it is. Your background raises your ability scores and gives you two skills and "
                 "a feat.")
@@ -151,7 +152,7 @@ def screen(srd: Srd, c: dict) -> Screen:
         lines = [(f"Your ability scores: the standard array, 15, 14, 13, 12, 10 and 8, arranged for a {c['class']}, "
                  f"with your {c['background']} background's increase."), "", _scores_text(c), "",
                  ("Each score gives a modifier: (score − 10) ÷ 2, rounded down. That modifier is added to every d20 "
-                 "roll that uses the ability. On your Status screen: the six boxes at the top.")]
+                 "roll that uses the ability. On your Status screen: the six scores at the top.")]
         if c["swap"]:
             lines += ["", f"Swapping {ABILITY_NAMES[c['swap'][0]]} with…"]
         lines += ["", ASK]
@@ -165,11 +166,11 @@ def screen(srd: Srd, c: dict) -> Screen:
         names = {s: srd.skill(s)["name"] for s in [*options, *known]}
         picked = ", ".join(names[s] for s in c["skills"]) or "none yet"
         text = "\n".join([
-            (f"Pick {count} skills your {c['class']} trained in. Your {c['background']} background already gives "
+            (f"Pick {count} skills your {c['class']} is trained in. Your {c['background']} background already gives "
             f"you {' and '.join(names[s] for s in sorted(known))}."),
             f"Picked: {picked}.", "",
-            ("Skills you're trained in add your proficiency bonus (+2 at level 1). On your Status screen: the ◆ marks "
-            "in the skill list."), "", ASK])
+            ("Skills you're trained in add your proficiency bonus (+2 at level 1) whenever the DM asks for that "
+             "check. /lessons shows what you've tried so far."), "", ASK])
         buttons = [VoidButton(("✅ " if s in c["skills"] else "") + names[s], f"toggle:{s}") for s in options]
         buttons.append(VoidButton("Done", "done", "success", disabled=len(c["skills"]) != count))
         return Screen(text, tuple(buttons))
@@ -205,10 +206,10 @@ def screen(srd: Srd, c: dict) -> Screen:
 def status_tour(srd: Srd, ch: Character) -> str:
     saves = sorted(ch.save_proficiencies, key=ABILITIES.index)
     trained = " and ".join(ABILITY_NAMES[a] for a in saves)
-    return ("The top line is your class, level and species. Hit Points: how much harm you can take. Armor Class: what "
-            "an attack must reach to hit you. Abilities: your six scores, each with its modifier. Saving Throws: the "
-            f"◆ marks are the two you're trained in, {trained}; when the DM asks for a save, that's the line you "
-            "roll. Skills: the ◆ marks add your proficiency bonus. 🌀 marks your Gift, this world's house rule.")
+    return ("The top line is your name, level and class. STR to CHA: your six scores, each with its modifier. HP: how "
+            "much harm you can take. AC: what an attack must reach to hit you. Prof: your proficiency bonus, added to "
+            f"what you're trained in. Saves: the ★ marks the two you're trained in, {trained}; when the DM asks for a "
+            "save, that's the line you roll. 🌀 marks your Gift, this world's house rule.")
 
 
 def arrival_text(ch: Character) -> str:

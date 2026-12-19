@@ -75,4 +75,6 @@ def test_draft_screen_buttons():
 
 
 def test_status_tour(kaito):
-    assert "the ◆ marks are the two you're trained in, Dexterity and Intelligence" in status_tour(SRD, kaito)
+    tour = status_tour(SRD, kaito)
+    assert "Saves: the ★ marks the two you're trained in, Dexterity and Intelligence" in tour
+    assert "◆" not in tour

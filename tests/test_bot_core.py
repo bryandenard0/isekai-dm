@@ -575,7 +575,7 @@ def test_keep_arrives_in_aetheris(core):
     assert texts[1] == "Then it's yours."
     status = next(r for r in out if r.code)
     assert "STATUS ─ Haru" in status.text and status.channel == "v1"
-    assert any(t.startswith("The top line is your class, level and species.") for t in texts)
+    assert any(t.startswith("The top line is your name, level and class.") for t in texts)
     assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
                          "an invite.") and out[-1].archive
     p = core.store.load_profile("g", "Haru")
@@ -614,3 +614,14 @@ def test_retire_then_reincarnate(core):
     assert again.ephemeral and again.text == "That choice has passed."
     [r] = core.command("g", "u1", "reincarnate", display="Kai")
     assert r.text == "✨ The White Void opens for you."
+
+
+def test_no_pregen_or_sibling_claim_while_the_void_is_open(core):
+    _void(core)
+    [r] = core.command("g", "u5", "pregen", name="Mira")
+    assert r.ephemeral and r.text == ("Your White Void is still open: <#v1>. Finish it, or close it with "
+                                      "/reincarnate cancel.")
+    core.command("g", "u1", "pregen", name="Kaito")
+    [r] = core.command("g", "u5", "sibling", name="Mei", of="Kaito")
+    assert r.text.startswith("Your White Void is still open")
+    assert core.store.character_of("g", "u5") is None
