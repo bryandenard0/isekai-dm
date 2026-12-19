@@ -8,8 +8,10 @@ import random
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from isekai_dm.bot import BotError
+from isekai_dm.bot.admin import gift_switch, require_admin, spend_text, switched_off_text
 from isekai_dm.bot.batching import Batcher, placeholder_reply
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.parties import (
@@ -34,6 +36,7 @@ from isekai_dm.bot.sessions import (
     record_message,
     start_session,
 )
+from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
 from isekai_dm.srd import Srd
@@ -107,13 +110,16 @@ class BotCore:
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
 
     # --- slash commands ------------------------------------------------------------------
-    def command(self, server: str, player: str, command: str, /, **args) -> list[Reply]:
+    def command(self, server: str, player: str, command: str, /, *, is_admin: bool = False, **args) -> list[Reply]:
+        """Run a slash command. `is_admin` comes from the adapter (the member's roles); admin commands check it."""
         handler = getattr(self, f"_cmd_{command}", None)
         if handler is None:
             raise ValueError(f"Unknown command {command}")
         try:
+            if command.startswith("admin_"):
+                require_admin(is_admin, self.settings)
             return handler(server, player, **args)
-        except BotError as e:
+        except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
 
     def _name(self, server: str, player: str) -> str:
@@ -182,6 +188,24 @@ class BotCore:
 
     def _cmd_credits(self, server, player):
         return _replies(CREDITS)
+
+    # --- admin -------------------------------------------------------------------------------
+    def _cmd_admin_gift_off(self, server, player, name: str):
+        return [Reply(gift_switch(self.store, server, name, on=False), ephemeral=True)]
+
+    def _cmd_admin_gift_on(self, server, player, name: str):
+        return [Reply(gift_switch(self.store, server, name, on=True), ephemeral=True)]
+
+    def _cmd_admin_gifts(self, server, player):
+        return _replies(switched_off_text(self.store, server), ephemeral=True)
+
+    def _cmd_admin_spend(self, server, player):
+        now = self.clock()
+        month = datetime.fromtimestamp(now, UTC).strftime("%B %Y")
+        return [Reply(f"📅 {month} · {spend_text(self.store, server, self.settings, now)}", ephemeral=True)]
+
+    def _cmd_admin_claims(self, server, player):
+        return [Reply("No open claims.", ephemeral=True)]
 
     # --- party chat --------------------------------------------------------------------------
     def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:

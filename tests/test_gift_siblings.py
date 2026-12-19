@@ -98,3 +98,16 @@ def test_claims_round_trip():
     back = GiftPool.from_dict(json.loads(json.dumps(pool.to_dict())))
     assert back.to_dict() == pool.to_dict()
     assert back.claim_status("p2") == "The goddess considers the claim."
+
+
+def test_a_switched_off_gift_is_not_inherited():
+    pool, g = _pool_with()
+    claim = pool.claim_sibling("p2", "Aiko", "Kaito")
+    pool.disable(g.id)
+    with pytest.raises(GiftError, match="switched off"):
+        pool.approve(claim.id)
+    assert pool.claims                                   # still open: the admin can switch it back on, or deny
+    with pytest.raises(GiftError, match="switched off"):
+        pool.claim_sibling("p3", "Ren", "Kaito")
+    pool.enable(g.id)
+    assert pool.approve(claim.id) == g

@@ -132,6 +132,8 @@ class GiftPool:
             raise GiftError(f"{sibling_of} holds no Gift: there's no living holder by that name to claim kinship with.")
         if len(self.holders[gid]) >= BLOODLINE_CAP:
             raise GiftError(f"{sibling_of}'s bloodline already has {BLOODLINE_CAP} living members.")
+        if gid in self.disabled:
+            raise GiftError(f"{gift(gid).name} is switched off by the admins, so no one can inherit it right now.")
         return gid
 
     def claim_sibling(self, player: str, character: str, sibling_of: str) -> Claim:

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from isekai_dm.bot import BotError
 from isekai_dm.bot.config import Settings
+from isekai_dm.gifts.library import find, gift
 
 SPEND_KINDS = ("ai", "image")
 
@@ -63,3 +64,35 @@ def spend_text(store, server: str, settings: Settings, now: float) -> str:
         parts.append(f"{label}: {_usd(cents)} of {_usd(_cap_cents(kind, settings))} "
                      f"({calls} call{'s' if calls != 1 else ''})")
     return " · ".join(parts)
+
+
+# --- the Gift switch -----------------------------------------------------------------------------
+
+def gift_switch(store, server: str, name: str, on: bool) -> str:
+    """Switch a Gift off (no new offers or sibling claims) or back on. Its holders keep it for now."""
+    g = find(name)
+    pool = store.load_pool(server)
+    if on:
+        if g.id not in pool.disabled:
+            return f"{g.name} isn't switched off."
+        pool.enable(g.id)
+        store.save_pool(server, pool)
+        return f"✅ {g.name} is back in the pool."
+    if g.id in pool.disabled:
+        return f"{g.name} is already switched off."
+    pool.disable(g.id)
+    store.save_pool(server, pool)
+    holders = pool.holders_of(g.id)
+    held = f" Its holders keep it for now: {', '.join(holders)}." if holders else " No one holds it."
+    return f"⛔ {g.name} (Rank {g.rank}) is switched off: no new offers or sibling claims.{held}"
+
+
+def switched_off_text(store, server: str) -> str:
+    pool = store.load_pool(server)
+    if not pool.disabled:
+        return "No Gifts are switched off."
+    items = []
+    for gid in sorted(pool.disabled, key=lambda i: gift(i).name):
+        g, holders = gift(gid), pool.holders_of(gid)
+        items.append(f"{g.name} (Rank {g.rank}" + (f", held by {', '.join(holders)})" if holders else ")"))
+    return "⛔ Switched off: " + "; ".join(items)
