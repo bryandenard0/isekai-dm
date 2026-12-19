@@ -75,10 +75,18 @@ def _save_line(o: TargetOutcome, name: str, half: bool) -> str:
     return f"{head} Failure: {_failure_effects(o)}{_fate(o, name)}"
 
 
+def _is_area_note(note: str) -> bool:
+    """An area spell's summary ("... catches ..."), a creature shielded from it, or its cover on a save."""
+    return (" catches " in note and ": a " in note) or " is shielded from the " in note \
+        or note.endswith((" catches no one.", " to its Dexterity save."))
+
+
 def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     caster = names.get(r.caster_id, r.caster_id)
     cost = "cantrip" if r.slot_level == 0 else f"level {r.slot_level} slot"
     lines = [f"✨ {caster} casts {r.spell.name} ({cost})."]
+    area = [n for n in r.notes if _is_area_note(n)]  # where an area landed reads before who saved
+    lines += area
     for o in r.outcomes:
         name = names.get(o.target_id, o.target_id)
         for reason in o.notes if o.attack_roll is not None else ():
@@ -106,6 +114,8 @@ def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     show_text = p.kind in ("utility", "rider") or p.level > 0 or (p.kind == "save" and not p.dice
                                                                  and not p.conditions_on_fail)
     for note in r.notes:
+        if note in area:
+            continue
         if note == p.rules_text:
             if show_text:
                 lines.append(f"📜 {note}")

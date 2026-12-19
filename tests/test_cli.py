@@ -102,3 +102,15 @@ def test_night_demo_is_reproducible(capsys):
         assert needle in first, needle
     assert "spots" in first or "finds" in first
     assert "party wins" in first or "knocked out" in first
+
+
+def test_spells_board_demo_is_reproducible(capsys):
+    main(["board", "--scene", "spells"])
+    first = capsys.readouterr().out
+    main(["board", "--scene", "spells"])
+    assert capsys.readouterr().out == first
+    for needle in ("Cone east from Rin catches Goblin 1 and Goblin 2.", " * ", "Key: ███ wall · ▒ rubble · * spell area",
+                   "🌑 Rin's Darkness fills", "▓ Darkness (Rin)", "can't see", "out of Divine Spark's range (30 ft)",
+                   "💡"):
+        assert needle in first, needle
+    assert "party wins" in first or "knocked out" in first
