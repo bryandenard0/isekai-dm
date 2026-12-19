@@ -29,6 +29,7 @@ from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
 from isekai_dm.combat.teaching import TeachingFeatures
+from isekai_dm.gifts.use import SLOW_START, GiftFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
@@ -104,7 +105,8 @@ def _wants_distant(metamagic) -> bool:
             continue
     return False
 
-class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures):
+class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
+                GiftFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
@@ -114,6 +116,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         self.zones: list = []
         self._drops: dict[str, int] = {}  # Fog Cloud and Darkness on the board (sight.Zone), while their casters concentrate
         self.taught: set[str] = set()  # teaching tips already given in this fight
+        self.gift_timers: list[dict] = []  # Gift drawbacks that end on time (gifts.use)
+        self._gift_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical), any hit
         self.known: dict[str, dict] = {"party": {}, "enemy": {}}  # side -> hidden creature -> square it knows
         self.board = board  # the battle board, or None for a fight without one
         self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
@@ -125,7 +129,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         self.initiative = {}
         for c in combatants:  # Initiative is a Dexterity check
             disadvantage = (c.id in self.surprised or "incapacitated" in c.conditions
-                            or check_context(c).mode is RollMode.DISADVANTAGE)
+                            or check_context(c).mode is RollMode.DISADVANTAGE or SLOW_START in c.effects)
             advantage = "invisible" in c.conditions or "champion-remarkable-athlete" in c.features
             mode = combine_modes(advantage, disadvantage)
             self.initiative[c.id] = roll(DiceExpr(1, 20), rng, mode).total + c.initiative_bonus + d20_penalty(c)
@@ -179,6 +183,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
+        self._gift_hits.clear()
         for slowed_id, slower in list(self.slows.items()):  # Slow lasts until the start of the attacker's next turn
             if slower == c.id:
                 self.combatants[slowed_id].effects.discard("slowed")
@@ -191,7 +196,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
                 del self.help_marks[target_id]
-        notes: list[str] = []
+        notes: list[str] = self._gift_turn_start(c)
         c.effects.discard("reckless")  # Reckless Attack lasts until the start of your next turn
         for raging_id in list(self.rage_added):
             raging = self.combatants[raging_id]
@@ -226,7 +231,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         self._once_per_turn.clear()
         self._turn_attacks.clear()
         self._melee_hits.clear()
-        self.end_turn_notes = self._repeat_saves(self.current) + self._expire_timed(self.current)
+        self._gift_hits.clear()
+        self.end_turn_notes = (self._repeat_saves(self.current) + self._expire_timed(self.current)
+                               + self._gift_turn_end(self.current))
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
                 self.rage_kept[self.current] = False
@@ -430,6 +437,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                         board_notes: tuple[str, ...] = ()) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         hp_before = target.hp
+        disadvantage_from = (*disadvantage_from, *self._gift_attack_disadvantage(attacker))
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
         helper = self.help_marks.get(target.id)
@@ -478,6 +486,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             result = self._weapon_mastery(srd, attacker, target, result)
             if result.hit and not ranged:
                 self._melee_hits[attacker.id] = (target.id, result.critical)
+            if result.hit:
+                self._gift_hits[attacker.id] = (target.id, result.critical)
             if attack_action:
                 self._turn_attacks.setdefault(attacker.id, []).append((target.id, result.weapon_index, result.hit))
         if result.damage is not None:
@@ -488,10 +498,13 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
     def _skill_check(self, srd: Srd, c: Combatant, ability: str, skill: str, dc: int, *,
                      disadvantage: bool = False) -> CheckResult:
         mode = check_context(c, ability).mode
-        if disadvantage:
-            mode = combine_modes(mode is RollMode.ADVANTAGE, True)
+        gift_adv, gift_dis, gift_bonus, gift_notes = self._gift_check(c, skill)
+        mode = combine_modes(mode is RollMode.ADVANTAGE or gift_adv,
+                             mode is RollMode.DISADVANTAGE or disadvantage or gift_dis)
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
+        if gift_bonus:
+            extra = (*extra, ("Gift", gift_bonus))
         if c.character is not None:
             ch = c.character
             if c.id in self.wild_forms and ability in PHYSICAL:  # Wild Shape: the Beast's Str/Dex/Con
@@ -504,7 +517,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                                    extra_parts=extra, rescue_die=self._held_die(c.id))
             if any(label == "Bardic Inspiration" for label, _ in result.parts):
                 del self.inspiration[c.id]
-            return result
+            return replace(result, notes=(*result.notes, *gift_notes)) if gift_notes else result
         record = srd.monster(c.monster_index)
         listed = {p["proficiency"]["index"]: p["value"] for p in record.get("proficiencies", [])}
         mod = modifier(c.ability_scores[ability])
@@ -530,6 +543,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         """The Hide action (or a Bonus Action with Cunning Action). On a board, the board decides whether the
         hider is out of every enemy's sight; without one, the caller says (`concealed`)."""
         c = self.actor
+        self._gift_hide_check(c)
         tip = ""
         if self.board is not None:
             ok, why = self.can_hide(srd, c.id)

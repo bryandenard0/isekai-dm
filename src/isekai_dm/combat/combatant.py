@@ -43,6 +43,8 @@ class Combatant:
     monster_index: str | None = None
     features: frozenset[str] = frozenset()   # class and subclass feature indexes
     effects: set[str] = field(default_factory=set)  # running feature effects: "rage", "reckless", ...
+    weak_saves: frozenset[str] = frozenset()       # Gift drawback: Disadvantage on these save abilities
+    weak_save_types: frozenset[str] = frozenset()  # Gift drawback: Disadvantage on saves against these damage types
 
     @property
     def conscious(self) -> bool:
@@ -54,14 +56,19 @@ class Combatant:
 
 
 def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: bool = False) -> Combatant:
+    from isekai_dm.gifts.use import standing_drawback  # gifts.use imports combat modules that import this one
+
+    gift = standing_drawback(ch)  # a B-rank Gift's standing drawback, if any
     return Combatant(
         id=ch.name, name=ch.name, side=side, kind="character",
-        ac=armor_class(srd, ch), max_hp=ch.max_hp, hp=ch.current_hp, temp_hp=ch.temp_hp, speed=speed(srd, ch),
+        ac=armor_class(srd, ch) + gift.get("ac", 0), max_hp=ch.max_hp, hp=ch.current_hp, temp_hp=ch.temp_hp,
+        speed=speed(srd, ch) + gift.get("speed", 0),
         ability_scores=dict(ch.ability_scores),
         save_bonuses={a: save_bonus(ch, a) for a in ABILITIES},
         initiative_bonus=initiative_bonus(ch),
         exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
-        features=feature_indexes(srd, ch),
+        features=feature_indexes(srd, ch), effects=set(gift.get("effects", ())),
+        weak_saves=gift.get("weak_saves", frozenset()), weak_save_types=gift.get("weak_save_types", frozenset()),
     )
 
 
@@ -119,12 +126,14 @@ class SaveResult:
 def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False,
                    rescue_die: str | None = None, advantage_from: tuple[str, ...] = (),
                    disadvantage_from: tuple[str, ...] = (), bonus: int = 0,
-                   bonus_from: tuple[str, ...] = ()) -> SaveResult:
+                   bonus_from: tuple[str, ...] = (), damage_type: str | None = None) -> SaveResult:
     """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty.
     `bonus`: a flat addition such as cover against an area (`bonus_from` names it for the reasons)."""
     from isekai_dm.combat.conditions import d20_penalty, save_context  # conditions imports this module
 
     ability = normalize_ability(ability)
+    if damage_type and damage_type in c.weak_save_types:
+        disadvantage_from = (*disadvantage_from, f"{c.name}'s Gift drawback ({damage_type})")
     ctx = save_context(c, ability, dodging=dodging, advantage_from=advantage_from,
                        disadvantage_from=disadvantage_from)
     if ctx.auto_fail:

@@ -138,6 +138,8 @@ def save_context(c: Combatant, ability: str, *, dodging: bool = False, advantage
     ability = normalize_ability(ability)
     adv: list[str] = [f"Advantage: {why}." for why in advantage_from]
     dis: list[str] = [f"Disadvantage: {why}." for why in disadvantage_from]
+    if ability in c.weak_saves:
+        dis.append(f"Disadvantage: {c.name}'s Gift drawback.")
     if ability in ("str", "dex"):
         for cond in _AUTO_FAIL_STR_DEX:
             if cond in c.conditions:

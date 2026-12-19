@@ -162,7 +162,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             hard = ("Heightened Spell",) if target.id == heightened else ()
             extra, why = (save_bonus or {}).get(target.id, (0, ""))
             save = combatant_save(target, p.save_ability, dc, rng, dodging=dodging.get(target.id, False),
-                                  disadvantage_from=hard, bonus=extra, bonus_from=(why,) if why else ())
+                                  disadvantage_from=hard, bonus=extra, bonus_from=(why,) if why else (),
+                                  damage_type=damage_type or None)
             report, added, target_notes = None, [], list(save.reasons)
             amount = 0
             if shared is not None:
