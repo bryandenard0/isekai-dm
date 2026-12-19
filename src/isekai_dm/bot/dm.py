@@ -219,6 +219,18 @@ class DM:
             self.store.append_log(server, party_name, now, kind, "bot", text)
         return texts
 
+    def helper(self, server: str, request, note: str) -> DMResult | None:
+        """A helper call outside a session (the White Void): None when offline or over this month's cap. The spend is
+        recorded; a failed call raises DMClientError."""
+        now = self.clock()
+        if getattr(self.client, "offline", False) or over_cap(self.store, server, "ai", self.settings, now):
+            return None
+        result = self.client.respond(request)
+        if result.usage.total:
+            model = result.model if result.model in RATES else self.settings.helper_model
+            record_spend(self.store, server, "ai", price_cents(model, result.usage), note, now)
+        return result
+
     def _spend(self, server: str, party_name: str, result: DMResult, now: float, note: str,
                model: str | None = None) -> None:
         if result.usage.total == 0:

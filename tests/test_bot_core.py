@@ -385,3 +385,243 @@ def test_character_story_command(core):
     assert "Goal: Find my brother's number." in replies[1].text and replies[1].code
     [r] = core.command("g", "u1", "story", unfinished="word " * 30)
     assert r.text == "Keep the unfinished thing under 25 words."
+
+
+# --- Plan 7: the White Void ------------------------------------------------------------------------
+
+def _void(core, player="u5", thread="v1"):
+    [r] = core.command("g", player, "reincarnate", display="Haru")
+    posts = core.void_thread_created("g", player, thread)
+    return r, posts
+
+
+def _press(core, posts, label, player="u5"):
+    b = next(b for p in posts for b in p.buttons if b.label == label)
+    return core.button("g", player, b.custom_id)
+
+
+def test_reincarnate_opens_a_private_thread(core):
+    r, posts = _void(core)
+    assert r.ephemeral and r.text == "✨ The White Void opens for you."
+    assert r.private_thread == "✨ The White Void · Haru" and r.for_player == "u5"
+    assert all(p.channel == "v1" for p in posts) and len(posts[-1].buttons) == 12
+    assert posts[-1].buttons[0].custom_id == "isekai:void:g:u5:class:Barbarian"
+    assert posts[-1].text.endswith("Ask me anything about this before you choose.")
+    [again] = core.command("g", "u5", "reincarnate", display="Haru")
+    assert again.ephemeral and again.text == "Your White Void is still open: <#v1>."
+
+
+def test_presses_walk_the_steps(core):
+    _r, posts = _void(core)
+    out = _press(core, posts, "Rogue")
+    assert out[0].edit and out[0].text.endswith("✔️ Rogue") and not out[0].buttons
+    assert out[1].text.startswith("Rogue it is. Your class sets your hit points")
+    assert [b.label for b in out[-1].buttons] == ["Acolyte", "Criminal", "Sage", "Soldier"]
+    out = _press(core, out[1:], "Criminal")
+    out = _press(core, out[1:], "Human")
+    assert "Dexterity 15 + 2 → 17 (+3)" in out[-1].text
+    out = _press(core, out[1:], "Use this")
+    skills = out[1:]
+    assert skills[-1].buttons[-1].label == "Done" and skills[-1].buttons[-1].disabled
+    toggled = _press(core, skills, skills[-1].buttons[0].label)
+    assert len(toggled) == 1 and toggled[0].edit and toggled[0].buttons[0].label.startswith("✅ ")
+    assert "Picked: " in toggled[0].text
+
+
+def test_stale_and_foreign_presses(core):
+    _r, posts = _void(core)
+    out = _press(core, posts, "Rogue")
+    [stale] = _press(core, posts, "Bard")
+    assert stale.ephemeral and stale.text == "That choice has passed."
+    [foreign] = _press(core, out[1:], "Sage", player="u6")
+    assert foreign.ephemeral and foreign.text == "This isn't your White Void."
+
+
+def test_a_player_with_a_character_is_refused(core):
+    core.command("g", "u1", "pregen", name="Kaito")
+    [r] = core.command("g", "u1", "reincarnate", display="Kai")
+    assert r.ephemeral and r.text == ("You already play Kaito. One character per player per server. "
+                                      "To start over, use /character retire.")
+
+
+def test_cancel_closes_the_void(core):
+    _void(core)
+    out = core.command("g", "u5", "reincarnate_cancel")
+    assert out[0].ephemeral and out[1].channel == "v1" and out[1].archive
+    assert core.store.load_creation("g", "u5") is None
+    [r] = core.command("g", "u5", "reincarnate_cancel")
+    assert r.text == "You don't have a White Void open. Use /reincarnate."
+
+
+def _walk_to(core, step, player="u5"):
+    """Press through the button steps (Rogue, Criminal, Human) and type through the typed ones up to `step`."""
+    _r, posts = _void(core, player)
+    for label in ("Rogue", "Criminal", "Human", "Use this"):
+        posts = _press(core, posts, label, player)[1:]
+    from isekai_dm.bot.void import skill_choice
+    count = skill_choice(core.srd, core.store.load_creation("g", player))[0]
+    for b in posts[-1].buttons[:count]:
+        core.button("g", player, b.custom_id)
+    posts = core.button("g", player, f"isekai:void:g:{player}:skills:done")[1:]
+    posts = _press(core, posts, "Take it", player)[1:]
+    posts = core.button("g", player, posts[-1].buttons[0].custom_id)[1:]
+    for text in ("Haru", "Tall, with a scar.", "A clerk.", "A truck.", "My brother."):
+        if core.store.load_creation("g", player)["step"] == step:
+            return posts
+        posts = core.message("g", player, "v1", text)
+    return posts
+
+
+def test_typed_answers_and_questions(core):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result
+    _void(core)
+    assert core.message("g", "u5", "v1", "What's a Rogue for?") == []          # a question at a button step
+    assert core.message("g", "u6", "v1", "Hello?") == []                       # not their void: ignored
+    core.dm.client = ScriptedClient([text_result("Rogues sneak and strike.", Usage(100, 50),
+                                                 model="claude-haiku-5-5")])
+    turns, _ = core.due(["g"])
+    [turn] = turns
+    assert turn.void == "u5" and turn.lines == ("What's a Rogue for?",)
+    [r] = core.run(turn)
+    assert r.channel == "v1" and r.text == "✨ Rogues sneak and strike."
+    req = core.dm.client.requests[0]
+    assert req.model == core.settings.helper_model and "Rogue: Sneaky, precise" in req.messages[0]["content"]
+    assert core.store.spend_since("g", 0)[0].note == "void question u5"
+    assert core.due(["g"])[0] == []
+
+
+def test_the_name_step_takes_the_message(core):
+    posts = _walk_to(core, "name")
+    assert posts[-1].text == "What is your name in this world? Type it here."
+    [bad] = core.message("g", "u5", "v1", "X")
+    assert bad.text.startswith("Names are 2 to 24 letters")
+    out = core.message("g", "u5", "v1", "Haru")
+    assert out[-1].text.startswith("Haru. How do you look?")
+    out = core.message("g", "u5", "v1", "Tall, with a scar.")
+    assert out[0].text.startswith("Kept. When portraits arrive, the artist will draw from this.")
+    assert out[-1].text.endswith("Who were you in your old life?")
+
+
+def test_ten_questions_then_trust_yourself(core):
+    _void(core)
+    for i in range(10):
+        assert core.message("g", "u5", "v1", f"Question {i}?") == []
+    [r] = core.message("g", "u5", "v1", "One more?")
+    assert r.text == "The goddess smiles. 'You know enough to choose. Trust yourself.'"
+    turns, _ = core.due(["g"])
+    assert len(turns[0].lines) == 10
+
+
+def test_offline_goddess_is_silent(core):
+    _void(core)
+    core.message("g", "u5", "v1", "What's a Bard?")
+    turns, _ = core.due(["g"])
+    [r] = core.run(turns[0])
+    assert r.text == "The goddess smiles but says nothing. (The DM is not connected yet.)"
+
+
+DRAFT_JSON = '{"backstory": "You kept the books.", "goal": "Find your brother.", "unfinished": "A missed call."}'
+
+
+def _haiku(*texts):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result
+    return ScriptedClient([text_result(t, Usage(200, 100), model="claude-haiku-5-5") for t in texts])
+
+
+def test_the_draft_after_the_third_answer(core):
+    posts = _walk_to(core, "draft")
+    assert posts[-1].text.endswith("The goddess writes your story…") and not posts[-1].buttons
+    core.dm.client = _haiku(DRAFT_JSON)
+    [turn] = core.due(["g"])[0]
+    assert turn.draft and turn.lines == ()
+    out = core.run(turn)
+    assert "Goal: Find your brother." in out[-1].text
+    assert [b.label for b in out[-1].buttons] == ["Keep it", "Redraft (once)", "I'll write my own"]
+    assert "A clerk." in core.dm.client.requests[0].messages[0]["content"]
+    [edit] = _press(core, out, "Redraft (once)")
+    assert edit.edit and edit.text == "The goddess writes your story…" and not edit.buttons
+    core.dm.client = _haiku(DRAFT_JSON)
+    out = core.run(core.due(["g"])[0][0])
+    assert [b.label for b in out[-1].buttons] == ["Keep it", "I'll write my own"]
+
+
+def test_bad_json_retries_once_then_keeps_the_answers(core):
+    _walk_to(core, "draft")
+    core.dm.client = _haiku("not json", "still not json")
+    assert core.run(core.due(["g"])[0][0]) == []
+    out = core.run(core.due(["g"])[0][0])
+    assert out[0].text.startswith("The goddess can't put pen to paper right now.")
+    assert core.store.load_creation("g", "u5")["draft"]["backstory"] == "A clerk. A truck. My brother."
+
+
+def test_offline_draft(core):
+    _walk_to(core, "draft")
+    out = core.run(core.due(["g"])[0][0])
+    assert out[0].text.startswith("The goddess can't put pen to paper right now. I kept your answers")
+    assert out[-1].buttons[0].label == "Keep it"
+
+
+def _arrive(core, player="u5"):
+    _walk_to(core, "draft", player)
+    out = core.run(core.due(["g"])[0][0])                     # offline: the answers become the backstory
+    return _press(core, out, "Keep it", player)
+
+
+def test_keep_arrives_in_aetheris(core):
+    out = _arrive(core)
+    ch = core.store.character_of("g", "u5")
+    assert ch.name == "Haru" and ch.class_index == "rogue" and ch.gift_id
+    texts = [r.text for r in out]
+    assert texts[1] == "Then it's yours."
+    status = next(r for r in out if r.code)
+    assert "STATUS ─ Haru" in status.text and status.channel == "v1"
+    assert any(t.startswith("The top line is your name, level and class.") for t in texts)
+    assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
+                         "an invite.") and out[-1].archive
+    p = core.store.load_profile("g", "Haru")
+    assert p["appearance"] == "Tall, with a scar." and p["backstory"] == "A clerk. A truck. My brother."
+    [r] = core.command("g", "u5", "reincarnate", display="Haru")
+    assert r.text.startswith("You already play Haru.")
+
+
+def test_write_my_own_points_to_character_story(core):
+    _walk_to(core, "draft")
+    out = core.run(core.due(["g"])[0][0])
+    out = _press(core, out, "I'll write my own")
+    assert out[1].text == "Then it's yours. If it ever stops fitting, rewrite any of it with /character story."
+
+
+def test_retire_then_reincarnate(core):
+    _party(core)
+    [r] = core.command("g", "u1", "retire")
+    assert r.ephemeral and r.text == ("Retiring is permanent: Kaito leaves the story, and you start over in the White "
+                                      "Void. Kaito's Gift returns to the world.")
+    assert [b.label for b in r.buttons] == ["Retire Kaito", "Keep playing"] and r.buttons[0].style == "danger"
+    [keep] = core.button("g", "u1", r.buttons[1].custom_id)
+    assert keep.edit and keep.text == "Kaito keeps going." and core.store.character_of("g", "u1")
+    [other] = core.button("g", "u2", r.buttons[0].custom_id)
+    assert other.ephemeral and other.text == "That isn't your choice to make."
+    gift_id = core.store.character_of("g", "u1").gift_id
+    [done] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert done.edit and done.text == "🕯️ Kaito has retired. Use /reincarnate when you're ready."
+    assert core.store.character_of("g", "u1") is None
+    assert core.store.load_pool("g").is_free(gift_id)
+    assert core.store.load_profile("g", "Kaito")["retired"] is True
+    party = core.store.load_party("g", "Lanterns")
+    assert party["members"] == ["u2"] and party["leader"] == "u2"
+    assert any(e.text == "🕯️ Kaito retired from adventuring." for e in core.store.read_log("g", "Lanterns"))
+    [again] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert again.ephemeral and again.text == "That choice has passed."
+    [r] = core.command("g", "u1", "reincarnate", display="Kai")
+    assert r.text == "✨ The White Void opens for you."
+
+
+def test_no_pregen_or_sibling_claim_while_the_void_is_open(core):
+    _void(core)
+    [r] = core.command("g", "u5", "pregen", name="Mira")
+    assert r.ephemeral and r.text == ("Your White Void is still open: <#v1>. Finish it, or close it with "
+                                      "/reincarnate cancel.")
+    core.command("g", "u1", "pregen", name="Kaito")
+    [r] = core.command("g", "u5", "sibling", name="Mei", of="Kaito")
+    assert r.text.startswith("Your White Void is still open")
+    assert core.store.character_of("g", "u5") is None

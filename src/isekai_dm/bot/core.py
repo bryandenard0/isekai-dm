@@ -7,12 +7,24 @@ from __future__ import annotations
 import random
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from isekai_dm.ai.client import AnthropicClient, DMClient, OfflineClient
+from isekai_dm.ai.client import AnthropicClient, DMClient, DMClientError, OfflineClient
 from isekai_dm.ai.pricing import check_model
 from isekai_dm.ai.primer import dm_rules, load_primer
+from isekai_dm.ai.void_ai import (
+    DRAFT_TRIES,
+    LOST,
+    NO_MORE_QUESTIONS,
+    NO_PEN,
+    SILENT,
+    DraftError,
+    draft_request,
+    offline_draft,
+    question_request,
+    validate_draft,
+)
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -55,6 +67,24 @@ from isekai_dm.bot.sessions import (
     record_message,
     start_session,
 )
+from isekai_dm.bot.void import (
+    RETIRE_WARNING,
+    TYPED,
+    VoidOpen,
+    answer,
+    ask,
+    by_thread,
+    cancel,
+    finish,
+    open_void,
+    press,
+    retire,
+    set_draft,
+    take_asks,
+)
+from isekai_dm.bot.void import load as load_creation
+from isekai_dm.bot.void import set_thread as set_void_thread
+from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_tour
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
@@ -79,6 +109,7 @@ class Button:
     label: str
     custom_id: str          # isekai:<action>:<server>:<id>
     style: str = "secondary"   # success | danger | secondary
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +124,9 @@ class Reply:
     buttons: tuple[Button, ...] = ()
     edit: bool = False           # replace the message whose button was pressed (and drop its buttons)
     message_id: str | None = None  # with admin: edit this admin-channel message instead of posting
+    private_thread: str | None = None  # create a private thread with this name for `for_player`, then call
+    for_player: str | None = None      # BotCore.void_thread_created
+    archive: bool = False        # with channel: archive the thread after posting
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -127,6 +161,8 @@ class Turn:
     since: float | None = None
     opening: bool = False
     wrapup: bool = False
+    void: str | None = None      # a White Void turn for this player: questions (lines) and the draft
+    draft: bool = False
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -168,7 +204,14 @@ class BotCore:
         ch = self.store.character_of(server, player)
         return ch.name if ch else f"<@{player}>"
 
+    def _no_void(self, server: str, player: str) -> None:
+        c = load_creation(self.store, server, player)
+        if c is not None:
+            where = f": <#{c['thread']}>" if c.get("thread") else ""
+            raise BotError(f"Your White Void is still open{where}. Finish it, or close it with /reincarnate cancel.")
+
     def _cmd_pregen(self, server, player, name: str):
+        self._no_void(server, player)
         ch, offers = take_pregen(self.srd, self.store, server, player, name, self.rng)
         offered = ", ".join(f"{g.name} (Rank {g.rank})" for g in offers)
         g = next(o for o in offers if o.id == ch.gift_id)
@@ -181,10 +224,12 @@ class BotCore:
         if pending:
             return [Reply(pending, ephemeral=True)]
         if ch is None:
-            raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+            raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
+                           "with /character pregen.")
         return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
 
     def _cmd_sibling(self, server, player, name: str, of: str):
+        self._no_void(server, player)
         request = claim_sibling(self.store, self.srd, server, player, name, of)
         return [Reply(pending_text(self.store, server, player), ephemeral=True),
                 Reply(request_text(request), admin=True, buttons=claim_buttons(server, request["id"]))]
@@ -201,6 +246,162 @@ class BotCore:
         party = create_party(self.store, server, player, name)
         return [Reply(f"🏮 Party {party['name']} created, led by {self._name(server, player)}. "
                       "Invite others with /party invite.", thread=party["name"])]
+
+    # --- the White Void ------------------------------------------------------------------------
+    def _cmd_reincarnate(self, server, player, display: str = ""):
+        try:
+            open_void(self.store, server, player, self.clock())
+        except VoidOpen as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply("✨ The White Void opens for you.", ephemeral=True,
+                      private_thread=f"✨ The White Void · {display or 'traveler'}"[:100], for_player=player)]
+
+    def void_thread_created(self, server: str, player: str, thread_id: str) -> list[Reply]:
+        """The adapter made the private thread: remember it and post the first step there."""
+        c = set_void_thread(self.store, server, player, thread_id)
+        return self._void_posts(server, player, c)
+
+    def void_abandoned(self, server: str, player: str) -> None:
+        """The adapter couldn't make the thread: close the creation, so /reincarnate can try again."""
+        if load_creation(self.store, server, player) is not None:
+            cancel(self.store, server, player)
+
+    def _cmd_reincarnate_cancel(self, server, player):
+        c = cancel(self.store, server, player)
+        out = [Reply("Your White Void is closed. The Gifts you were offered return to the world.", ephemeral=True)]
+        if c.get("thread"):
+            out.append(Reply("The White Void fades.", channel=c["thread"], archive=True))
+        return out
+
+    def _void_buttons(self, server: str, player: str, c: dict, sc) -> tuple[Button, ...]:
+        return tuple(Button(b.label[:80], f"isekai:void:{server}:{player}:{c['step']}:{b.value}", b.style, b.disabled)
+                     for b in sc.buttons)
+
+    def _void_posts(self, server: str, player: str, c: dict, lead: str = "") -> list[Reply]:
+        """The current step's message(s) in the void thread; buttons ride on the last part."""
+        sc = screen(self.srd, c)
+        out = _replies(lead, channel=c["thread"]) if lead else []    # its own message, so edits of the step keep it
+        if not sc.text:
+            return out
+        parts = split_message(sc.text)
+        buttons = self._void_buttons(server, player, c, sc)
+        return out + [Reply(part, channel=c["thread"], buttons=buttons if i == len(parts) - 1 else ())
+                      for i, part in enumerate(parts)]
+
+    def _void_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        try:
+            _prefix, _kind, target, owner, step, value = custom_id.split(":", 5)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target != server:
+            return [Reply("That button belongs to another server.", ephemeral=True)]
+        if owner != player:
+            return [Reply("This isn't your White Void.", ephemeral=True)]
+        before = load_creation(self.store, server, player)
+        try:
+            c = press(self.srd, self.store, server, player, step, value, self.rng)
+        except (BotError, GiftError) as e:
+            return [Reply(str(e), ephemeral=True)]
+        if c["step"] == step:                            # a toggle, a swap or a redraft: edit in place
+            sc = screen(self.srd, c)
+            return [Reply(split_message(sc.text)[-1], edit=True, buttons=self._void_buttons(server, player, c, sc))]
+        old = screen(self.srd, before)
+        label = next((b.label for b in old.buttons if b.value == value), value)
+        out = [Reply(f"{split_message(old.text)[-1]}\n\n✔️ {label}", edit=True)]
+        return out + self._void_next(server, player, step, c)
+
+    def _void_next(self, server: str, player: str, step: str, c: dict) -> list[Reply]:
+        """What the goddess says after a step is done; after the last one, the arrival in Aetheris."""
+        lead = chosen_text(self.srd, step, c)
+        if c["step"] != "status":
+            return self._void_posts(server, player, c, lead=lead)
+        try:
+            ch = finish(self.srd, self.store, server, player)
+        except (BotError, GiftError) as e:
+            return _replies(f"{e} Start over with /reincarnate cancel, then /reincarnate.", channel=c["thread"])
+        out = _replies(lead, channel=c["thread"]) if lead else []
+        out += _replies(render_status(self.srd, ch), channel=c["thread"], code=True)
+        out += _replies(status_tour(self.srd, ch), channel=c["thread"])
+        arrival = _replies(arrival_text(ch), channel=c["thread"])
+        return out + arrival[:-1] + [replace(arrival[-1], archive=True)]
+
+    # --- retiring ---------------------------------------------------------------------------------
+    def _cmd_retire(self, server, player):
+        ch = self.store.character_of(server, player)
+        if ch is None:
+            raise BotError("You don't have a character to retire.")
+        key = f"isekai:retire:{server}:{player}"
+        return [Reply(RETIRE_WARNING.format(name=ch.name), ephemeral=True,
+                      buttons=(Button(f"Retire {ch.name}"[:80], f"{key}:yes:{ch.name}"[:100], "danger"),
+                               Button("Keep playing", f"{key}:no:{ch.name}"[:100])))]
+
+    def _retire_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        try:
+            _prefix, _kind, target, owner, choice, name = custom_id.split(":", 5)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target != server or owner != player:
+            return [Reply("That isn't your choice to make.", ephemeral=True)]
+        if choice != "yes":
+            return [Reply(f"{name} keeps going.", edit=True)]
+        try:
+            text = retire(self.store, server, player, name, self.clock())
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply(text, edit=True)]
+
+    def _void_message(self, server: str, player: str, c: dict, text: str) -> list[Reply]:
+        """At a typed step a message is the answer; at any other step it's a question for the goddess."""
+        step = c["step"]
+        if step in TYPED:
+            try:
+                c = answer(self.store, server, player, text)
+            except BotError as e:
+                return [Reply(str(e), channel=c["thread"])]
+            lead = "Kept. When portraits arrive, the artist will draw from this." if step == "appearance" else ""
+            return self._void_posts(server, player, c, lead=lead)
+        if not ask(self.store, server, player, text):
+            return [Reply(NO_MORE_QUESTIONS, channel=c["thread"])]
+        return []
+
+    def _void_turn(self, turn: Turn) -> list[Reply]:
+        """Answer the player's questions (and, from Task 6, draft the backstory). Runs on the worker thread."""
+        c = load_creation(self.store, turn.server, turn.void)
+        if c is None:
+            return []
+        out = []
+        step_text = screen(self.srd, c).text
+        for question in turn.lines:
+            request = question_request(model=self.settings.helper_model, step_text=step_text, question=question)
+            try:
+                result = self.dm.helper(turn.server, request, f"void question {turn.void}")
+            except DMClientError:
+                out += _replies(LOST, channel=turn.thread)
+                continue
+            out += _replies(f"✨ {result.text}" if result is not None else SILENT, channel=turn.thread)
+        if turn.draft:
+            out += self._draft(turn.server, turn.void, c)
+        return out
+
+    def _draft(self, server: str, player: str, c: dict) -> list[Reply]:
+        """Draft the backstory, goal and unfinished thing. A failure is retried once on the next tick; then, like
+        offline or over the cap, the answers become the backstory."""
+        request = draft_request(model=self.settings.helper_model, answers=c["answers"], cls=c["class"],
+                                background=c["background"], species=c["species"])
+        lead = ""
+        try:
+            result = self.dm.helper(server, request, f"void draft {player}")
+            draft = validate_draft(result.json()) if result is not None else None
+        except (DMClientError, DraftError):
+            c["draft_tries"] = c.get("draft_tries", 0) + 1
+            if c["draft_tries"] < DRAFT_TRIES:
+                self.store.save_creation(server, player, c)
+                return []
+            draft = None
+        if draft is None:
+            draft, lead = offline_draft(c["answers"]), NO_PEN
+        c = set_draft(self.store, server, player, draft)
+        return self._void_posts(server, player, c, lead=lead)
 
     def thread_created(self, server: str, party_name: str, thread_id: str) -> None:
         set_thread(self.store, server, party_name, thread_id)
@@ -295,7 +496,8 @@ class BotCore:
     def _own_character(self, server, player):
         ch = self.store.character_of(server, player)
         if ch is None:
-            raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+            raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
+                           "with /character pregen.")
         return ch
 
     def _cmd_tips(self, server, player, setting: str):
@@ -342,7 +544,8 @@ class BotCore:
         else:
             ch = self.store.character_of(server, player)
             if ch is None:
-                raise BotError("You don't have a character yet. Take a ready-made one with /character pregen.")
+                raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
+                           "with /character pregen.")
         journal = self.store.load_journal(server, ch.name)
         if not journal:
             return [Reply(f"{ch.name}'s story hasn't been written yet. It begins when a session ends.",
@@ -371,8 +574,12 @@ class BotCore:
 
     # --- buttons -----------------------------------------------------------------------------
     def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False) -> list[Reply]:
-        """An Approve or Deny press in the admin channel. Admin rights and the request's state are checked on every
-        press, so a decision is applied once."""
+        """An Approve or Deny press in the admin channel, or a choice in a White Void. Admin rights and the request's
+        state are checked on every press, so a decision is applied once."""
+        if custom_id.startswith("isekai:void:"):
+            return self._void_press(server, player, custom_id)
+        if custom_id.startswith("isekai:retire:"):
+            return self._retire_press(server, player, custom_id)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
@@ -397,6 +604,9 @@ class BotCore:
     def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:
         """A message in a channel the bot can read. Saved and batched in a party thread with a session; else ignored.
         Never answers directly: the batch reply comes from tick()."""
+        creation = by_thread(self.store, server, thread_id)
+        if creation is not None:
+            return self._void_message(server, player, creation, text) if creation["player"] == player else []
         party = party_by_thread(self.store, server, thread_id)
         if party is None or player not in party["members"]:
             return []
@@ -433,6 +643,14 @@ class BotCore:
                 turns.append(Turn(server, job["party"], party.get("thread") or "", wrapup=True))
         turns += self._openings
         self._openings = []
+        for server in servers:                       # questions waiting in a White Void
+            for c in self.store.creations(server):
+                if not c.get("thread"):
+                    continue
+                asks = take_asks(self.store, server, c["player"])
+                draft = c["step"] == "draft" and c["draft"] is None
+                if asks or draft:
+                    turns.append(Turn(server, "", c["thread"], tuple(asks), void=c["player"], draft=draft))
         for batch in self.batcher.due(now):
             server, party_name = self._where.pop(batch.thread)
             if active_session(self.store, server, party_name) is not None:
@@ -441,6 +659,8 @@ class BotCore:
 
     def run(self, turn: Turn) -> list[Reply]:
         """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
+        if turn.void:
+            return self._void_turn(turn)
         if turn.wrapup:
             posts = self.dm.wrapup(turn.server, turn.party)
             if not turn.thread:                      # the party is gone: its records are still written

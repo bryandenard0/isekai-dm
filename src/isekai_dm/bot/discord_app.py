@@ -36,7 +36,8 @@ def make_view(buttons) -> discord.ui.View | None:
         return None
     view = discord.ui.View(timeout=None)      # persistent: presses are routed by ClaimButton's template
     for b in buttons:
-        view.add_item(discord.ui.Button(label=b.label, custom_id=b.custom_id, style=STYLES[b.style]))
+        view.add_item(discord.ui.Button(label=b.label, custom_id=b.custom_id, style=STYLES[b.style],
+                                        disabled=b.disabled))
     return view
 
 
@@ -51,12 +52,17 @@ async def send_replies(interaction, replies: list[Reply]) -> None:
 
 
 async def post_replies(client, replies: list[Reply]) -> None:
-    """Unprompted posts (batch replies, pauses) into their party threads."""
+    """Unprompted posts (batch replies, pauses, the White Void's steps) into their threads."""
     for r in replies:
         channel = client.get_channel(int(r.channel))
         if channel is None:
             channel = await client.fetch_channel(int(r.channel))
-        await channel.send(r.text)
+        if r.buttons:
+            await channel.send(r.text, view=make_view(r.buttons))
+        else:
+            await channel.send(r.text)
+        if r.archive:
+            await channel.edit(archived=True)
 
 
 async def tick_once(client, server_ids: list[str]) -> None:
@@ -101,10 +107,11 @@ async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> Non
         elif r.admin:
             await post_admin(core, interaction.guild, r)
         elif r.edit:
+            view = make_view(r.buttons)
             if not interaction.response.is_done():
-                await interaction.response.edit_message(content=r.text, view=None)
+                await interaction.response.edit_message(content=r.text, view=view)
             else:
-                await interaction.message.edit(content=r.text, view=None)
+                await interaction.message.edit(content=r.text, view=view)
         elif r.channel:
             await post_replies(interaction.client, [r])
         else:
@@ -133,6 +140,29 @@ async def run_command(core: BotCore, interaction, command: str, settings: Settin
             thread = await channel.create_thread(name=r.thread, type=discord.ChannelType.public_thread,
                                                  auto_archive_duration=10080)
             core.thread_created(server, r.thread, str(thread.id))
+        if r.private_thread:
+            await open_void_thread(core, interaction, r, settings)
+
+
+async def open_void_thread(core: BotCore, interaction, r: Reply, settings: Settings) -> None:
+    """A private thread in the adventures channel with only the player added; the first step goes there."""
+    server = str(interaction.guild_id)
+    channel = discord.utils.get(interaction.guild.text_channels, name=settings.adventures_channel)
+    if channel is None:
+        core.void_abandoned(server, r.for_player)
+        await interaction.followup.send(f"I couldn't find a #{settings.adventures_channel} channel for your White "
+                                        "Void. Ask an admin to create it.", ephemeral=True)
+        return
+    try:
+        thread = await channel.create_thread(name=r.private_thread, type=discord.ChannelType.private_thread,
+                                             invitable=False, auto_archive_duration=10080)
+        await thread.add_user(interaction.user)
+    except discord.Forbidden:
+        core.void_abandoned(server, r.for_player)
+        await interaction.followup.send("I can't open private threads here: an admin needs to give me the Create "
+                                        "Private Threads permission.", ephemeral=True)
+        return
+    await post_replies(interaction.client, core.void_thread_created(server, r.for_player, str(thread.id)))
 
 
 class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
@@ -159,6 +189,22 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
         await apply_replies(core, interaction, replies)
 
 
+class CoreButton(discord.ui.DynamicItem[discord.ui.Button], template=r"isekai:(?P<kind>void|retire):(?P<rest>.+)"):
+    """White Void choices and the retire confirmation. Routed by custom id, so presses work after a restart."""
+
+    def __init__(self, item: discord.ui.Button) -> None:
+        super().__init__(item)
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match) -> CoreButton:
+        return cls(item)
+
+    async def callback(self, interaction) -> None:
+        core: BotCore = interaction.client.core
+        replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id)
+        await apply_replies(core, interaction, replies)
+
+
 def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     tree = app_commands.CommandTree(bot)
     core = bot.core
@@ -181,6 +227,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def story(interaction: discord.Interaction, backstory: str | None = None, goal: str | None = None,
                     unfinished: str | None = None) -> None:
         await run(interaction, "story", backstory=backstory, goal=goal, unfinished=unfinished)
+
+    @character.command(name="retire", description="Retire your character for good and start over in the White Void")
+    async def retire(interaction: discord.Interaction) -> None:
+        await run(interaction, "retire")
 
     @character.command(name="withdraw", description="Withdraw your sibling claim and take three offers instead")
     async def withdraw(interaction: discord.Interaction) -> None:
@@ -225,6 +275,15 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     @app_commands.command(name="status", description="Your Status screen (only you see it)")
     async def status(interaction: discord.Interaction) -> None:
         await run(interaction, "status")
+
+    @app_commands.command(name="reincarnate", description="Wake in the White Void and make a new character")
+    @app_commands.choices(action=[app_commands.Choice(name="cancel", value="cancel")])
+    async def reincarnate(interaction: discord.Interaction,
+                          action: app_commands.Choice[str] | None = None) -> None:
+        if action is not None:
+            await run(interaction, "reincarnate_cancel")
+        else:
+            await run(interaction, "reincarnate", display=interaction.user.display_name)
 
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:
@@ -292,7 +351,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, here, status, credits, journal, tips, lessons, admin):
+    for cmd in (character, party, session, here, status, credits, journal, tips, lessons, reincarnate, admin):
         tree.add_command(cmd)
     return tree
 
@@ -305,7 +364,7 @@ class IsekaiBot(discord.Client):
         self._ticker: asyncio.Task | None = None
 
     async def setup_hook(self) -> None:
-        self.add_dynamic_items(ClaimButton)
+        self.add_dynamic_items(ClaimButton, CoreButton)
         await self.tree.sync()
         self._ticker = asyncio.create_task(self._tick_forever())
 

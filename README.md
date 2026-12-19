@@ -17,7 +17,7 @@ Try it offline first: `isekai-dm bot --dry-run` plays a scripted session (a part
 To run it on your own test server:
 
 1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
-2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads and Read Message History.
+2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads and Read Message History.
 3. Make a text channel named `adventures` (party threads go there).
 4. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`. Leave `DATABASE_URL` empty to use a local SQLite file, or set a `postgresql://` address.
 5. Install the bot extra and run it:
@@ -69,6 +69,20 @@ The bot teaches by playing. The rules engine writes every tip, so a tip can't te
 - **Character threads.** Each character's old life, goal and unfinished thing go to the DM every turn. The ready-made characters come with their own; `/character story` shows and rewrites them.
 
 `isekai-dm bot --dry-run teach` shows all of it offline.
+
+### Reincarnation
+
+New players make their own character in the White Void, guided by the goddess.
+
+- **`/reincarnate`** opens a private thread, "✨ The White Void · <name>", in the adventures channel, with only that player added. The bot needs the **Create Private Threads** permission.
+- **The 2024 rules' order, with buttons:** class, background, species, ability scores (the standard array in a suggested arrangement for the class, with swaps), skills, then the class's starting kit. Every step says in plain words what the choice does and where it shows on the Status screen. Species and background details come from the rules data.
+- **Questions:** at any button step the player can type a question, and the goddess (Haiku) answers before they choose; up to 10 per character.
+- **The Gift:** three offers, and the player picks one. The other two go back to the pool.
+- **Name, look and story:** the player types a name and a description of how they look (kept for portraits later), then answers three questions. The goddess drafts the backstory, goal and unfinished thing from the answers; the player keeps it, asks for one redraft, or writes their own later with `/character story`.
+- **Arrival:** the Status screen with a guided tour, then the character steps into Aetheris and the thread is archived.
+- **`/reincarnate cancel`** abandons a creation; the offered Gifts go back to the pool. **`/character retire`** retires a living character for good (after a confirm button), returns its Gift to the world, and lets the player start over.
+
+Every character the White Void makes is built and checked by the rules engine; the AI writes only words. Ready-made characters stay available with `/character pregen`. `isekai-dm bot --dry-run void` shows a whole creation offline.
 
 ## Attribution
 

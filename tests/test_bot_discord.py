@@ -11,6 +11,7 @@ from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.discord_app import (
     ClaimButton,
+    CoreButton,
     IsekaiBot,
     has_admin_role,
     make_intents,
@@ -56,9 +57,11 @@ class FakeMessage:
 class FakeChannel:
     def __init__(self, cid, name="adventures"):
         self.id, self.name, self.sent, self.threads, self.messages = cid, name, [], [], {}
+        self.users, self.archived, self.views = [], False, []
 
     async def send(self, content, view=None):
         self.sent.append(content)
+        self.views.append(view)
         msg = FakeMessage(500 + len(self.messages), content, view)
         self.messages[msg.id] = msg
         return msg
@@ -66,10 +69,18 @@ class FakeChannel:
     async def fetch_message(self, mid):
         return self.messages[mid]
 
-    async def create_thread(self, name, type=None, auto_archive_duration=None):
+    async def create_thread(self, name, type=None, auto_archive_duration=None, invitable=True):
         thread = FakeChannel(1000 + len(self.threads), name)
         self.threads.append((name, type))
+        self.made = getattr(self, "made", []) + [thread]
+        thread.invitable = invitable
         return thread
+
+    async def add_user(self, user):
+        self.users.append(user.id)
+
+    async def edit(self, archived=False):
+        self.archived = archived
 
 
 class FakeUser:
@@ -81,8 +92,14 @@ class FakeUser:
 
 
 class FakeClient:
-    def __init__(self, core=None):
-        self.core, self.users = core, {}
+    def __init__(self, core=None, channels=()):
+        self.core, self.users, self.channels = core, {}, {c.id: c for c in channels}
+
+    def get_channel(self, cid):
+        return self.channels.get(cid)
+
+    async def fetch_channel(self, cid):
+        return self.channels[cid]
 
     def get_user(self, uid):
         return self.users.setdefault(uid, FakeUser(uid))
@@ -126,7 +143,7 @@ def test_the_command_tree(core):
         "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
-        "tips", "lessons", "character story"}
+        "tips", "lessons", "character story", "reincarnate", "character retire"}
 
 
 def test_replies_map_to_response_then_followups():
@@ -289,3 +306,62 @@ def test_tips_is_a_choice_list(core):
     bot = IsekaiBot(core, Settings())
     tips = next(c for c in bot.tree.get_commands() if c.name == "tips")
     assert [c.value for c in tips.parameters[0].choices] == ["on", "off"]
+
+
+class ThreadsClient(FakeClient):
+    """Finds threads the adventures channel made."""
+
+    def __init__(self, core, adventures):
+        super().__init__(core)
+        self.adventures = adventures
+
+    def get_channel(self, cid):
+        return next((t for t in getattr(self.adventures, "made", []) if t.id == cid), None)
+
+
+def test_reincarnate_opens_a_private_thread_with_the_player(core):
+    adventures = FakeChannel(5)
+    client = ThreadsClient(core, adventures)
+    i = interaction(user=3, channels=[adventures], client=client)
+    asyncio.run(run_command(core, i, "reincarnate", display="Haru"))
+    assert i.sent[0] == ("response", "✨ The White Void opens for you.", True)
+    assert adventures.threads == [("✨ The White Void · Haru", discord.ChannelType.private_thread)]
+    [thread] = adventures.made
+    assert thread.users == [3] and thread.invitable is False
+    assert thread.sent[-1].endswith("Ask me anything about this before you choose.")
+    assert len(thread.views[-1].children) == 12
+    assert core.store.load_creation("7", "3")["thread"] == "1000"
+
+
+def test_void_without_the_channel_closes_the_creation(core):
+    i = interaction(user=3, channels=[FakeChannel(4, "general")])
+    asyncio.run(run_command(core, i, "reincarnate", display="Haru"))
+    assert "#adventures" in i.sent[-1][1] and core.store.load_creation("7", "3") is None
+
+
+def test_a_void_press_edits_and_posts_the_next_step(core):
+    adventures = FakeChannel(5)
+    client = ThreadsClient(core, adventures)
+    asyncio.run(run_command(core, interaction(user=3, channels=[adventures], client=client), "reincarnate",
+                            display="Haru"))
+    [thread] = adventures.made
+    rogue = next(b for b in thread.views[-1].children if b.label == "Rogue")
+    press = interaction(user=3, client=client, message=thread.messages[max(thread.messages)])
+    asyncio.run(CoreButton(rogue).callback(press))
+    assert press.sent[0][0] == "edit" and press.sent[0][1].endswith("✔️ Rogue") and press.sent[0][2] is None
+    assert thread.sent[-1].endswith("Ask me anything about this before you choose.")
+    assert [b.label for b in thread.views[-1].children] == ["Acolyte", "Criminal", "Sage", "Soldier"]
+
+
+def test_core_button_template_matches_void_and_retire():
+    import re
+    t = CoreButton.__discord_ui_compiled_template__
+    assert re.fullmatch(t, "isekai:void:1:2:skills:toggle:stealth")
+    assert re.fullmatch(t, "isekai:retire:1:2:yes") and not re.fullmatch(t, "isekai:approve:1:claim-1")
+
+
+def test_archive_after_posting():
+    t9 = FakeChannel(9)
+    client = SimpleNamespace(get_channel=lambda cid: {9: t9}.get(cid))
+    asyncio.run(post_replies(client, [Reply("The White Void fades.", channel="9", archive=True)]))
+    assert t9.sent == ["The White Void fades."] and t9.archived

@@ -36,11 +36,13 @@ CREATE TABLE IF NOT EXISTS journals (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
 CREATE TABLE IF NOT EXISTS profiles (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS creations (
+    server TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, player));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
-          "journals", "wrapups", "profiles")
+          "journals", "wrapups", "profiles", "creations")
 
 
 @dataclass(frozen=True)
@@ -234,6 +236,22 @@ class SqlStore:
             change(profile)
             self.save_profile(server, name, profile)
             return profile
+
+    # --- the White Void (Plan 7) -----------------------------------------------------------
+    def save_creation(self, server: str, player: str, data: dict) -> None:
+        self._exec("INSERT INTO creations (server, player, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, player) DO UPDATE SET data = excluded.data", (server, player, json.dumps(data)))
+
+    def load_creation(self, server: str, player: str) -> dict | None:
+        rows = self._exec("SELECT data FROM creations WHERE server = ? AND player = ?", (server, player))
+        return json.loads(rows[0][0]) if rows else None
+
+    def creations(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM creations WHERE server = ? ORDER BY player", (server,))
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_creation(self, server: str, player: str) -> None:
+        self._exec("DELETE FROM creations WHERE server = ? AND player = ?", (server, player))
 
     # --- session wrap-ups waiting to run (own table: the DM's worker thread owns them) -----------
     def save_wrapup(self, server: str, party: str, data: dict) -> None:
