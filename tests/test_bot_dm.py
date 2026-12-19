@@ -80,15 +80,16 @@ def test_a_check_is_rolled_before_the_narration(srd, world):
     posts = _turn(_dm(srd, world, client))
     assert posts[0] == "The hinges shriek!"
     assert posts[1].startswith("🎲 Kaito · Dexterity save: ") and "vs DC 12." in posts[1]
-    assert posts[2] == "You catch the ledge."
+    assert posts[2].startswith("💡 A saving throw")
+    assert posts[3] == "You catch the ledge."
     second = client.requests[1].messages
     assert [m["role"] for m in second] == ["user", "assistant", "user"]
     assert second[1]["content"][1]["type"] == "tool_use"
     result = second[2]["content"][0]
     assert result["type"] == "tool_result" and result["tool_use_id"] == "t1" and not result["is_error"]
     assert "against DC 12" in result["content"]
-    kinds = [e.kind for e in world.read_log("g", "Lanterns")[-3:]]
-    assert kinds == ["dm", "roll", "dm"]
+    kinds = [e.kind for e in world.read_log("g", "Lanterns")[-4:]]
+    assert kinds == ["dm", "roll", "tip", "dm"]
     assert month_totals(world, "g", NOW)["ai"] == (2, 2)
 
 
@@ -302,3 +303,57 @@ def test_an_opening_after_a_summary_starts_with_previously_on(srd, world):
 def test_a_first_session_has_no_recap(srd, world):
     client = ScriptedClient([text_result("Dawn.", WARM)])
     assert _dm(srd, world, client).opening("g", "Lanterns") == ["Dawn."]
+
+
+# --- Plan 6c: tips and lessons on the DM's rolls -----------------------------------------------
+from isekai_dm.bot.profiles import load_profile, set_tips
+
+DEX_SAVE = {"character": "Kaito", "kind": "save", "ability": "dex", "skill": None, "dc": 12, "reason": "trapdoor"}
+STR_SAVE = {**DEX_SAVE, "ability": "str"}
+LOCKPICK = {"character": "Kaito", "kind": "check", "ability": "dex", "skill": "Sleight of Hand", "dc": 12,
+            "reason": "lock"}
+
+
+def _roll_turn(srd, world, call, at=NOW + 60):
+    client = ScriptedClient([tool_result("", ("t1", call), usage=WARM), text_result("Done.", WARM)])
+    posts = _dm(srd, world, client, at=at).turn("g", "Lanterns", ["Kaito: go"], since=at - 30)
+    return posts, client
+
+
+def test_a_roll_posts_its_tip_and_teaches_the_lesson(srd, world):
+    posts, client = _roll_turn(srd, world, DEX_SAVE)
+    assert posts[0].startswith("🎲 Kaito · Dexterity save")
+    assert posts[1].startswith("💡 A saving throw is Kaito resisting something.") and "+3" in posts[1]
+    assert posts[2] == "Done."
+    assert [e.kind for e in world.read_log("g", "Lanterns")[-3:]] == ["roll", "tip", "dm"]
+    p = load_profile(world, "g", "Kaito")
+    assert p["learned"] == ["saving-throw"] and p["tipped"] == {"save:dex": NOW}
+    posts, client = _roll_turn(srd, world, DEX_SAVE, at=NOW + 120)
+    assert len(posts) == 2 and posts[0].startswith("🎲") and posts[1] == "Done."   # same session: no tip
+    assert "💡" not in client.requests[0].messages[0]["content"]       # tips stay out of the DM's log
+
+
+def test_a_new_session_tips_again(srd, world):
+    _roll_turn(srd, world, DEX_SAVE)
+    end_session(world, "g", "u1", NOW + 200)
+    start_session(world, "g", "u1", NOW + 300)
+    posts, _ = _roll_turn(srd, world, DEX_SAVE, at=NOW + 400)
+    assert posts[1].startswith("💡 A saving throw")
+    assert load_profile(world, "g", "Kaito")["tipped"] == {"save:dex": NOW + 300}
+
+
+def test_tips_off_still_teaches_a_new_rule_once(srd, world):
+    set_tips(world, "g", "Kaito", False)
+    posts, _ = _roll_turn(srd, world, DEX_SAVE)
+    assert posts[1].startswith("💡 A saving throw")          # never made a save before
+    posts, _ = _roll_turn(srd, world, STR_SAVE, at=NOW + 120)
+    assert len(posts) == 2                                     # a save is no longer new
+    posts, _ = _roll_turn(srd, world, LOCKPICK, at=NOW + 180)
+    assert posts[1].startswith("💡 An ability check tests what Kaito can do. Sleight of Hand")
+    assert load_profile(world, "g", "Kaito")["learned"] == ["saving-throw", "ability-check"]
+
+
+def test_a_refused_roll_teaches_nothing(srd, world):
+    posts, _ = _roll_turn(srd, world, {**DEX_SAVE, "character": "Nobody"})
+    assert posts == ["Done."]
+    assert world.load_profile("g", "Kaito") is None

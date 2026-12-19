@@ -43,6 +43,7 @@ def party_lines(members: list[MemberView]) -> list[str]:
 def log_lines(entries, names: dict[str, str], limit: int) -> list[str]:
     """The last `limit` party-log entries, oldest first, as the DM should read them."""
     out = []
+    entries = [e for e in entries if e.kind != "tip"]       # teaching tips are for players, not the DM
     for e in entries[-limit:] if limit > 0 else []:
         if e.kind == "chat":
             out.append(f"{names.get(e.author, e.author)}: {e.text}")

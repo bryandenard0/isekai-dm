@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from isekai_dm.rules.abilities import ABILITY_NAMES
+from isekai_dm.rules.character import Character
 from isekai_dm.rules.resolve import CheckResult, ability_check, saving_throw
 from isekai_dm.srd import Srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -41,6 +42,8 @@ class CheckOutcome:
     line: str | None      # the roll as posted in the thread; None when refused
     result: str           # the tool_result text for the DM
     is_error: bool
+    check: CheckResult | None = None    # the engine's roll, for teaching tips (Plan 6c)
+    character: Character | None = None
 
 
 def _refuse(reason: str) -> CheckOutcome:
@@ -91,7 +94,7 @@ def resolve_check(srd: Srd, party: dict[str, tuple], call: dict, rng) -> CheckOu
     else:
         r = ability_check(srd, ch, ability, dc=dc, rng=rng, skill=skill["name"] if skill else None)
         label = f"{skill['name']} ({ABILITY_NAMES[ability]}) check" if skill else f"{ABILITY_NAMES[ability]} check"
-    return CheckOutcome(_line(ch.name, label, r), _result(ch.name, label, r), False)
+    return CheckOutcome(_line(ch.name, label, r), _result(ch.name, label, r), False, r, ch)
 
 
 def _line(name: str, label: str, r: CheckResult) -> str:

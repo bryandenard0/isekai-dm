@@ -14,7 +14,9 @@ from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
+from isekai_dm.bot.profiles import change_profile, tips_on
 from isekai_dm.bot.sessions import active_session
+from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
 
 OVER_CAP_TEXT = "📜 The DM has run out of ink for this month. An admin can raise MONTHLY_AI_CAP_USD."
@@ -119,9 +121,32 @@ class DM:
                 outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng)
                 if outcome.line:
                     posts += self._post(server, party_name, ["roll"], [outcome.line])
+                if outcome.check is not None:
+                    tip = self._teach(server, outcome, session["started"])
+                    if tip:
+                        posts += self._post(server, party_name, ["tip"], [tip])
                 answers.append(_tool_answer(call["id"], outcome.result, outcome.is_error))
             request.messages = [*request.messages, {"role": "assistant", "content": result.content},
                                 {"role": "user", "content": answers}]
+
+    def _teach(self, server: str, outcome, session_started: float) -> str:
+        """Mark the roll's lesson learned and decide its tip, in one profile write. Tips on: once per kind of roll
+        per session. Tips off: only the first time the character meets the rule at all."""
+        r, ch = outcome.check, outcome.character
+        key, lesson, due = tip_key(r), lesson_of(r), []
+
+        def change(p: dict) -> None:
+            if tips_on(p):
+                due.append(p["tipped"].get(key) != session_started)
+            else:
+                due.append(lesson not in p["learned"])
+            if lesson not in p["learned"]:
+                p["learned"].append(lesson)
+            if due[0]:
+                p["tipped"][key] = session_started
+
+        change_profile(self.store, server, ch.name, change)
+        return check_tip(self.srd, ch, r) if due[0] else ""
 
     # --- the session wrap-up --------------------------------------------------------------------
     def wrapup(self, server: str, party_name: str) -> list[str]:
