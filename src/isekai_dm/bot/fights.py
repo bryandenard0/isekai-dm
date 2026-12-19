@@ -27,6 +27,8 @@ XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225}     # house rule: the enemies' total XP
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
+FIGHT_WON = "🏁 The fight is over: the party wins."
+FIGHT_LOST = "🏁 The fight is over: the party falls."
 
 
 class FightError(BotError):

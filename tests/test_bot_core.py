@@ -369,7 +369,7 @@ def test_lessons_command(core):
     assert r.ephemeral and r.code
     lines = r.text.split("\n")[1:]                 # past the code fence
     assert lines[:5] == ["LESSONS ─ Kaito", "", "⬜ Ability checks", "✅ Saving throws",
-                         "⬜ Attack rolls and AC · comes with fights"]
+                         "⬜ Attack rolls and AC"]
     assert "⬜ Sneak Attack · comes with fights" in lines
     [r] = core.command("g", "u2", "lessons", name="Nobody")
     assert r.text == "There's no character called Nobody on this server."
@@ -817,3 +817,79 @@ def test_a_hidden_fighter_gets_the_board_privately(core):
     out = core.tick(["g"])
     private = [r for r in out if r.dm]
     assert [r.dm for r in private] == ["u1"] and private[0].text.startswith("```")
+
+
+def _last_round(core, hp_goblin=None, knock=None):
+    """Lanterns' fight, rigged so one round ends it."""
+    from isekai_dm.bot.fights import load_fight, save_fight
+    fight = load_fight(core.store, "g", "Lanterns")
+    if hp_goblin is not None:
+        fight.enc.combatants["goblin-warrior-1"].hp = hp_goblin
+    for name in knock or ():
+        c = fight.enc.combatants[name]
+        c.hp, c.knocked_out = 1, True
+        c.conditions.add("unconscious")
+    save_fight(core.store, "g", fight)
+
+
+def test_winning_ends_the_fight_with_the_lessons_and_an_aftermath(core):
+    from isekai_dm.ai.client import OfflineClient
+    from isekai_dm.bot.fights import load_fight, save_fight
+    _fight(core)
+    core.dm.client = OfflineClient()
+    _last_round(core, hp_goblin=1)
+    fight = load_fight(core.store, "g", "Lanterns")
+    fight.enc.board.positions["Kaito"] = fight.enc.board.square("C4")      # next to the goblin at D4
+    save_fight(core.store, "g", fight)
+    for _ in range(20):                                                     # Kaito swings until it falls
+        core.command("g", "u1", "attack", target="Goblin Warrior 1")
+        core.command("g", "u2", "do", action="dodge")
+        out = core.tick(["g"])
+        if any(r.text.startswith("🏁") for r in out):
+            break
+    end = next(r for r in out if r.text.startswith("🏁"))
+    assert end.text.startswith("🏁 The fight is over: the party wins.\n📚 Kaito learned: Attack rolls and AC, "
+                               "Initiative, Damage and hit points.")
+    assert "\n📚 Mira learned: Initiative" in end.text
+    assert core.store.load_fight("g", "Lanterns") is None
+    assert {"initiative", "attack", "damage"} <= set(load_profile_of(core, "Kaito")["learned"])
+    log = core.store.read_log("g", "Lanterns")
+    assert any(e.kind == "note" and e.text == "The fight is over: the party won." for e in log)
+    [r] = core.tick(["g"])                                                  # the DM's aftermath turn
+    assert r.channel == "t9"
+
+
+def load_profile_of(core, name):
+    from isekai_dm.bot.profiles import load_profile
+    return load_profile(core.store, "g", name)
+
+
+def test_falling_wakes_the_knocked_out_and_tells_the_dm(core):
+    from isekai_dm.ai.client import OfflineClient
+    _fight(core)
+    core.dm.client = OfflineClient()
+    _last_round(core, knock=["Kaito", "Mira"])
+    core.clock_.now += 1000
+    out = core.tick(["g"])
+    assert any(r.text.startswith("🏁 The fight is over: the party falls.") for r in out)
+    assert core.store.character_of("g", "u1").current_hp == 1
+    note = [e.text for e in core.store.read_log("g", "Lanterns") if e.kind == "note"][-1]
+    assert note.startswith("The fight is over: the party fell. Knocked out, now awake at 1 HP: Kaito, Mira.")
+
+
+def test_a_fight_resumes_next_session(core):
+    from isekai_dm.bot.fights import load_fight
+    _fight(core)
+    core.command("g", "u1", "session_end")
+    assert load_fight(core.store, "g", "Lanterns") is not None
+    core.clock_.now = 5000.0
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    fight = load_fight(core.store, "g", "Lanterns")
+    assert fight.deadline == 5000.0 + 120 and not fight.announced
+    from isekai_dm.ai.client import OfflineClient
+    core.dm.client = OfflineClient()
+    out = core.tick(["g"])
+    assert out[-1].text.startswith("Round 1. Post what you do")
+    assert "A fight is still on: round 1 resumes now. Open the scene mid-fight." in [
+        e.text for e in core.store.read_log("g", "Lanterns")]

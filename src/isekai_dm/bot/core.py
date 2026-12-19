@@ -44,8 +44,10 @@ from isekai_dm.bot.batching import Batcher, batch_lines
 from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.dm import DM
-from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
 from isekai_dm.bot.fights import (
+    FIGHT_LOST,
+    FIGHT_WON,
+    ROUND_SECONDS,
     TABLE_TALK,
     UNREADABLE,
     FightError,
@@ -64,7 +66,8 @@ from isekai_dm.bot.fights import (
     save_fight,
     set_plan,
 )
-from isekai_dm.bot.lessons import lessons_for
+from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
+from isekai_dm.bot.lessons import CORE, fight_lessons, lessons_for
 from isekai_dm.bot.parties import (
     create_party,
     invite,
@@ -77,7 +80,7 @@ from isekai_dm.bot.parties import (
     set_thread,
 )
 from isekai_dm.bot.pregens import take_pregen
-from isekai_dm.bot.profiles import load_profile, set_threads, set_tips, tips_on
+from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.sessions import (
     active_session,
     check_pauses,
@@ -462,6 +465,13 @@ class BotCore:
         names = ", ".join(member_names(self.store, server, {"members": session["players"]}))
         if party.get("thread"):
             self._openings.append(Turn(server, party["name"], party["thread"], opening=True))
+        fight = load_fight(self.store, server, party["name"], self.clock())
+        if fight is not None:                         # the fight resumes, with a fresh deadline
+            fight.announced = False
+            fight.deadline = self.clock() + ROUND_SECONDS
+            save_fight(self.store, server, fight)
+            self.store.append_log(server, party["name"], self.clock(), "note", "bot",
+                                  f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
         return _replies(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
                         "the DM opens the scene there.")
 
@@ -717,6 +727,8 @@ class BotCore:
         else:
             posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)
         out = [r for text in posts for r in _replies(text, channel=turn.thread)]
+        if turn.wrapup:
+            return out
         return out + self._round_prompt(turn.server, turn.party, turn.thread)
 
     # --- fights ----------------------------------------------------------------------------------------
@@ -787,9 +799,25 @@ class BotCore:
         return out + self._round_prompt(server, party, turn.thread)
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
-        """Task 7 fills this in."""
-        end_fight(self.store, server, fight)
-        return []
+        """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
+        now = self.clock()
+        end = FIGHT_WON if winner == "party" else FIGHT_LOST
+        knocked = end_fight(self.store, server, fight)
+        learned = []
+        for name in fight.fighters.values():
+            keys = fight_lessons(True, name in fight.attacked, name in fight.hurt)
+            change_profile(self.store, server, name,
+                           lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
+            labels = [label for k, label in CORE if k in keys]
+            learned.append(f"📚 {name} learned: {', '.join(labels)}.")
+        result = "won" if winner == "party" else "fell"
+        note = f"The fight is over: the party {result}."
+        if knocked:
+            note += (f" Knocked out, now awake at 1 HP: {', '.join(knocked)}. Write what being knocked out cost "
+                     "them (lost gold, an injury, a debt to whoever saved them).")
+        self.store.append_log(server, fight.party, now, "note", "bot", note)
+        self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
+        return _replies("\n".join([end, *learned]), channel=fight.thread)
 
     def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         try:
