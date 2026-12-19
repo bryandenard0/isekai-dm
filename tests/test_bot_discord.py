@@ -214,3 +214,22 @@ def test_the_button_parses_its_custom_id():
     import re
     m = re.fullmatch(ClaimButton.__discord_ui_compiled_template__, "isekai:deny:123:claim-4")
     assert m and m["action"] == "deny" and m["server"] == "123" and m["request"] == "claim-4"
+
+
+def test_withdraw_edits_the_admin_message(core):
+    desk, _ = _claim_in_discord(core)
+    i = interaction(user=2, channels=[FakeChannel(5), desk])
+    asyncio.run(run_command(core, i, "withdraw"))
+    msg = desk.messages[500]
+    assert msg.content.endswith("↩️ Withdrawn by the player.") and msg.view is None
+    assert "withdrawn" in i.sent[0][1] and i.sent[0][2]
+
+
+def test_a_stale_press_edits_and_answers_privately(core):
+    desk, _ = _claim_in_discord(core)
+    first = interaction(user=9, roles=["isekai-admin"], client=FakeClient(core), message=desk.messages[500])
+    asyncio.run(ClaimButton.from_parts("approve", "7", "claim-1").callback(first))
+    again = interaction(user=8, roles=["isekai-admin"], client=FakeClient(core), message=desk.messages[500])
+    asyncio.run(ClaimButton.from_parts("deny", "7", "claim-1").callback(again))
+    assert again.sent[0][0] == "edit" and again.sent[0][1].endswith("✅ Approved by <@9>.")
+    assert again.sent[1] == ("followup", "That claim was already settled: Approved by <@9>.", True)

@@ -253,3 +253,28 @@ def test_admin_claims_lists_open_requests(core):
     _claim(core)
     [r] = core.command("g", "a1", "admin_claims", is_admin=True)
     assert r.ephemeral and r.text.startswith("🩸 Sibling claim: <@u2>") and len(r.buttons) == 2
+
+
+# --- Task 7: settled requests update ---------------------------------------------------------------
+
+def test_withdraw_updates_the_posted_request(core):
+    _claim(core)
+    core.request_posted("g", "claim-1", "m77")
+    _private, edit = core.command("g", "u2", "withdraw")
+    assert edit.admin and edit.message_id == "m77" and edit.buttons == ()
+    assert edit.text.endswith("\n↩️ Withdrawn by the player.")
+
+
+def test_a_press_after_withdrawal_shows_it(core):
+    _claim(core)
+    core.command("g", "u2", "withdraw")
+    edit, note = core.button("g", "a1", "isekai:approve:g:claim-1", is_admin=True)
+    assert edit.edit and edit.text.endswith("↩️ Withdrawn by the player.")
+    assert note.ephemeral and note.text == "That claim was already settled: Withdrawn by the player."
+    assert core.store.character_of("g", "u2") is None
+
+
+def test_withdraw_before_posting_has_nothing_to_edit(core):
+    _claim(core)
+    replies = core.command("g", "u2", "withdraw")
+    assert len(replies) == 1
