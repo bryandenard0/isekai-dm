@@ -5,10 +5,17 @@ from dataclasses import dataclass
 
 from isekai_dm.combat.areas import DIRECTIONS, SELF_SHAPES, area_squares, describe_area, parse_aim
 from isekai_dm.combat.board import COVER_BONUS, BoardError, Square, cover
+from isekai_dm.combat.sight import Zone
 from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd.spell_profiles import SpellProfile
 
 EMOJI = {"fire": "🔥", "thunder": "⚡", "lightning": "⚡"}
+# spell index -> (zone kind, emoji, what the caster is told, what's said when it ends, tip)
+ZONE_SPELLS = {
+    "fog-cloud": ("fog", "🌫️", "", "The fog clears.", "fog"),
+    "darkness": ("magical-darkness", "🌑", " Darkvision can't see through it.", "The darkness lifts.",
+                 "magical-darkness"),
+}
 
 
 @dataclass(frozen=True)
@@ -108,6 +115,25 @@ class AreaSpellFeatures:
             notes.append(f"{self.combatants[tid].name} has {found.level} cover from the wall at {found.walls[0]}: "
                          f"+{n} to its Dexterity save.")
         return bonus, notes
+
+    def _open_zone(self, srd, caster, p: SpellProfile, squares: frozenset[Square], origin: Square) -> list[str]:
+        """Fog Cloud or Darkness takes hold: the zone lasts as long as the caster's concentration."""
+        kind, emoji, tail, _, tip_key = ZONE_SPELLS[p.index]
+        self.zones.append(Zone(kind, squares, caster.id, p.index, p.name))
+        shape, size = p.area
+        notes = [f"{emoji} {caster.name}'s {p.name} fills {describe_area(shape, size, origin=origin)}.{tail}"]
+        notes += [x for x in (self.teach(tip_key),) if x]
+        return notes + self._reveal_hidden(srd)
+
+    def _close_zones(self, caster_id: str, spell: str) -> list[str]:
+        """The caster's concentration on a zone spell ended: the zone goes, and anyone it hid may be seen."""
+        gone = [z for z in self.zones if z.caster_id == caster_id and z.spell == spell]
+        if not gone:
+            return []
+        self.zones = [z for z in self.zones if z not in gone]
+        from isekai_dm.srd import load_srd
+
+        return [ZONE_SPELLS[spell][3], *self._reveal_hidden(load_srd())]
 
     def _area_targets(self, p: SpellProfile, area: AreaCast, named: list[str]) -> list[str]:
         """The creatures the spell affects: everyone caught, or for 'of your choice' spells the named ones."""

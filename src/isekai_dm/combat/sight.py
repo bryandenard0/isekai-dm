@@ -2,11 +2,14 @@
 
 Light (2024): a square is bright, dim or in darkness. Dim light is lightly obscured; darkness and fog are
 heavily obscured, and a creature can't see into them. Darkvision, out to its range, sees darkness as dim
-light and dim light as bright; nothing sees through fog."""
+light and dim light as bright; nothing sees through fog.
+
+Spells add zones on top of the terrain: Fog Cloud's fog, and Darkness's magical darkness, which darkvision
+can't see through and only magical light (the Light cantrip) can brighten."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.board import Square, cover, segment_squares
@@ -22,6 +25,27 @@ class Light:
     dim: int
     carrier: str | None = None  # a combatant carrying it; the light moves with them
     square: Square | None = None  # where it lies when no one carries it
+    magical: bool = False  # the Light cantrip: it can brighten magical darkness
+    caster_id: str | None = None  # who cast it, for a magical light
+
+
+@dataclass
+class Zone:
+    """A spell's effect on squares: 'fog' (Fog Cloud) or 'magical-darkness' (Darkness)."""
+    kind: str
+    squares: frozenset[Square] = field(default_factory=frozenset)
+    caster_id: str = ""
+    spell: str = ""  # the spell's index
+    name: str = ""   # the spell's name, for the legend
+
+
+def in_zone(enc, sq: Square, kind: str) -> bool:
+    return any(z.kind == kind and sq in z.squares for z in getattr(enc, "zones", ()))
+
+
+def is_fog(enc, sq: Square) -> bool:
+    """Fog terrain, or a Fog Cloud."""
+    return enc.board.terrain_at(sq) == "fog" or in_zone(enc, sq, "fog")
 
 
 TORCH = ("torch", 20, 20)  # 2024 Torch: Bright Light 20 ft and Dim Light for an additional 20 ft
@@ -39,12 +63,14 @@ def light_source_square(enc, light: Light) -> Square | None:
 
 def light_at(enc, sq: Square) -> str:
     """The light level of a square: its base (the board's ambient light, or darkness on a darkness square),
-    raised by any light source that reaches it. Walls block light."""
+    raised by any light source that reaches it. Walls block light. Magical darkness stays dark except where a
+    magical light reaches it."""
     board = enc.board
-    level = "darkness" if board.terrain_at(sq) == "darkness" else board.ambient
+    magic_dark = in_zone(enc, sq, "magical-darkness")
+    level = "darkness" if magic_dark or board.terrain_at(sq) == "darkness" else board.ambient
     for light in getattr(enc, "lights", ()):
         src = light_source_square(enc, light)
-        if src is None:
+        if src is None or (magic_dark and not light.magical):
             continue
         d = board.distance(src, sq)
         if d > light.bright + light.dim:
@@ -76,12 +102,12 @@ def darkvision(srd: Srd, c) -> int:
 
 def seen_level(enc, srd: Srd, observer_id: str, sq: Square) -> str:
     """How a square looks to this observer: 'bright', 'dim', 'darkness', or 'obscured' (fog)."""
-    if enc.board.terrain_at(sq) == "fog":
+    if is_fog(enc, sq):
         return "obscured"
     level = light_at(enc, sq)
     observer = enc.combatants[observer_id]
     reach = darkvision(srd, observer)
-    if reach and level != "bright" and enc.board.distance(enc.board.positions[observer_id], sq) <= reach:
+    if reach and level != "bright" and not in_zone(enc, sq, "magical-darkness") and enc.board.distance(enc.board.positions[observer_id], sq) <= reach:
         level = LEVELS[LEVELS.index(level) + 1]
     return level
 
@@ -104,7 +130,7 @@ def can_see(enc, srd: Srd, observer_id: str, target_id: str, *, ignore_hiding: b
     here, there = board.positions[observer_id], board.positions[target_id]
     if cover(board, here, there).level == "total":
         return False
-    if board.terrain_at(here) == "fog" and board.distance(here, there) > 5:
+    if is_fog(enc, here) and board.distance(here, there) > 5:
         return False
     return not any(heavily_obscured(enc, srd, observer_id, sq) for sq in [*segment_squares(here, there), there])
 

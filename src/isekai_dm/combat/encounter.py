@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.area_spells import AreaSpellFeatures
+from isekai_dm.combat.area_spells import ZONE_SPELLS, AreaSpellFeatures
 from isekai_dm.combat.attack import (
     CombatAttack,
     _monster_action,
@@ -99,6 +99,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                  board: Board | None = None, lights=()):
         self.rng = rng
         self.lights = list(lights)  # torches and other light sources, carried or lying on a square
+        self.zones: list = []  # Fog Cloud and Darkness on the board (sight.Zone), while their casters concentrate
         self.taught: set[str] = set()  # teaching tips already given in this fight
         self.known: dict[str, dict] = {"party": {}, "enemy": {}}  # side -> hidden creature -> square it knows
         self.board = board  # the battle board, or None for a fight without one
@@ -623,7 +624,10 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             area_cast = self._area_catch(caster, p, squares, origin, aimed)
             targets = self._area_targets(p, area_cast, targets)
             area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
-        elif at is not None or aim is not None:
+        zone_place = None
+        if self.board is not None and p.index in ZONE_SPELLS:
+            zone_place = self._place_area(srd, caster, p, at=at, aim=aim)
+        elif not area_mode and (at is not None or aim is not None):
             raise SpellError(f"{p.name} has no area to place; name its targets instead.")
         if p.kind in ("attack", "save", "heal", "auto_damage"):
             if not targets and not area_mode:
@@ -724,6 +728,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                 caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
                 p.save_ability, dc, p.repeat_save, extended="extended" in mm_keys)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
+            if zone_place is not None:
+                notes += self._open_zone(srd, caster, p, zone_place[0], zone_place[1])
             if p.index == "hunters-mark" and resolved:
                 notes += self._place_mark(srd, caster, resolved[0])
         if p.ends_next_turn and not p.concentration:
@@ -750,7 +756,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                 remove_condition(target, cond)
         caster = self.combatants[caster_id]
         notes = [reason] if reason else []
-        return [*notes, f"🔮 {caster.name}'s concentration breaks: {conc.name} ends."]
+        return [*notes, f"🔮 {caster.name}'s concentration breaks: {conc.name} ends.",
+                *self._close_zones(caster_id, conc.spell)]
 
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         """Concentration after damage: a Constitution save, or it ends if the caster is down or Incapacitated."""
