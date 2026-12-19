@@ -95,3 +95,47 @@ def test_end_fight_writes_back_and_wakes_the_knocked_out():
     assert store.character_of("g", "u1").current_hp == 1
     assert store.character_of("g", "u2").current_hp == f.enc.combatants["Mira"].max_hp - 3
     assert store.load_fight("g", "Lanterns") is None
+
+
+# --- Task 6: playing out a round --------------------------------------------------------------------
+
+def _close_fight():
+    """Kaito at A4 and Mira at A5; one Goblin Warrior at B4, next to Kaito."""
+    spec = {**SPEC, "enemies": [{"monster": "Goblin Warrior", "count": 1, "squares": ["B4"]}]}
+    return fight(spec=spec)
+
+
+def test_a_round_runs_in_initiative_order_with_the_enemy_between():
+    from isekai_dm.bot.fights import resolve_round
+    _store, f = _close_fight()
+    f.plans = {"Kaito": [{"kind": "attack", "target": "goblin-warrior-1", "weapon": "Katana"}],
+               "Mira": [{"kind": "dodge"}]}
+    r = resolve_round(f, SRD)
+    starts = [line.split(" attacks ")[0][2:].strip() for line in r.lines if line.startswith("⚔️")]
+    order = [f.enc.combatants[c].name for c in f.enc.order]
+    assert starts == [n for n in order if n in starts]            # attackers act in initiative order
+    assert "🛡️ Mira takes the Dodge action." in r.lines
+    assert f.enc.round == 2 and r.over in (None, "party")
+
+
+def test_a_refused_step_is_skipped_with_the_engines_reason():
+    from isekai_dm.bot.fights import resolve_round
+    _store, f = _close_fight()
+    f.plans = {"Kaito": [{"kind": "move", "square": "D4"}, {"kind": "move", "square": "H8"},
+                         {"kind": "dodge"}], "Mira": [{"kind": "dodge"}]}
+    r = resolve_round(f, SRD)
+    refused = [line for line in r.lines if line.startswith("⛔ Kaito can't move to H8: ")]
+    assert refused and "ft of movement left" in refused[0]
+    assert "🛡️ Kaito takes the Dodge action." in r.lines
+
+
+def test_a_hidden_fighter_gets_a_private_board():
+    from isekai_dm.bot.fights import board_text, resolve_round
+    _store, f = fight(seed=1)                                  # a seed where Kaito's Stealth is 24
+    f.enc.board.terrain[f.enc.board.square("A3")] = "fog"
+    f.enc.board.positions["Kaito"] = f.enc.board.square("A3")
+    f.plans = {"Kaito": [{"kind": "hide"}], "Mira": [{"kind": "dodge"}]}
+    r = resolve_round(f, SRD)
+    assert "🫥 Kaito hides (Stealth 24)." in r.lines
+    assert set(r.private) == {"u1"} and r.private["u1"] == board_text(f, "Kaito")
+    assert board_text(f) != r.private["u1"]                   # the public board doesn't show his square

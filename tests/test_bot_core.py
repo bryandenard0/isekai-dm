@@ -761,8 +761,9 @@ def test_the_round_is_due_when_everyone_has_a_plan_or_time_is_up(core):
 
 
 def test_a_fighter_with_no_plan_at_the_deadline_dodges(core):
+    from isekai_dm.ai.client import Usage, text_result
     from isekai_dm.bot.fights import load_fight
-    _fight(core)
+    _fight(core, text_result("Kaito freezes.", Usage(10, 5)))
     core.command("g", "u2", "do", action="dash")
     fight = load_fight(core.store, "g", "Lanterns")
     core.clock_.now = fight.deadline - 1
@@ -771,3 +772,48 @@ def test_a_fighter_with_no_plan_at_the_deadline_dodges(core):
     [turn], _ = core.due(["g"])
     out = core.run(turn)
     assert any("⌛ Kaito hesitates and takes the Dodge action." in r.text for r in out)
+
+
+def test_a_round_posts_the_engine_the_narration_the_board_and_the_next_prompt(core):
+    from isekai_dm.ai.client import Usage, text_result
+    _fight(core, text_result("Blades ring in the reeds.", Usage(10, 5)))
+    core.command("g", "u1", "do", action="dodge")
+    core.command("g", "u2", "do", action="dodge")
+    out = core.tick(["g"])
+    texts = [r.text for r in out]
+    engine = texts[0]
+    assert "🛡️ Kaito takes the Dodge action." in engine and "🛡️ Mira takes the Dodge action." in engine
+    assert texts[1] == "Blades ring in the reeds."
+    assert texts[2].startswith("```") and texts[3].startswith("Round 2. Post what you do")
+    assert out[3].buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    request = core.dm.client.requests[-1]
+    assert "never change who hit" in request.system[-1]["text"]
+    assert "🛡️ Kaito takes the Dodge action." in request.messages[0]["content"]
+    kinds = [e.kind for e in core.store.read_log("g", "Lanterns")][-2:]
+    assert kinds == ["roll", "dm"]
+
+
+def test_offline_the_engine_lines_stand_alone(core):
+    from isekai_dm.ai.client import OfflineClient
+    _fight(core)
+    core.dm.client = OfflineClient()
+    core.command("g", "u1", "do", action="dodge")
+    core.command("g", "u2", "do", action="dodge")
+    texts = [r.text for r in core.tick(["g"])]
+    assert len(texts) == 3 and texts[1].startswith("```") and texts[2].startswith("Round 2.")
+
+
+def test_a_hidden_fighter_gets_the_board_privately(core):
+    from isekai_dm.ai.client import OfflineClient
+    from isekai_dm.bot.fights import load_fight, save_fight
+    _fight(core)
+    core.dm.client = OfflineClient()
+    fight = load_fight(core.store, "g", "Lanterns")
+    fight.enc.board.terrain[fight.enc.board.positions["Kaito"]] = "fog"
+    fight.enc.hide_totals["Kaito"] = 20                       # Kaito is already hidden, in fog
+    save_fight(core.store, "g", fight)
+    core.command("g", "u1", "do", action="dodge")
+    core.command("g", "u2", "do", action="dodge")
+    out = core.tick(["g"])
+    private = [r for r in out if r.dm]
+    assert [r.dm for r in private] == ["u1"] and private[0].text.startswith("```")

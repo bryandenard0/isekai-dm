@@ -67,6 +67,22 @@ def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
     lines = list(result.notes)
     for a in result.attacks:
         lines += attack_text(enc, a)
+    return lines + auto_opportunities(enc, srd)
+
+
+def auto_opportunities(enc, srd: Srd) -> list[str]:
+    """Characters offered an opportunity attack take it with their first weapon (choosing comes later)."""
+    lines = []
+    for reactor_id in list(enc.offers):
+        reactor = enc.combatants[reactor_id]
+        if reactor.character is None or not reactor.character.weapons:
+            continue
+        try:
+            a = enc.take_opportunity(srd, reactor_id, reactor.character.weapons[0])
+        except ActionError:
+            continue
+        lines.append(f"↩️ {reactor.name} takes an opportunity attack.")
+        lines += attack_text(enc, a)
     return lines
 
 

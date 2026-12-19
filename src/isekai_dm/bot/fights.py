@@ -9,11 +9,14 @@ import random
 from dataclasses import dataclass, field, replace
 
 from isekai_dm.bot import BotError
+from isekai_dm.combat import ActionError
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.encounter import Encounter
+from isekai_dm.combat.tactics import attack_text, auto_opportunities, enemy_turn
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
+from isekai_dm.present.spell_explain import explain_spell
 from isekai_dm.srd import Srd
 from isekai_dm.srd.loader import SrdLookupError
 
@@ -262,6 +265,8 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             s["square"] = _square(fight, step.get("square"))
         elif kind == "attack":
             s["target"] = _target(fight, step.get("target"))
+            if step.get("square"):
+                s["square"] = _square(fight, step.get("square"))     # a guess at a hidden target
             weapon = step.get("weapon") or ch.weapons[0]
             found = next((w for w in ch.weapons if w.lower() == weapon.lower()), None)
             if found is None:
@@ -385,3 +390,106 @@ def fill_timeouts(fight: Fight) -> list[str]:
             fight.plans[name] = [{"kind": "dodge"}]
             lines.append(f"⌛ {name} hesitates and takes the Dodge action.")
     return lines
+
+
+# --- playing out a round -----------------------------------------------------------------------------
+@dataclass
+class RoundResult:
+    lines: list[str]
+    private: dict[str, str]          # player -> their own board, while hidden
+    over: str | None                 # "party" | "enemy" when a side has won
+
+
+def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
+    """One step through the engine. ActionError propagates with the engine's reason."""
+    enc, names = fight.enc, fight.names
+    k = s["kind"]
+    if k == "move":
+        r = enc.move(srd, s["square"], confirm=True)
+        lines = list(r.notes)
+        for a in r.attacks:
+            lines += attack_text(enc, a)
+            fight.attacked.add(me.id)
+            if a.damage and a.damage.taken:
+                fight.hurt.add(me.id)
+        return lines
+    if k == "attack":
+        a = enc.attack(srd, s["target"], s["weapon"], at=s.get("square"))
+        fight.attacked.add(me.id)
+        if a.damage and a.damage.taken:
+            fight.hurt.add(me.id)
+        return attack_text(enc, a)
+    if k == "cast":
+        r = enc.cast(srd, s["spell"], targets=[s["target"]] if s.get("target") else None, at=s.get("square"),
+                     aim=s.get("aim"))
+        if any(o.damage and o.damage.taken for o in r.outcomes):
+            fight.hurt.add(me.id)
+        if any(o.hit is not None for o in r.outcomes):
+            fight.attacked.add(me.id)
+        return [f"✨ {me.name} casts {s['spell']}.", explain_spell(r, names)]
+    if k == "dash":
+        enc.dash()
+        return [f"💨 {me.name} dashes."]
+    if k == "disengage":
+        enc.disengage()
+        return [f"🦶 {me.name} disengages."]
+    if k == "dodge":
+        enc.dodge()
+        return [f"🛡️ {me.name} takes the Dodge action."]
+    if k == "hide":
+        r = enc.hide(srd)
+        verdict = (f"🫥 {me.name} hides (Stealth {r.total})." if r.success
+                   else f"{me.name} tries to hide (Stealth {r.total}) but makes too much noise.")
+        return [*r.notes, verdict]
+    if k == "search":
+        r = enc.search(srd, s["target"])
+        found = "and finds them" if r.success else "but finds no one"
+        return [*r.notes, f"🔎 {me.name} searches for {names[s['target']]} (Perception {r.total}) {found}."]
+    if k == "help":
+        enc.help_attack(s["target"])
+        return [f"🤝 {me.name} helps against {names[s['target']]}."]
+    raise ActionError(f"{k} isn't an action.")
+
+
+def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
+    lines = []
+    for s in fight.plans.get(me.id, []):
+        if not me.conscious:
+            break
+        try:
+            lines += _step(fight, srd, me, s)
+        except (ActionError, BoardError) as e:
+            lines.append(f"⛔ {me.name} can't {plan_text(fight, [s])}: {e}")
+        lines += auto_opportunities(fight.enc, srd)
+    return lines
+
+
+def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
+    """Every turn of the round in initiative order: fighters' plans, then enemies by the engine's tactics."""
+    enc = fight.enc
+    lines = fill_timeouts(fight)
+    hp = {n: enc.combatants[n].hp for n in fight.fighters.values()}
+    start = enc.round
+    while enc.round == start and enc.is_over() is None:
+        me = enc.actor
+        lines += [n for n in enc.start_turn() if n]
+        if me.conscious:
+            lines += enemy_turn(enc, srd) if me.side == "enemy" else _fighter_turn(fight, srd, me)
+        enc.end_turn()
+        lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
+    for name in fight.fighters.values():   # who was swung at (hit or miss) and who took damage this round
+        if any(f" attacks {name} with " in line for line in lines):
+            fight.attacked.add(name)
+        if enc.combatants[name].hp < hp[name] or enc.combatants[name].knocked_out:
+            fight.hurt.add(name)
+    private = {p: board_text(fight, n) for p, n in fight.fighters.items() if n in enc.hide_totals}
+    return RoundResult(lines, private, enc.is_over())
+
+
+def next_round(store, server: str, fight: Fight, now: float) -> None:
+    fight.round = fight.enc.round
+    fight.plans = {}
+    fight.extended = False
+    fight.announced = False
+    fight.deadline = now + ROUND_SECONDS
+    save_fight(store, server, fight)

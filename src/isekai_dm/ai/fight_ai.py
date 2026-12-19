@@ -77,3 +77,19 @@ def action_request(*, model: str, name: str, text: str, square: str, board: str,
     return DMRequest(model=model, max_tokens=ACTION_MAX_TOKENS, effort="low", tools=[],
                      system=[{"type": "text", "text": ACTION_RULES}],
                      messages=[{"role": "user", "content": content}], output_schema=ACTION_SCHEMA)
+
+
+# --- narrating a round -----------------------------------------------------------------------------
+ROUND_MAX_TOKENS = 400
+ROUND_RULES = ("Narrate this round in at most 120 words. The numbers and results are final; never change who hit, "
+               "who missed or how much damage was done. Plain prose for Discord, no numbers of your own, no lists. "
+               "Don't say what anyone does next: the players decide.")
+
+
+def round_request(*, model: str, primer: str, party: list[str], lines: list[str]):
+    from isekai_dm.ai.client import DMRequest
+    content = "\n".join(["## The fighters", *party, "", "## This round, as the rules engine played it", *lines])
+    system = [{"type": "text", "text": primer}] if primer else []
+    return DMRequest(model=model, max_tokens=ROUND_MAX_TOKENS, effort="low", tools=[],
+                     system=[*system, {"type": "text", "text": ROUND_RULES}],
+                     messages=[{"role": "user", "content": content}])

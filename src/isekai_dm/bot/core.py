@@ -53,10 +53,12 @@ from isekai_dm.bot.fights import (
     board_text,
     check_steps,
     echo,
+    end_fight,
     extend,
     fighter_of,
-    fill_timeouts,
     load_fight,
+    next_round,
+    resolve_round,
     round_due,
     round_prompt,
     save_fight,
@@ -75,7 +77,7 @@ from isekai_dm.bot.parties import (
     set_thread,
 )
 from isekai_dm.bot.pregens import take_pregen
-from isekai_dm.bot.profiles import load_profile, set_threads, set_tips
+from isekai_dm.bot.profiles import load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.sessions import (
     active_session,
     check_pauses,
@@ -757,13 +759,37 @@ class BotCore:
         return _replies(echo(fight, self.srd, turn.plan, steps), channel=turn.thread)
 
     def _round_turn(self, turn: Turn) -> list[Reply]:
-        """Play out the round (Task 6). For now: the timeouts."""
-        fight = load_fight(self.store, turn.server, turn.party, self.clock())
+        """Play out the round: the engine's lines, the DM's narration, then the board and the next prompt. Hidden
+        fighters get their true board privately."""
+        server, party = turn.server, turn.party
+        fight = load_fight(self.store, server, party, self.clock())
         if fight is None:
             return []
-        lines = fill_timeouts(fight)
-        save_fight(self.store, turn.server, fight)
-        return _replies("\n".join(lines), channel=turn.thread) if lines else []
+        result = resolve_round(fight, self.srd)
+        now = self.clock()
+        lines = result.lines
+        if not any(tips_on(load_profile(self.store, server, n)) for n in fight.fighters.values()):
+            lines = [line for line in lines if not line.startswith("💡")]
+        save_fight(self.store, server, fight)
+        engine = "\n".join(lines)
+        self.store.append_log(server, party, now, "roll", "bot", engine)
+        out = _replies(engine, channel=turn.thread) if engine else []
+        fighters = [f"{c.name}: {c.hp}/{c.max_hp} HP" + ("" if c.conscious else " (down)")
+                    for c in fight.enc.combatants.values() if c.side == "party"]
+        story = self.dm.narrate_round(server, party, fighters, lines)
+        if story:
+            out += _replies(story, channel=turn.thread)
+        out += [Reply(view, dm=p) for p, view in result.private.items()]
+        if result.over is not None:
+            return out + self._fight_over(server, fight, result.over)
+        next_round(self.store, server, fight, now)
+        out.append(Reply(board_text(fight), channel=turn.thread))
+        return out + self._round_prompt(server, party, turn.thread)
+
+    def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
+        """Task 7 fills this in."""
+        end_fight(self.store, server, fight)
+        return []
 
     def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         try:

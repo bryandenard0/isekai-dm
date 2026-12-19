@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from isekai_dm.ai.checks import CHECK_TOOL, resolve_check
 from isekai_dm.ai.client import DMClient, DMClientError, DMResult
-from isekai_dm.ai.fight_ai import FIGHT_STARTED, FIGHT_TOOL
+from isekai_dm.ai.fight_ai import FIGHT_STARTED, FIGHT_TOOL, round_request
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
@@ -240,6 +240,28 @@ class DM:
         for kind, text in zip(kinds, texts, strict=True):
             self.store.append_log(server, party_name, now, kind, "bot", text)
         return texts
+
+    def narrate_round(self, server: str, party_name: str, fighters: list[str], lines: list[str]) -> str | None:
+        """The DM's telling of a round the engine already played. None offline, over the cap, or on a failure:
+        the engine's lines then stand alone."""
+        now = self.clock()
+        if getattr(self.client, "offline", False) or over_cap(self.store, server, "ai", self.settings, now):
+            return None
+        request = round_request(model=self.settings.dm_model, primer=self.primer, party=fighters, lines=lines)
+        try:
+            result = self.client.respond(request)
+        except DMClientError:
+            return None
+        if active_session(self.store, server, party_name) is not None:
+            self._spend(server, party_name, result, now, f"fight round {party_name}")
+        elif result.usage.total:
+            record_spend(self.store, server, "ai", price_cents(self.settings.dm_model, result.usage),
+                         f"fight round {party_name}", now)
+        if result.stop_reason == "refusal" or not result.text.strip():
+            return None
+        text = trim_to_sentence(result.text) if result.stop_reason == "max_tokens" else result.text.strip()
+        self.store.append_log(server, party_name, now, "dm", "bot", text)
+        return text
 
     def helper(self, server: str, request, note: str) -> DMResult | None:
         """A helper call outside a session (the White Void): None when offline or over this month's cap. The spend is
