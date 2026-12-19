@@ -109,3 +109,12 @@ def test_pool_round_trips():
     back = GiftPool.from_dict(json.loads(json.dumps(pool.to_dict())))
     assert back.to_dict() == pool.to_dict()
     assert back.gift_of("Kaito") == g.id
+
+
+def test_disabled_while_offered_cant_be_picked():
+    pool, rng = GiftPool(), random.Random(10)
+    offers = pool.roll_offers("p1", rng)
+    pool.disable(offers[0].id)
+    with pytest.raises(GiftError, match="switched off"):
+        pool.pick("p1", "Kaito", offers[0].id)
+    assert pool.pick("p1", "Kaito", offers[1].id) == offers[1]

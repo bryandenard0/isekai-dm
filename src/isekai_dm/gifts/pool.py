@@ -102,6 +102,8 @@ class GiftPool:
         offered = self.offers.get(player, ())
         if gift_id not in offered:
             raise GiftError(f"{gift(gift_id).name} wasn't offered to this player.")
+        if gift_id in self.disabled:
+            raise GiftError(f"{gift(gift_id).name} has been switched off by the admin; pick another offer.")
         if self.gift_of(character) is not None:
             raise GiftError(f"{character} already holds a Gift.")
         del self.offers[player]
