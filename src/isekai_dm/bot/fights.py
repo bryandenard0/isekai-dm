@@ -348,3 +348,40 @@ def echo(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
     text = f"📝 {name}: {plan_text(fight, steps)}."
     warn = warning(fight, srd, player, steps)
     return f"{text}\n{warn}" if warn else text
+
+
+# --- the round timer ---------------------------------------------------------------------------------
+ALREADY_EXTENDED = "Someone already asked for more time this round."
+
+
+def conscious_fighters(fight: Fight) -> list[str]:
+    return [n for n in fight.fighters.values() if fight.enc.combatants[n].conscious]
+
+
+def round_due(fight: Fight, now: float) -> bool:
+    """Once the prompt is up: every conscious fighter has a plan, or the deadline has passed."""
+    if not fight.announced:
+        return False
+    return now >= fight.deadline or all(n in fight.plans for n in conscious_fighters(fight))
+
+
+def extend(store, server: str, fight: Fight, player: str) -> str:
+    """Need more time: once per round, by any fighter; 2 more minutes."""
+    if player not in fight.fighters:
+        raise FightError("Only the fighters can ask for more time.")
+    if fight.extended:
+        raise FightError(ALREADY_EXTENDED)
+    fight.extended = True
+    fight.deadline += EXTEND_SECONDS
+    save_fight(store, server, fight)
+    return f"⏳ {fight.fighters[player]} asked for more time: the round now ends <t:{int(fight.deadline)}:R>."
+
+
+def fill_timeouts(fight: Fight) -> list[str]:
+    """A fighter with no plan when the round plays out hesitates and Dodges."""
+    lines = []
+    for name in conscious_fighters(fight):
+        if name not in fight.plans:
+            fight.plans[name] = [{"kind": "dodge"}]
+            lines.append(f"⌛ {name} hesitates and takes the Dodge action.")
+    return lines

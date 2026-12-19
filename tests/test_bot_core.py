@@ -730,3 +730,44 @@ def test_offline_words_get_the_command_hint(core):
     core.message("g", "u1", "t9", "I attack")
     [r] = core.tick(["g"])
     assert r.text == "The DM can't read plans right now. Use /move, /attack, /cast and /do."
+
+
+def test_need_more_time_once_per_round(core):
+    from isekai_dm.bot.fights import load_fight
+    _fight(core)
+    deadline = load_fight(core.store, "g", "Lanterns").deadline
+    [r] = core.button("g", "u2", "isekai:fight:g:Lanterns:more")
+    assert r.channel == "t9" and r.text == f"⏳ Mira asked for more time: the round now ends <t:{int(deadline) + 120}:R>."
+    [r] = core.button("g", "u1", "isekai:fight:g:Lanterns:more")
+    assert r.ephemeral and r.text == "Someone already asked for more time this round."
+    [r] = core.button("g", "u3", "isekai:fight:g:Lanterns:more")
+    assert r.ephemeral and r.text == "Only the fighters can ask for more time."
+    assert load_fight(core.store, "g", "Lanterns").deadline == deadline + 120
+
+
+def test_the_round_is_due_when_everyone_has_a_plan_or_time_is_up(core):
+    from isekai_dm.bot.fights import load_fight, round_due
+    _fight(core)
+    fight = load_fight(core.store, "g", "Lanterns")
+    now = core.clock_.now
+    assert not round_due(fight, now)
+    core.command("g", "u1", "do", action="dodge")
+    assert core.due(["g"])[0] == []
+    core.command("g", "u2", "do", action="dash")
+    [turn], _ = core.due(["g"])
+    assert turn.fight_round and turn.party == "Lanterns" and turn.thread == "t9"
+    assert core.due(["g"])[0] == []                      # queued once
+    assert round_due(load_fight(core.store, "g", "Lanterns"), fight.deadline)
+
+
+def test_a_fighter_with_no_plan_at_the_deadline_dodges(core):
+    from isekai_dm.bot.fights import load_fight
+    _fight(core)
+    core.command("g", "u2", "do", action="dash")
+    fight = load_fight(core.store, "g", "Lanterns")
+    core.clock_.now = fight.deadline - 1
+    assert core.due(["g"])[0] == []
+    core.clock_.now = fight.deadline
+    [turn], _ = core.due(["g"])
+    out = core.run(turn)
+    assert any("⌛ Kaito hesitates and takes the Dodge action." in r.text for r in out)

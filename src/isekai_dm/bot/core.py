@@ -53,8 +53,11 @@ from isekai_dm.bot.fights import (
     board_text,
     check_steps,
     echo,
+    extend,
     fighter_of,
+    fill_timeouts,
     load_fight,
+    round_due,
     round_prompt,
     save_fight,
     set_plan,
@@ -180,6 +183,7 @@ class Turn:
     void: str | None = None      # a White Void turn for this player: questions (lines) and the draft
     draft: bool = False
     plan: str | None = None      # a fight: read this player's message (lines) into a plan
+    fight_round: bool = False    # a fight: play out the round
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -200,6 +204,7 @@ class BotCore:
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
         self._openings: list[Turn] = []                  # sessions started since the last tick
         self._plans: list[Turn] = []                     # fighters' messages waiting to be read into plans
+        self._rounds: set[tuple[str, str]] = set()       # fights whose round is queued or running
         check_model(settings.dm_model)                   # an unpriced model is a startup error
         self.dm = DM(client=client or make_client(settings), srd=srd, store=store, settings=settings,
                      rules=dm_rules(), primer=primer if primer is not None else load_primer(settings.world_primer),
@@ -598,6 +603,8 @@ class BotCore:
             return self._void_press(server, player, custom_id)
         if custom_id.startswith("isekai:retire:"):
             return self._retire_press(server, player, custom_id)
+        if custom_id.startswith("isekai:fight:"):
+            return self._fight_press(server, player, custom_id)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
@@ -665,6 +672,15 @@ class BotCore:
         self._openings = []
         turns += self._plans
         self._plans = []
+        for server in servers:                       # fight rounds whose plans are in, or whose time is up
+            for doc in self.store.fights(server):
+                key = (server, doc["party"])
+                if key in self._rounds or active_session(self.store, server, doc["party"]) is None:
+                    continue
+                fight = load_fight(self.store, server, doc["party"], now)
+                if fight is not None and round_due(fight, now):
+                    self._rounds.add(key)
+                    turns.append(Turn(server, doc["party"], fight.thread, fight_round=True))
         for server in servers:                       # questions waiting in a White Void
             for c in self.store.creations(server):
                 if not c.get("thread"):
@@ -685,6 +701,11 @@ class BotCore:
             return self._void_turn(turn)
         if turn.plan:
             return self._plan_turn(turn)
+        if turn.fight_round:
+            try:
+                return self._round_turn(turn)
+            finally:
+                self._rounds.discard((turn.server, turn.party))
         if turn.wrapup:
             posts = self.dm.wrapup(turn.server, turn.party)
             if not turn.thread:                      # the party is gone: its records are still written
@@ -734,6 +755,29 @@ class BotCore:
             return _replies(UNREADABLE, channel=turn.thread)
         set_plan(self.store, turn.server, fight, turn.plan, steps)
         return _replies(echo(fight, self.srd, turn.plan, steps), channel=turn.thread)
+
+    def _round_turn(self, turn: Turn) -> list[Reply]:
+        """Play out the round (Task 6). For now: the timeouts."""
+        fight = load_fight(self.store, turn.server, turn.party, self.clock())
+        if fight is None:
+            return []
+        lines = fill_timeouts(fight)
+        save_fight(self.store, turn.server, fight)
+        return _replies("\n".join(lines), channel=turn.thread) if lines else []
+
+    def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        try:
+            _p, _k, target_server, party, action = custom_id.split(":", 4)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        fight = load_fight(self.store, server, party, self.clock()) if target_server == server else None
+        if fight is None or action != "more":
+            return [Reply("That fight is over.", ephemeral=True)]
+        try:
+            text = extend(self.store, server, fight, player)
+        except FightError as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply(text, channel=fight.thread)]
 
     def _round_prompt(self, server: str, party: str, thread: str) -> list[Reply]:
         """The round's prompt and its button, once per round."""
