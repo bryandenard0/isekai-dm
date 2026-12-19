@@ -34,11 +34,13 @@ CREATE TABLE IF NOT EXISTS world_bible (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
 CREATE TABLE IF NOT EXISTS journals (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS profiles (
+    server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
-          "journals", "wrapups")
+          "journals", "wrapups", "profiles")
 
 
 @dataclass(frozen=True)
@@ -213,6 +215,25 @@ class SqlStore:
     def load_journal(self, server: str, character: str) -> dict | None:
         rows = self._exec("SELECT data FROM journals WHERE server = ? AND name_key = ?", (server, _name_key(character)))
         return json.loads(rows[0][0]) if rows else None
+
+    # --- story profiles (Plan 6c) -------------------------------------------------------------
+    def save_profile(self, server: str, name: str, data: dict) -> None:
+        self._exec("INSERT INTO profiles (server, name_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, name_key) DO UPDATE SET data = excluded.data",
+                   (server, _name_key(name), json.dumps(data)))
+
+    def load_profile(self, server: str, name: str) -> dict | None:
+        rows = self._exec("SELECT data FROM profiles WHERE server = ? AND name_key = ?", (server, _name_key(name)))
+        return json.loads(rows[0][0]) if rows else None
+
+    def update_profile(self, server: str, name: str, change: Callable[[dict], None], default: dict) -> dict:
+        """Load (or start from `default`), change and save a profile as one step."""
+        with self._lock:
+            profile = self.load_profile(server, name)
+            profile = dict(default) if profile is None else profile
+            change(profile)
+            self.save_profile(server, name, profile)
+            return profile
 
     # --- session wrap-ups waiting to run (own table: the DM's worker thread owns them) -----------
     def save_wrapup(self, server: str, party: str, data: dict) -> None:
