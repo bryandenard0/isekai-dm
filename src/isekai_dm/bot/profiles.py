@@ -45,7 +45,7 @@ def _fold(name: str) -> str:
 
 def default_profile(name: str) -> dict:
     threads = PREGEN_THREADS.get(_fold(name), {"backstory": "", "goal": "", "unfinished": ""})
-    return {**threads, "tips": None, "learned": [], "tipped": {}, "spotlight_sessions": 0, "spotlights": 0}
+    return {**threads, "appearance": "", "tips": None, "learned": [], "tipped": {}, "spotlight_sessions": 0, "spotlights": 0}
 
 
 def load_profile(store, server: str, name: str) -> dict:

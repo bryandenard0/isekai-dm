@@ -175,3 +175,13 @@ def test_update_profile_is_one_step_across_threads():
     for t in threads:
         t.join()
     assert store.load_profile("g", "kaito") == {"n": 200}
+
+
+def test_creations(store):
+    assert store.load_creation("s1", "u1") is None and store.creations("s1") == []
+    store.save_creation("s1", "u1", {"step": "class"})
+    store.save_creation("s2", "u1", {"step": "name"})
+    assert store.load_creation("s1", "u1") == {"step": "class"}
+    assert store.creations("s1") == [{"step": "class"}]
+    store.delete_creation("s1", "u1")
+    assert store.load_creation("s1", "u1") is None and store.load_creation("s2", "u1") == {"step": "name"}
