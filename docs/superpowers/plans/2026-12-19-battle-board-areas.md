@@ -32,7 +32,7 @@ Every new rule teaches itself with a 💡 tip the first time it comes up in a fi
 
 - [ ] `isekai-dm board --scene spells`: Burning Hands catching two goblins from where it's aimed, with the cone drawn on the text board (Task 9)
 - [ ] `isekai-dm board --scene spells`: Fog Cloud or Darkness cast mid-fight, changing who can see whom (Task 9)
-- [ ] `isekai-dm board --scene spells`: a range refusal, such as Bardic Inspiration beyond 60 ft (Task 9)
+- [ ] `isekai-dm board --scene spells`: a range refusal: Sora's Divine Spark at an archer 55 ft away, beyond its 30 ft (Task 9). The largest board is 12 squares, so nothing is ever more than 55 ft away and 60-ft refusals can't happen on a board; tests stretch the distance to check them.
 - [ ] `isekai-dm board --scene spells > spells.txt` working on Windows (Task 9)
 - [ ] `pytest -q` all green and `ruff check .` clean (end of Task 9)
 
@@ -75,7 +75,7 @@ Every new rule teaches itself with a 💡 tip the first time it comes up in a fi
   - Casting it again ends the caster's earlier Light.
   - Magical light illuminates magical darkness squares; nonmagical light (torches) doesn't.
   - Darkness dispels any Light whose lit area (squares it raises to bright or dim) overlaps the Darkness: "Rin's Darkness snuffs out Mei's Light."
-- **Feature ranges** (2024), checked only on a board, before anything is spent. Copy: "Goro is 65 ft away, out of Bardic Inspiration's range (60 ft)."
+- **Feature ranges** (2024), checked only on a board, before anything is spent. Copy: "Goro is 65 ft away, out of Bardic Inspiration's range (60 ft)." A name ending in s takes a bare apostrophe: "out of Cutting Words' range", "out of Deflect Attacks' range".
   - Bardic Inspiration: 60 ft. Cutting Words: 60 ft, and the Bard must be able to see the creature.
   - Divine Spark: 30 ft, and the Cleric must see the target. Turn Undead: 30 ft. Preserve Life: 30 ft.
   - Lay on Hands: 5 ft (touch). Help (assisting an attack): the enemy must be within 5 ft of the helper.
@@ -107,7 +107,7 @@ Every new rule teaches itself with a 💡 tip the first time it comes up in a fi
 - `src/isekai_dm/combat/teaching.py`: four tips.
 - `src/isekai_dm/present/board_text.py`: area overlay, zones, magical lights.
 - `src/isekai_dm/cli_spells_board.py` (new), `src/isekai_dm/cli.py`: `--scene spells`.
-- Tests: `tests/test_areas.py`, `tests/test_area_spells.py`, `tests/test_spell_zones.py`, `tests/test_feature_ranges.py`, `tests/test_board_text.py`, `tests/test_spells_board_demo.py`.
+- Tests: `tests/test_areas.py`, `tests/test_area_spells.py`, `tests/test_spell_zones.py`, `tests/test_feature_ranges.py`, `tests/test_board_text.py`, `tests/test_cli.py`.
 
 ---
 
@@ -221,19 +221,20 @@ Every new rule teaches itself with a 💡 tip the first time it comes up in a fi
 
 ### Task 9: Text board areas and the `isekai-dm board --scene spells` demo
 
-**Files:** `present/board_text.py`, `cli_spells_board.py`, `cli.py`, `tests/test_board_text.py`, `tests/test_spells_board_demo.py`.
+**Files:** `present/board_text.py`, `cli_spells_board.py`, `cli.py`, `tests/test_board_text.py`, `tests/test_cli.py`.
 
-The scene: Mei (Bard), Rin (Wizard, Elf, darkvision 60 ft) and Sora (Cleric) against three goblins and a goblin boss in a walled hall at dusk (ambient dim). For the demo Rin prepares Fog Cloud and Darkness in place of Shield and Scorching Ray. The script:
-- Round 1: Rin aims Burning Hands at two goblins standing together, and the board shows the cone; Mei tries to inspire Sora from more than 60 ft (refused, with the `range` tip), then inspires someone in range.
-- Round 2 or later: Rin casts Darkness (or Fog Cloud) on the goblins' archers' line, and the log shows who can no longer see whom; Mei uses Light if the dim hall calls for it.
+The scene: Mei (Bard), Rin (Wizard, Elf, darkvision 60 ft) and Sora (Cleric) against two goblins, a goblin boss and two goblin archers in a walled hall at dusk (ambient dim). For the demo Rin prepares Fog Cloud and Darkness in place of Shield and Scorching Ray. The script (as built):
+- Round 1: Rin aims Burning Hands where it catches the most foes and no friend, and the board shows the cone before the saves; Mei inspires Rin.
+- Sora's first turn: a Divine Spark at the farthest foe, refused at 55 ft (30-ft range, with the `range` tip), then Sacred Flame.
+- Round 2 or later: Rin casts Darkness on the nearer archer, and the log shows who can no longer see whom ("👁️ Archer 1 can't see Mei, Rin anymore.").
 - Then a straightforward fight to the end, every creature using the same rules.
 
 - [ ] **Step 1: Write failing tests:**
   - `test_area_overlay`: `render_board_text(..., area=squares)` draws ` * ` on empty squares in the area, not on tokens or walls, and the Key lists "* spell area".
   - `test_zones_drawn`: a Fog Cloud zone draws ░ on its squares and names "░ Fog Cloud (Rin)".
-  - `test_spells_demo_is_reproducible`: identical output twice. The output contains "Cone", " * ", "catches", "out of Bardic Inspiration's range", "💡", "Darkness" or "Fog Cloud", "can't see", and "party wins" or "knocked out". `isekai-dm board` and `--scene night` still pass.
+  - `test_spells_board_demo_is_reproducible`: identical output twice. The output contains "Cone east from Rin catches Goblin 1 and Goblin 2.", " * ", the "* spell area" key, "🌑 Rin's Darkness fills", "▓ Darkness (Rin)", "can't see", "out of Divine Spark's range (30 ft)", "💡", and "party wins" or "knocked out". `isekai-dm board` and `--scene night` still pass.
 - [ ] **Step 2: Run → FAIL.**
-- [ ] **Step 3: Implement.** Scan seeds 1–100 with no errors; pick the lowest seed that shows every needle and a party win.
+- [ ] **Step 3: Implement.** Scan seeds 1–100 with no errors; pick the lowest seed that shows every needle, a two-creature cone, Darkness before round 4 and a party win (13).
 - [ ] **Step 4: Run** the full suite, ruff, `isekai-dm board --scene spells` and `isekai-dm board --scene spells > spells.txt` (the pipe check).
 - [ ] **Step 5: Commit** — `feat: spell areas demo on the battle board`
 
