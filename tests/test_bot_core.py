@@ -1032,3 +1032,83 @@ def test_a_milestone_posts_in_the_thread_and_status_updates_privately(core):
     assert any(r.text == "⬆️ Kaito reaches level 2." and r.channel for r in out)
     private = [r for r in out if r.dm]
     assert {r.dm for r in private} == {"u1", "u2"} and all(r.text.startswith("⬆️ Level 2") for r in private)
+
+
+# --- the tournament ------------------------------------------------------------------------------------------------
+CUP = {"name": "the Ember Cup", "place": "the arena at Saltmere"}
+
+
+def _level_3(core, players=("u1", "u2")):
+    from isekai_dm.bot.levelups import apply_level_up
+    for p in players:
+        ch = core.store.character_of("g", p)
+        while ch.level < 3:
+            ch, _ = apply_level_up(core.srd, ch)
+        core.store.save_character("g", p, ch)
+
+
+def _cup(core, solo=False):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result, tool_result
+    core.dm.client = ScriptedClient([tool_result("", ("t1", CUP, "start_tournament"), usage=Usage(10, 5)),
+                                     text_result("Banners snap over the sand.", Usage(10, 5))])
+    if solo:
+        core.command("g", "u1", "pregen", name="Kaito")
+        core.command("g", "u1", "party_create", name="Lanterns")
+        core.thread_created("g", "Lanterns", "t9")
+        _level_3(core, ("u1",))
+    else:
+        _party(core)
+        _level_3(core)
+        core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    return core.tick(["g"])
+
+
+def test_the_tournament_opens_with_a_format_vote(core):
+    out = _cup(core)
+    texts = [r.text for r in out]
+    assert texts[0] == "🏟️ the Ember Cup opens at the arena at Saltmere."
+    assert texts[1] == "Banners snap over the sand."
+    vote = out[2]
+    assert vote.text.startswith("🏟️ How does the party enter the Ember Cup?") and vote.channel == "t9"
+    assert [b.custom_id for b in vote.buttons] == ["isekai:tourney:g:Lanterns:team", "isekai:tourney:g:Lanterns:alone"]
+
+
+def test_a_majority_decides_and_the_first_match_starts(core):
+    from isekai_dm.bot.fights import load_fight
+    _cup(core)
+    [first] = core.button("g", "u1", "isekai:tourney:g:Lanterns:alone")
+    assert first.text.startswith("🗳️ Kaito votes Each of us alone.") and first.channel == "t9"
+    out = core.button("g", "u2", "isekai:tourney:g:Lanterns:alone")
+    assert out[0].edit and out[0].text.endswith("✅ Decided: Each of us alone.")
+    assert out[1].text.startswith("🏟️ the Ember Cup, the arena at Saltmere") and "— Kaito's bracket —" in out[1].text
+    assert out[2].text.startswith("⚔️ A fight! Round 1 of the Ember Cup: Kaito against ")
+    assert out[-1].text.startswith("Round 1. Post what you do")
+    fight = load_fight(core.store, "g", "Lanterns")
+    assert fight.kind == "tournament" and fight.fighters == {"u1": "Kaito"}
+    [late] = core.button("g", "u1", "isekai:tourney:g:Lanterns:team")
+    assert late.ephemeral and late.text == "The format is decided."
+
+
+def test_a_tie_goes_to_the_team(core):
+    from isekai_dm.bot.fights import load_fight
+    _cup(core)
+    core.button("g", "u1", "isekai:tourney:g:Lanterns:alone")
+    out = core.button("g", "u2", "isekai:tourney:g:Lanterns:team")
+    assert out[0].text.endswith("✅ Decided: As a team.")
+    assert set(load_fight(core.store, "g", "Lanterns").fighters) == {"u1", "u2"}
+
+
+def test_absent_members_cant_vote(core):
+    core.command("g", "u3", "pregen", name="Goro")
+    _cup(core)
+    [r] = core.button("g", "u3", "isekai:tourney:g:Lanterns:team")
+    assert r.ephemeral and r.text == "Only members who are here can vote."
+
+
+def test_a_party_of_one_goes_straight_to_the_bracket(core):
+    out = _cup(core, solo=True)
+    texts = [r.text for r in out]
+    assert not any(t.startswith("🏟️ How does") for t in texts)
+    assert any(t.startswith("🏟️ the Ember Cup, the arena at Saltmere") for t in texts)
+    assert any(t.startswith("⚔️ A fight! Round 1 of the Ember Cup: Kaito against ") for t in texts)

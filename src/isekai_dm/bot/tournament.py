@@ -80,6 +80,8 @@ class Tournament:
     current: int = 0                    # the division whose match is next
     seed: int = 0
     done: bool = False
+    announced: bool = False             # the format vote is posted
+    revealed: bool = False              # the bracket is posted
 
     def to_doc(self) -> dict:
         return asdict(self)
@@ -242,3 +244,38 @@ def bracket_text(t: Tournament) -> str:
         if d.champion is not None:
             lines.append(f"Champion: {d.seats[d.champion]}")
     return "\n".join(lines)
+
+
+def tournament_refusal(store, server: str, party_name: str) -> str | None:
+    """Why the party can't open its tournament now, or None."""
+    if store.load_tournament(server, party_name) is not None:
+        return "This party has had its tournament."
+    if store.load_fight(server, party_name) is not None:
+        return "Not during a fight."
+    party = store.load_party(server, party_name)
+    chars = [store.character_of(server, p) for p in party["members"]] if party else []
+    if not chars or any(ch is None or ch.level < 3 for ch in chars):
+        return "The tournament is for level 3: the whole party has to reach it first."
+    return None
+
+
+def open_tournament(store, server: str, party_name: str, name: str, place: str, seed: int) -> Tournament:
+    """A new tournament; a party of one has its format decided at once. Raises TournamentError."""
+    refusal = tournament_refusal(store, server, party_name)
+    if refusal:
+        raise TournamentError(refusal)
+    name, place = " ".join(str(name).split())[:60], " ".join(str(place).split())[:80]
+    if not name or not place:
+        raise TournamentError("A tournament needs a name and a place.")
+    t = Tournament(party_name, name, place, seed=seed)
+    members = store.load_party(server, party_name)["members"]
+    if len(members) == 1:
+        t.fmt = "alone"
+        make_divisions(t, [(members[0], store.character_of(server, members[0]).name)])
+    save_tournament(store, server, t)
+    return t
+
+
+VOTE_TEXT = ("🏟️ How does the party enter {name}? Each member here votes; the first choice with a majority wins "
+             "(a tie goes to the team).\n• **As a team:** you fight side by side against teams of challengers.\n"
+             "• **Each of us alone:** each of you has your own bracket and fights your duels one by one.")

@@ -61,6 +61,7 @@ story cost. Monsters die.
 ## Milestones
 
 Characters level up by story: call milestone when the story has earned it, then narrate the moment briefly.
+Level 3 ends in a tournament (start_tournament). A loss there costs a nickname, a rival or a debt.
 
 ## Format
 

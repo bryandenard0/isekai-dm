@@ -56,6 +56,25 @@ MILESTONE_TOOL = {
 }
 
 
+TOURNAMENT_TOOL = {
+    "name": "start_tournament",
+    "description": (
+        "Open the tutorial's tournament, once every character is level 3 and the story has brought the party to it. "
+        "Name it and say where it is held (one short phrase each). The bot then runs the format vote, the bracket "
+        "and every match; you narrate the arrival in a sentence or two and stop."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "The tournament's name, e.g. the Ember Cup."},
+                       "place": {"type": "string", "description": "Where it is held."}},
+        "required": ["name", "place"],
+        "additionalProperties": False,
+    },
+}
+TOURNAMENT_OPENED = ("The tournament is open; the bot posts the format vote or the bracket and runs the matches. "
+                     "Describe the party's arrival in a sentence or two and stop.")
+
+
 def milestone_result(levelled: list[tuple[str, int]]) -> str:
     who = ", ".join(f"{name} reached level {level}" for name, level in levelled)
     return (f"{who}. Each player has their Status Update. Narrate the story beat that marks it in a sentence or two: "

@@ -480,3 +480,21 @@ def test_no_milestone_in_a_fight_or_at_level_3(srd, world):
     for p in ("u1", "u2", "u3"):
         world.save_character("g", p, replace(world.character_of("g", p), level=3))
     assert milestone_refusal(world, "g", "Lanterns") == MILESTONE_CAP
+
+
+def test_the_tournament_tool_only_at_level_3(srd, world):
+    from isekai_dm.bot.levelups import apply_level_up
+    client = ScriptedClient([text_result("A.", WARM), text_result("B.", WARM), text_result("C.", WARM)])
+    dm = _dm(srd, world, client)
+    _turn(dm)
+    assert "start_tournament" not in [t["name"] for t in client.requests[-1].tools]
+    for p in ("u1", "u2", "u3"):
+        ch = world.character_of("g", p)
+        while ch.level < 3:
+            ch, _ = apply_level_up(srd, ch)
+        world.save_character("g", p, ch)
+    _turn(dm)
+    assert "start_tournament" in [t["name"] for t in client.requests[-1].tools]
+    world.save_tournament("g", "Lanterns", {"party": "Lanterns"})
+    _turn(dm)
+    assert "start_tournament" not in [t["name"] for t in client.requests[-1].tools]

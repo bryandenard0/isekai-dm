@@ -8,7 +8,15 @@ from dataclasses import dataclass, field
 
 from isekai_dm.ai.checks import CHECK_TOOL, resolve_check
 from isekai_dm.ai.client import DMClient, DMClientError, DMResult
-from isekai_dm.ai.fight_ai import FIGHT_STARTED, FIGHT_TOOL, MILESTONE_TOOL, milestone_result, round_request
+from isekai_dm.ai.fight_ai import (
+    FIGHT_STARTED,
+    FIGHT_TOOL,
+    MILESTONE_TOOL,
+    TOURNAMENT_OPENED,
+    TOURNAMENT_TOOL,
+    milestone_result,
+    round_request,
+)
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
@@ -20,6 +28,7 @@ from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.sessions import active_session
+from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
@@ -100,6 +109,8 @@ class DM:
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
         if milestone_refusal(self.store, server, party_name) is None:
             tools.append(MILESTONE_TOOL)
+        if tournament_refusal(self.store, server, party_name) is None:
+            tools.append(TOURNAMENT_TOOL)
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
                                 tools=tools, party=party_lines(members),
@@ -131,6 +142,17 @@ class DM:
             for call in calls:
                 if rounds > MAX_TOOL_ROUNDS:
                     answers.append(_tool_answer(call["id"], NARRATE_NOW, True))
+                    continue
+                if call.get("name") == TOURNAMENT_TOOL["name"]:
+                    args = call.get("input", {})
+                    try:
+                        t = open_tournament(self.store, server, party_name, args.get("name", ""),
+                                            args.get("place", ""), self.rng.getrandbits(32))
+                    except TournamentError as e:
+                        answers.append(_tool_answer(call["id"], str(e), True))
+                        continue
+                    posts += self._post(server, party_name, ["tournament"], [f"🏟️ {t.name} opens at {t.place}."])
+                    answers.append(_tool_answer(call["id"], TOURNAMENT_OPENED, False))
                     continue
                 if call.get("name") == MILESTONE_TOOL["name"]:
                     text, is_error = self._milestone(server, party_name, posts)
