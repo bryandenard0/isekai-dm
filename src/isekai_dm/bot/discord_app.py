@@ -161,12 +161,13 @@ async def run_command(core: BotCore, interaction, command: str, settings: Settin
 
 
 async def open_void_thread(core: BotCore, interaction, r: Reply, settings: Settings) -> None:
-    """A private thread in the adventures channel with only the player added; the first step goes there."""
+    """A private thread in the White Void's channel (VOID_CHANNEL, or the adventures channel) with only the player
+    added; the first step goes there."""
     server = str(interaction.guild_id)
-    channel = discord.utils.get(interaction.guild.text_channels, name=settings.adventures_channel)
+    channel = discord.utils.get(interaction.guild.text_channels, name=settings.void_home)
     if channel is None:
         core.void_abandoned(server, r.for_player)
-        await interaction.followup.send(f"I couldn't find a #{settings.adventures_channel} channel for your White "
+        await interaction.followup.send(f"I couldn't find a #{settings.void_home} channel for your White "
                                         "Void. Ask an admin to create it.", ephemeral=True)
         return
     try:

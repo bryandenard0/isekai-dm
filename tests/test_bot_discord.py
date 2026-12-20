@@ -428,3 +428,22 @@ def test_core_button_template_matches_the_warning_buttons():
 def test_the_button_template_routes_the_format_vote():
     m = re.fullmatch(CoreButton.__discord_ui_compiled_template__, "isekai:tourney:123:The Lanterns:team")
     assert m and m["kind"] == "tourney"
+
+
+def test_the_white_void_can_have_its_own_channel(srd):
+    # VOID_CHANNEL keeps character creation out of the sessions channel; unset, it falls back to #adventures.
+    core = BotCore(SqliteStore(), srd, Settings(void_channel="white-void"), clock=lambda: 0.0, rng=random.Random(1))
+    adventures, void = FakeChannel(5), FakeChannel(6, "white-void")
+    i = interaction(user=3, channels=[adventures, void], client=ThreadsClient(core, void))
+    asyncio.run(run_command(core, i, "reincarnate", display="Haru"))
+    assert void.threads == [("✨ The White Void · Haru", discord.ChannelType.private_thread)]
+    assert getattr(adventures, "threads", []) == []
+    missing = interaction(user=4, channels=[adventures], client=ThreadsClient(core, adventures))
+    asyncio.run(run_command(core, missing, "reincarnate", display="Mio"))
+    assert "#white-void" in missing.sent[-1][1]
+
+
+def test_the_void_channel_setting():
+    assert Settings().void_home == "adventures"
+    assert Settings.from_env({"ADVENTURES_CHANNEL": "quests"}).void_home == "quests"
+    assert Settings.from_env({"VOID_CHANNEL": "white-void"}).void_home == "white-void"
