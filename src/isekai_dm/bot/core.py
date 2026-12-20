@@ -1043,6 +1043,14 @@ class BotCore:
     def _cmd_do(self, server, player, action: str, target: str | None = None):
         return self._add_step(server, player, {"kind": action, "target": target})
 
+    def _cmd_bracket(self, server, player):
+        """The party's tournament bracket, privately."""
+        party = party_of(self.store, server, player)
+        t = load_tournament(self.store, server, party["name"]) if party else None
+        if t is None:
+            raise BotError("Your party has no tournament yet: it opens at level 3.")
+        return [Reply(bracket_text(t), ephemeral=True)]
+
     def _cmd_board(self, server, player, view: str | None = None):
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""
         fight = self._my_fight(server, player)

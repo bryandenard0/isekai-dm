@@ -148,7 +148,7 @@ def test_the_command_tree(core):
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
         "tips", "lessons", "character story", "reincarnate", "character retire", "move", "attack", "cast", "do",
-        "board"}
+        "board", "bracket"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
     assert [c.value for c in do.parameters[0].choices] == ["dodge", "dash", "disengage", "hide", "search", "help"]
 
@@ -423,3 +423,8 @@ def test_core_button_template_matches_the_warning_buttons():
     t = CoreButton.__discord_ui_compiled_template__
     m = re.fullmatch(t, "isekai:fight:123:The Lanterns:disengage:456:2:a1b2c3")
     assert m and m["kind"] == "fight"
+
+
+def test_the_button_template_routes_the_format_vote():
+    m = re.fullmatch(CoreButton.__discord_ui_compiled_template__, "isekai:tourney:123:The Lanterns:team")
+    assert m and m["kind"] == "tourney"

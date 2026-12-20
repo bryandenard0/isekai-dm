@@ -1168,3 +1168,13 @@ def test_a_tournament_match_survives_a_restart(core):
     core.command("g", "u1", "session_end")
     core.command("g", "u1", "session_start")
     assert load_fight(core.store, "g", "Lanterns").kind == "tournament"
+
+
+def test_bracket_command(core):
+    _cup(core, solo=False)
+    core.command("g", "u5", "pregen", name="Goro")
+    core.command("g", "u5", "party_create", name="Ravens")
+    [r] = core.command("g", "u5", "bracket")
+    assert r.ephemeral and r.text == "Your party has no tournament yet: it opens at level 3."
+    [r] = core.command("g", "u2", "bracket")
+    assert r.ephemeral and r.text.startswith("🏟️ the Ember Cup, the arena at Saltmere")
