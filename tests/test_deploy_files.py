@@ -150,3 +150,27 @@ def test_the_deploy_command_names_match_the_server():
     assert "REPOSITORY: isekai-dm" in w
     assert 'name                 = local.name' in (ROOT / "infra" / "ecr.tf").read_text(encoding="utf-8")
     assert "/usr/local/bin/isekai-deploy" in text("user_data.sh")
+
+
+# --- the runbook -----------------------------------------------------------------------------------------------------
+def test_the_runbook_covers_every_secret_and_alarm():
+    runbook = (ROOT / "docs" / "runbook.md").read_text(encoding="utf-8")
+    infra = ROOT / "infra"
+    ssm = (infra / "ssm.tf").read_text(encoding="utf-8")
+    for name in re.findall(r"^    ([A-Z_]+)\s+=", ssm, re.MULTILINE):
+        assert name in runbook, name
+    monitoring = (infra / "monitoring.tf").read_text(encoding="utf-8")
+    for suffix in re.findall(r'alarm_name\s+= "\$\{local.name\}-([a-z-]+)"', monitoring):
+        assert f"`isekai-dm-{suffix}`" in runbook, suffix
+    for output in re.findall(r'^output "([a-z_]+)"', "".join(p.read_text(encoding="utf-8") for p in infra.glob("*.tf")),
+                             re.MULTILINE):
+        assert output in runbook, output
+    assert "AWS_DEPLOY_ROLE" in runbook and "set-me" in runbook and "Jan 23" in runbook
+
+
+def test_the_runbook_never_asks_for_a_secret_on_the_command_line():
+    runbook = (ROOT / "docs" / "runbook.md").read_text(encoding="utf-8")
+    for line in runbook.splitlines():
+        if "put-parameter" in line and "DISCORD_TOKEN" in line:
+            assert "Read-Host" in line and "-AsSecureString" in line
+    assert not SECRETISH.search(runbook)

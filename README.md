@@ -113,6 +113,18 @@ Characters level up by story, not experience points, up to level 3 for now.
 
 `isekai-dm bot --dry-run tournament` shows two milestones, the format vote and the tournament offline.
 
+## Hosting on AWS
+
+The bot runs on one small ARM server on EC2, with Postgres beside it in Docker, for about $22 a month. Everything is code:
+
+- `infra/`: Terraform for the network (no inbound ports), the server, the image repository, secrets in SSM Parameter Store, backups to S3 and daily disk snapshots, CloudWatch logs and alarms, a budget alarm, and the role GitHub deploys with (OIDC: no AWS keys in GitHub).
+- `deploy/`: the server's Compose file, the deploy script (it waits for the bot to report healthy and goes back to the previous image if it doesn't), the nightly backup and first boot.
+- `.github/workflows/`: CI on every pull request (tests, lint, `terraform validate`) and a deploy on every push to `main`.
+
+The bot reads its settings from SSM when `SSM_PREFIX` is set; the environment wins over SSM, and SSM over `.env`. `isekai-dm health` reports whether a running bot's scheduler is ticking. `isekai-dm backup --to DIR|s3://…` and `isekai-dm restore FILE` copy every table to and from a gzipped JSON file, between SQLite and Postgres in either direction.
+
+[docs/runbook.md](docs/runbook.md) covers the first-time setup, deploying and rolling back, the alarms, restoring, and rotating keys.
+
 ## Attribution
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
