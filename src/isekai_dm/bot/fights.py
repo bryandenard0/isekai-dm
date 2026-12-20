@@ -49,6 +49,7 @@ class Fight:
     plans: dict[str, list[dict]] = field(default_factory=dict)   # character name -> planned steps this round
     attacked: set[str] = field(default_factory=set)   # fighters who attacked or were attacked
     hurt: set[str] = field(default_factory=set)       # fighters who dealt or took damage
+    kind: str = "tutorial"   # tutorial: characters fall and wake, monsters die; tournament: everyone is knocked out
 
     @property
     def names(self) -> dict[str, str]:
@@ -63,7 +64,7 @@ class Fight:
                 "fighters": self.fighters, "reason": self.reason, "round": self.round,
                 "announced": self.announced, "deadline": self.deadline,
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
-                "hurt": sorted(self.hurt)}
+                "hurt": sorted(self.hurt), "kind": self.kind}
 
     @classmethod
     def from_doc(cls, doc: dict) -> Fight:
@@ -71,7 +72,8 @@ class Fight:
             raise ValueError("Another fight format.")
         enc = pickle.loads(base64.b64decode(doc["encounter"]))
         return cls(doc["party"], doc["thread"], enc, doc["fighters"], doc["reason"], doc["round"], doc["announced"],
-                   doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]))
+                   doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
+                   doc.get("kind", "tutorial"))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -122,7 +124,7 @@ def _terrain(spec_terrain) -> dict[str, list[str]]:
 
 
 def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: random.Random,
-                now: float, players=None) -> Fight:
+                now: float, players=None, kind: str = "tutorial") -> Fight:
     """Check the DM's layout against the rules and the budget, then roll initiative. Fighters are `players` (the
     session's) or, without it, the members marked here. Raises FightError."""
     if store.load_fight(server, party_name) is not None:
@@ -147,7 +149,7 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
             raise FightError(f"Between 1 and {MAX_PER_MONSTER} of each monster, not {count}.")
         if len(squares) != count:
             raise FightError(f"{count} {m['name']} need {count} squares; the layout gives {len(squares)}.")
-        if _cr(m["challenge_rating"]) > cr_cap(level):
+        if kind == "tutorial" and _cr(m["challenge_rating"]) > cr_cap(level):   # code builds tournament matches
             raise FightError(f"A {m['name']} (CR {m['challenge_rating']}) is too strong for level {level}; "
                              f"the most is CR {cr_cap(level):g}.")
         taken = sum(1 for c in enemies if c.monster_index == m["index"])
@@ -176,10 +178,12 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     surprise = spec.get("surprise", "none")
     surprised = ({c.id for c in party_side} if surprise == "party"
                  else {c.id for c in enemies} if surprise == "enemies" else set())
+    # Tutorial fights: the characters are protected (they fall, stable, and wake after the fight); monsters die.
+    # Tournament matches knock everyone out.
     enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board,
-                    nonlethal=True)   # every fight is a tutorial fight until graduation (Phase 2)
+                    nonlethal=kind == "tournament")
     fight = Fight(party_name, party.get("thread") or "", enc, fighters, str(spec.get("reason", "")),
-                  deadline=now + ROUND_SECONDS)
+                  deadline=now + ROUND_SECONDS, kind=kind)
     save_fight(store, server, fight)
     return fight
 

@@ -206,7 +206,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney):(?P<rest>.+)"):
     """White Void choices, the retire confirmation and Need more time. Routed by custom id, so presses work after a
     restart."""
 
@@ -328,6 +328,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def board(interaction: discord.Interaction, view: app_commands.Choice[str] | None = None) -> None:
         await run(interaction, "board", view=view.value if view else None)
 
+    @app_commands.command(name="bracket", description="Your party's tournament bracket")
+    async def bracket(interaction: discord.Interaction) -> None:
+        await run(interaction, "bracket")
+
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:
         await run(interaction, "credits")
@@ -395,7 +399,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await run(interaction, "admin_lore_show", name=name)
 
     for cmd in (character, party, session, here, status, credits, journal, tips, lessons, reincarnate, admin, move,
-                attack, cast, do, board):
+                attack, cast, do, board, bracket):
         tree.add_command(cmd)
     return tree
 

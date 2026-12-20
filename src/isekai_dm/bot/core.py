@@ -4,6 +4,7 @@ The bot only speaks in party threads during an active session, plus replies to s
 is in the store before any reply goes out."""
 from __future__ import annotations
 
+import logging
 import random
 import time
 from collections.abc import Callable, Iterable
@@ -41,7 +42,7 @@ from isekai_dm.bot.admin import (
     withdraw_claim,
 )
 from isekai_dm.bot.batching import Batcher, batch_lines
-from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry
+from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry, record_fact
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.dm import DM
 from isekai_dm.bot.fights import (
@@ -63,12 +64,14 @@ from isekai_dm.bot.fights import (
     hidden,
     load_fight,
     next_round,
+    opening_text,
     plan_digest,
     resolve_round,
     round_due,
     round_prompt,
     save_fight,
     set_plan,
+    start_fight,
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
@@ -95,6 +98,21 @@ from isekai_dm.bot.sessions import (
     quorum_needed,
     record_message,
     start_session,
+)
+from isekai_dm.bot.tournament import (
+    FORMAT_NAMES,
+    ROUND_NAMES,
+    VOTE_TEXT,
+    TournamentError,
+    bracket_text,
+    graduates,
+    hall_entry,
+    load_tournament,
+    make_divisions,
+    match_over,
+    match_spec,
+    save_tournament,
+    vote_format,
 )
 from isekai_dm.bot.void import (
     RETIRE_WARNING,
@@ -131,6 +149,9 @@ CREDITS = f"""📜 Credits
 Rules data in machine-readable form comes from 5e-bits/5e-database (MIT License).
 Item icons from game-icons.net, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
 🌀 Gifts are this world's house rules, not standard D&D."""
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -625,6 +646,8 @@ class BotCore:
             return self._retire_press(server, player, custom_id)
         if custom_id.startswith("isekai:fight:"):
             return self._fight_press(server, player, custom_id)
+        if custom_id.startswith("isekai:tourney:"):
+            return self._tourney_press(server, player, custom_id)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
@@ -735,8 +758,10 @@ class BotCore:
         else:
             posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)
         out = [r for text in posts for r in _replies(text, channel=turn.thread)]
+        out += [r for player, text in self.dm.take_private() for r in _replies(text, dm=player)]
         if turn.wrapup:
             return out
+        out += self._tournament_step(turn.server, turn.party, turn.thread)
         return out + self._round_prompt(turn.server, turn.party, turn.thread)
 
     # --- fights ----------------------------------------------------------------------------------------
@@ -820,6 +845,11 @@ class BotCore:
                            lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
             labels = [label for k, label in CORE if k in keys]
             learned.append(f"📚 {name} learned: {', '.join(labels)}.")
+        if fight.kind == "tournament":
+            lines, note = self._match_over(server, fight, winner == "party", now)
+            self.store.append_log(server, fight.party, now, "note", "bot", note)
+            self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))
+            return _replies("\n".join([*lines, *learned]), channel=fight.thread)
         result = "won" if winner == "party" else "fell"
         note = f"The fight is over: the party {result}."
         if knocked:
@@ -828,6 +858,37 @@ class BotCore:
         self.store.append_log(server, fight.party, now, "note", "bot", note)
         self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
         return _replies("\n".join([end, *learned]), channel=fight.thread)
+
+    def _match_over(self, server: str, fight, won: bool, now: float) -> tuple[list[str], str]:
+        """A tournament match's result: the bracket moves on, a loser gains a rival, and at the end the Hall of
+        Champions and graduation. Returns the posted lines and the note for the DM's aftermath."""
+        t = load_tournament(self.store, server, fight.party)
+        d = t.divisions[t.current]
+        rnd, them = t.round, d.seats[d.opponent(t.round)]
+        lines = match_over(t, won)
+        note = f"{ROUND_NAMES[rnd]} of {t.name}: {d.entry} {'beat' if won else 'lost to'} {them}."
+        if not won:
+            fighters = ", ".join(fight.fighters.values())
+            record_fact(self.store, server, "person", them,
+                        f"Knocked {fighters} out of {t.name}; a rival of theirs now.", "tournament", now)
+            note += (f" {fighters} {'is' if len(fight.fighters) == 1 else 'are'} out of the tournament, never dead: "
+                     f"{them} is now a rival (it's in the world bible). Narrate what the loss costs: a nickname, "
+                     "a debt, or how the rivalry starts.")
+        else:
+            note += " Narrate the win briefly; the next match follows."
+        if t.done:
+            hall = hall_entry(t)
+            if hall:
+                record_fact(self.store, server, "event", hall[0], hall[1], "tournament", now)
+                lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
+                note += f" {hall[1]} Celebrate the champion."
+            for player in graduates(t):
+                name = self._name(server, player)
+                change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
+                lines.append(f"🎓 {name} has finished the tutorial.")
+            note += " The tournament is over, and with it the tutorial: they live in this world now."
+        save_tournament(self.store, server, t)
+        return lines, note
 
     def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target_server, _, rest = custom_id.removeprefix("isekai:fight:").partition(":")
@@ -866,6 +927,68 @@ class BotCore:
             return [Reply(str(e), ephemeral=True)]
         set_plan(self.store, server, fight, player, steps)
         return [Reply(echo(fight, self.srd, player, steps), edit=True)]
+
+    # --- the tournament -------------------------------------------------------------------------------
+    def _members(self, server: str, party: str) -> list[tuple[str, str]]:
+        members = self.store.load_party(server, party)["members"]
+        return [(p, ch.name) for p in members if (ch := self.store.character_of(server, p))]
+
+    def _tournament_step(self, server: str, party: str, thread: str) -> list[Reply]:
+        """Move the tournament on when nothing else is happening: the format vote, the bracket reveal, the next
+        match. Matches start only in a session, with their fighters here."""
+        t = load_tournament(self.store, server, party)
+        if t is None or t.done or self.store.load_fight(server, party) is not None:
+            return []
+        thread = thread or (self.store.load_party(server, party) or {}).get("thread") or ""
+        out: list[Reply] = []
+        if t.fmt is None:
+            if not t.announced:
+                t.announced = True
+                save_tournament(self.store, server, t)
+                buttons = tuple(Button(FORMAT_NAMES[f], f"isekai:tourney:{server}:{party}:{f}") for f in FORMAT_NAMES)
+                out.append(Reply(VOTE_TEXT.format(name=t.name), channel=thread, buttons=buttons))
+            return out
+        if not t.revealed:
+            t.revealed = True
+            save_tournament(self.store, server, t)
+            out += _replies(bracket_text(t), channel=thread)
+        session = active_session(self.store, server, party)
+        if session is None:
+            return out
+        d = t.divisions[t.current]
+        here_now = [p for p in d.players if p in session["players"]]
+        if not here_now:
+            return out + [Reply(f"⏸️ {d.entry}'s match waits until they're here.", channel=thread)]
+        try:
+            fight = start_fight(self.srd, self.store, server, party, match_spec(t), self.rng, self.clock(),
+                                players=set(here_now), kind="tournament")
+        except FightError as e:
+            log.warning("A tournament match on %s couldn't start: %s", server, e)
+            return out
+        return out + _replies(opening_text(fight), channel=thread)
+
+    def _tourney_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        target_server, _, rest = custom_id.removeprefix("isekai:tourney:").partition(":")
+        party, _, choice = rest.rpartition(":")
+        t = load_tournament(self.store, server, party) if target_server == server and party else None
+        if t is None:
+            return [Reply("That tournament is over.", ephemeral=True)]
+        session = active_session(self.store, server, party)
+        present = list(session["players"]) if session else []
+        try:
+            decided = vote_format(t, player, choice, present)
+        except TournamentError as e:
+            return [Reply(str(e), ephemeral=True)]
+        if decided is None:
+            save_tournament(self.store, server, t)
+            counts = " · ".join(f"{FORMAT_NAMES[f]}: {sum(v == f for v in t.votes.values())}" for f in FORMAT_NAMES)
+            return [Reply(f"🗳️ {self._name(server, player)} votes {FORMAT_NAMES[choice]}. ({counts})",
+                          channel=(self.store.load_party(server, party) or {}).get("thread"))]
+        make_divisions(t, self._members(server, party))
+        save_tournament(self.store, server, t)
+        out = [Reply(f"{VOTE_TEXT.format(name=t.name)}\n✅ Decided: {FORMAT_NAMES[decided]}.", edit=True)]
+        out += self._tournament_step(server, party, "")
+        return out + self._round_prompt(server, party, "")
 
     def _round_prompt(self, server: str, party: str, thread: str) -> list[Reply]:
         """The round's prompt and its button, once per round."""
@@ -919,6 +1042,14 @@ class BotCore:
 
     def _cmd_do(self, server, player, action: str, target: str | None = None):
         return self._add_step(server, player, {"kind": action, "target": target})
+
+    def _cmd_bracket(self, server, player):
+        """The party's tournament bracket, privately."""
+        party = party_of(self.store, server, player)
+        t = load_tournament(self.store, server, party["name"]) if party else None
+        if t is None:
+            raise BotError("Your party has no tournament yet: it opens at level 3.")
+        return [Reply(bracket_text(t), ephemeral=True)]
 
     def _cmd_board(self, server, player, view: str | None = None):
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""

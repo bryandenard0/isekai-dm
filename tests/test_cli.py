@@ -266,7 +266,7 @@ def test_fight_dry_run_is_reproducible(capsys):
              "Mira: /attack Goblin Warrior 1", "📝 Mira: attack Goblin Warrior 1 with the Katana.",
              "⚔️ Goblin Warrior 1 attacks Kaito with Scimitar.", "🫥 Kaito hides (Stealth 25).",
              "Steel scrapes on stone", "[only Kaito sees this, by direct message] 🖼️ [Kaito's own board, as an image]",
-             "Round 2. Post what you do", "🖼️ [the board, as an image]", "⌛ Mira hesitates and takes the Dodge action.", "Kaito is knocked out.",
+             "Round 2. Post what you do", "🖼️ [the board, as an image]", "⌛ Mira hesitates and takes the Dodge action.", "Kaito falls unconscious!", "Goblin Warrior 1 is defeated.",
              "🏁 The fight is over: the party wins.", "📚 Kaito learned: Attack rolls and AC, Initiative, Damage",
              "The last goblin falls.", "✅ Initiative", "⬜ Short and long rests · comes with rests"]
     at = 0
@@ -287,3 +287,19 @@ def test_fight_dry_run_saves_its_boards(tmp_path, capsys):
     assert names[:2] == ["01-board.png", "02-kaito.png"] and len(names) >= 4
     assert all((first / n).read_bytes() == (second / n).read_bytes() for n in names)   # reproducible
     assert f"saved to {first / '02-kaito.png'}" in out
+
+
+def test_tournament_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "tournament"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "tournament"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Session 1 ===", "⬆️ Kaito reaches level 2.", "[only Kaito sees this, by direct message] ⬆️ Level 2 Rogue",
+             "=== Session 2 ===", "⬆️ Mira reaches level 3.", "🌟 Your subclass: Champion.",
+             "🏟️ the Ember Cup opens at the old arena at Saltmere.", "[As a team] · [Each of us alone]",
+             "🗳️ Kaito votes As a team.", "✅ Decided: As a team.", "— The bracket —",
+             "⚔️ A fight! Round 1 of the Ember Cup: the party against ", "🎓 Kaito has finished the tutorial.",
+             "=== After the tournament ===", "Champion: "]
+    at = 0
+    for step in steps:
+        at = out.index(step, at)

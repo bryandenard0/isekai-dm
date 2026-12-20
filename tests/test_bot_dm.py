@@ -420,7 +420,7 @@ def test_the_dm_starts_a_fight(srd, world):
     fight = world.load_fight("g", "Lanterns")
     assert set(fight["fighters"]) == {"u1", "u2"}         # the session's players, not Goro
     tools = [t["name"] for t in client.requests[0].tools]
-    assert tools == ["request_check", "start_fight"]
+    assert tools == ["request_check", "start_fight", "milestone"]
     answer = client.requests[1].messages[-1]["content"][0]
     assert answer["is_error"] is False and "The fight has started" in answer["content"]
 
@@ -442,3 +442,59 @@ def test_no_fight_tool_while_a_fight_is_on(srd, world):
     client = ScriptedClient([text_result("The goblin snarls.", WARM)])
     _dm(srd, world, client).opening("g", "Lanterns")
     assert [t["name"] for t in client.requests[0].tools] == ["request_check"]
+
+
+# --- milestones ----------------------------------------------------------------------------------------------------
+
+def test_a_milestone_levels_everyone_and_sends_status_updates(srd, world):
+    client = ScriptedClient([tool_result("", ("m1", {"reason": "The shrine is safe."}, "milestone"), usage=WARM),
+                             text_result("Something settles in each of you.", WARM)])
+    dm = _dm(srd, world, client)
+    posts = _turn(dm)
+    assert posts[:3] == ["⬆️ Kaito reaches level 2.", "⬆️ Mira reaches level 2.", "⬆️ Goro reaches level 2."]
+    assert posts[-1] == "Something settles in each of you."
+    assert all(world.character_of("g", p).level == 2 for p in ("u1", "u2", "u3"))   # Goro is absent, still levels
+    private = dm.take_private()
+    assert [p for p, _ in private] == ["u1", "u2", "u3"] and private[0][1].startswith("⬆️ Level 2 Rogue")
+    assert dm.take_private() == []
+    answer = client.requests[1].messages[-1]["content"][0]
+    assert answer["is_error"] is False and "Kaito reached level 2" in answer["content"]
+    assert active_session(world, "g", "Lanterns")["milestone"] is True
+
+
+def test_one_milestone_a_session(srd, world):
+    client = ScriptedClient([tool_result("", ("m1", {"reason": "a"}, "milestone"), usage=WARM),
+                             text_result("Done.", WARM), text_result("Later.", WARM)])
+    dm = _dm(srd, world, client)
+    _turn(dm)
+    _turn(dm)
+    assert "milestone" not in [t["name"] for t in client.requests[-1].tools]
+
+
+def test_no_milestone_in_a_fight_or_at_level_3(srd, world):
+    from isekai_dm.bot.levelups import MILESTONE_CAP, MILESTONE_FIGHT, milestone_refusal
+    world.save_fight("g", "Lanterns", {"format": 0})
+    assert milestone_refusal(world, "g", "Lanterns") == MILESTONE_FIGHT
+    world.delete_fight("g", "Lanterns")
+    from dataclasses import replace
+    for p in ("u1", "u2", "u3"):
+        world.save_character("g", p, replace(world.character_of("g", p), level=3))
+    assert milestone_refusal(world, "g", "Lanterns") == MILESTONE_CAP
+
+
+def test_the_tournament_tool_only_at_level_3(srd, world):
+    from isekai_dm.bot.levelups import apply_level_up
+    client = ScriptedClient([text_result("A.", WARM), text_result("B.", WARM), text_result("C.", WARM)])
+    dm = _dm(srd, world, client)
+    _turn(dm)
+    assert "start_tournament" not in [t["name"] for t in client.requests[-1].tools]
+    for p in ("u1", "u2", "u3"):
+        ch = world.character_of("g", p)
+        while ch.level < 3:
+            ch, _ = apply_level_up(srd, ch)
+        world.save_character("g", p, ch)
+    _turn(dm)
+    assert "start_tournament" in [t["name"] for t in client.requests[-1].tools]
+    world.save_tournament("g", "Lanterns", {"party": "Lanterns"})
+    _turn(dm)
+    assert "start_tournament" not in [t["name"] for t in client.requests[-1].tools]

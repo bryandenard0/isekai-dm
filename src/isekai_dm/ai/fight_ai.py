@@ -39,6 +39,48 @@ FIGHT_TOOL = {
     },
 }
 
+MILESTONE_TOOL = {
+    "name": "milestone",
+    "description": (
+        "Mark a story milestone: every member of the party goes up one level (absent members too). Call it when the "
+        "story has truly earned it: level 2 after the party's first real victory once the story moves on, level 3 "
+        "when the tutorial arc is ready for the tournament. At most once a session, never during a fight, and not "
+        "past level 3. The bot sends each player a Status Update; you narrate the story beat that marks the moment."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"reason": {"type": "string", "description": "The milestone, in one sentence."}},
+        "required": ["reason"],
+        "additionalProperties": False,
+    },
+}
+
+
+TOURNAMENT_TOOL = {
+    "name": "start_tournament",
+    "description": (
+        "Open the tutorial's tournament, once every character is level 3 and the story has brought the party to it. "
+        "Name it and say where it is held (one short phrase each). The bot then runs the format vote, the bracket "
+        "and every match; you narrate the arrival in a sentence or two and stop."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "The tournament's name, e.g. the Ember Cup."},
+                       "place": {"type": "string", "description": "Where it is held."}},
+        "required": ["name", "place"],
+        "additionalProperties": False,
+    },
+}
+TOURNAMENT_OPENED = ("The tournament is open; the bot posts the format vote or the bracket and runs the matches. "
+                     "Describe the party's arrival in a sentence or two and stop.")
+
+
+def milestone_result(levelled: list[tuple[str, int]]) -> str:
+    who = ", ".join(f"{name} reached level {level}" for name, level in levelled)
+    return (f"{who}. Each player has their Status Update. Narrate the story beat that marks it in a sentence or two: "
+            "a moment that shows them growing. Don't list the new rules; the Status Update does.")
+
+
 FIGHT_STARTED = ("The fight has started; the board and initiative are posted. Describe the moment it breaks out in a "
                  "sentence or two and stop: the players act next, and the engine plays the enemies.")
 

@@ -193,3 +193,11 @@ def test_fights(store):
     assert store.load_fight("s1", "lanterns") == {"round": 1} and store.fights("s1") == [{"round": 1}]
     store.delete_fight("s1", "Lanterns")
     assert store.fights("s1") == []
+
+
+
+def test_tournaments(store):
+    assert store.load_tournament("s1", "Lanterns") is None
+    store.save_tournament("s1", "Lanterns", {"round": 0})
+    store.save_tournament("s1", "Lanterns", {"round": 1})
+    assert store.load_tournament("s1", "lanterns") == {"round": 1}

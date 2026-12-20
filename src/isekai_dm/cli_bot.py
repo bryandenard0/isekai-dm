@@ -795,6 +795,156 @@ def fight_dry_run(seed: int = DM_SEED, boards: str | None = None) -> None:
     cmd("u2", "lessons", "lessons")
 
 
+CUP = {"name": "the Ember Cup", "place": "the old arena at Saltmere"}
+AFTERMATH = (
+    "The crowd roars as the healers drag the challenger off the sand. Someone in the stands starts a chant.",
+    "Coins change hands in the stands; the bookmakers are adjusting the odds on the Lanterns.",
+    "The herald bangs his staff. Water, a towel, and a minute to breathe before the next bell.",
+)
+
+
+class TournamentClient:
+    """The DM's side of the tournament dry run: two milestones, the tournament, and a line after each match."""
+
+    def __init__(self) -> None:
+        self.dm = [
+            tool_result("", ("m1", {"reason": "The shrine goblins are beaten."}, "milestone"), usage=COLD),
+            text_result("The bell on the hill rings once, for you. Something you were practising finally clicks.",
+                        WARM),
+            text_result("The village elder turns the bark map over twice, then goes very quiet. \"The cave of the "
+                        "eye,\" she says. \"We stopped going there.\"", WARM),
+            tool_result("", ("m2", {"reason": "The cave of the eye is cleared."}, "milestone"), usage=WARM),
+            text_result("A month of road and cave has changed you. The guild clerk raises an eyebrow at your "
+                        "new papers.", WARM),
+            text_result("The guild hall smells of wet cloaks and ink. Every adventurer in town seems to be here.",
+                        WARM),
+            tool_result("", ("t1", CUP, "start_tournament"), usage=WARM),
+            text_result("Banners snap over the old arena; the herald reads your names off a slate, wrong.", WARM),
+        ]
+        self.after = 0
+
+    def respond(self, request: DMRequest) -> DMResult:
+        from isekai_dm.ai.fight_ai import ROUND_RULES
+        if any(ROUND_RULES in block.get("text", "") for block in request.system):
+            return text_result("Steel rings on steel under the noon sun.", HELPER, model="claude-sonnet-5-5")
+        if self.dm:
+            return self.dm.pop(0)
+        self.after += 1
+        return text_result(AFTERMATH[(self.after - 1) % len(AFTERMATH)], WARM)
+
+
+def tournament_dry_run(seed: int = DM_SEED) -> None:
+    """Two milestone level-ups with their Status Updates, then the tutorial's tournament: the format vote, the
+    bracket, and the matches played out by command."""
+    from isekai_dm.bot.fights import load_fight
+    from isekai_dm.bot.tournament import load_tournament
+    clock = DemoClock()
+    clock.now = DM_START
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed),
+                   client=TournamentClient())
+    who = {"u1": "Kaito", "u2": "Mira"}
+    pressed: dict[str, str] = {}
+
+    def show(replies: list[Reply]) -> None:
+        for r in replies:
+            for b in r.buttons:
+                pressed[b.label] = b.custom_id
+            head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
+                    else "   [#Lanterns thread] " if r.channel else "   ")
+            lines = r.text.split("\n") if r.text else []
+            if r.image:
+                lines.append("🖼️ [the board, as an image]")
+            for i, line in enumerate(lines):
+                print(f"{head if i == 0 else '   '}{line}")
+            if r.buttons:
+                print("   " + " · ".join(f"[{b.label}]" for b in r.buttons))
+            if r.ephemeral and not r.dm:
+                print("   (only the player sees this)")
+
+    def cmd(player: str, command: str, label: str, quiet: bool = False, **args) -> None:
+        out = core.command(SERVER, player, command, **args)
+        if not quiet:
+            print(f"{who[player]}: /{label}")
+            show(out)
+
+    def press(player: str, label: str) -> None:
+        print(f"{who[player]} presses [{label}]")
+        show(core.button(SERVER, player, pressed[label]))
+
+    def say(player: str, text: str) -> None:
+        clock.now += 2
+        print(f"{who[player]} in #Lanterns thread: {text}")
+        show(core.message(SERVER, player, THREAD, text))
+
+    def wait(seconds: float = 5) -> None:
+        clock.now += seconds
+        show(core.tick([SERVER]))
+
+    def charge(player: str) -> None:
+        fight = load_fight(core.store, SERVER, "Lanterns")
+        if fight is None or player not in fight.fighters:
+            return
+        me = fight.enc.combatants[fight.fighters[player]]
+        if not me.conscious:
+            return
+        board = fight.enc.board
+        foes = [c for c in fight.enc.combatants.values() if c.side == "enemy" and c.conscious]
+        if not foes:
+            return
+        foe = min(foes, key=lambda c: (board.distance_between(me.id, c.id), c.name))
+        if board.distance_between(me.id, foe.id) > 5:
+            spot = _next_to(fight, me, foe)
+            if not spot:                     # too far to reach this turn: wait behind a raised guard
+                cmd(player, "do", "do dodge", action="dodge")
+                return
+            cmd(player, "move", f"move {spot}", square=spot)
+        cmd(player, "attack", f"attack {foe.name}", target=foe.name)
+
+    def session(n: int) -> None:
+        print(f"=== Session {n} ===")
+        core.command(SERVER, "u2", "here")
+        cmd("u1", "session_start", "session start")
+        wait(1)
+
+    print("=== Two players, level 1 ===")
+    for player, name in who.items():
+        core.command(SERVER, player, "pregen", name=name)
+    core.command(SERVER, "u1", "party_create", name="Lanterns")
+    core.thread_created(SERVER, "Lanterns", THREAD)
+    core.command(SERVER, "u1", "party_invite", invitee="u2")
+    core.command(SERVER, "u2", "party_join", name="Lanterns")
+    print("(Kaito and Mira have taken ready-made characters and formed the Lanterns.)")
+    print()
+    session(1)
+    say("u1", "We carry the goblins' map back down to the village.")
+    wait()
+    cmd("u1", "session_end", "session end", quiet=True)
+    print()
+    clock.now += 7 * 86_400
+    session(2)
+    say("u2", "We come out of the cave into the daylight, blinking.")
+    wait()
+    say("u1", "A notice on the guild board: a tournament for new adventurers?")
+    wait()
+    print()
+    print("=== The format vote ===")
+    press("u1", "As a team")
+    press("u2", "As a team")
+    for _ in range(60):
+        t = load_tournament(core.store, SERVER, "Lanterns")
+        if t.done:
+            break
+        if load_fight(core.store, SERVER, "Lanterns") is None:
+            wait()
+            continue
+        for player in who:
+            charge(player)
+        wait(1)
+    print()
+    print("=== After the tournament ===")
+    cmd("u1", "bracket", "bracket")
+
+
 def _next_to(fight, me, foe) -> str | None:
     """A free square next to `foe`, as close to `me` as the board allows, within this turn's walk."""
     from isekai_dm.combat.board import Square, shortest_path

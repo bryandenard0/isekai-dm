@@ -95,9 +95,23 @@ When combat breaks out, the DM describes the battlefield (SRD monsters, walls an
 - **Every number is the engine's:** Haiku only turns a player's words into steps, and the DM narrates each round after the engine has played it.
 - **Hidden means hidden:** the thread's board shows a faded `?` where a hidden character was last seen or heard; that player gets their own board, with their true square, by direct message.
 - **Your own board:** **`/board`** sends you, privately, the board with the teaching overlays: the squares you can reach this round in blue, enemy reach striped red, your planned move as a dashed arrow with its distance, and whether you can hide where you stand. **`/board view:text`** is the text grid, for screen readers and slow connections.
-- **Tutorial fights don't kill:** a character at 0 HP is knocked out, wakes at 1 HP when the fight ends, and the DM writes what it cost them. Fights teach the initiative, attack and damage lessons.
+- **Tutorial fights don't kill the characters:** a character at 0 HP falls, wakes at 1 HP when the fight ends, and the DM writes what it cost them. Monsters die. Fights teach the initiative, attack and damage lessons.
 
 A fight survives a bot restart and a session ending; it resumes at the next session. `isekai-dm bot --dry-run fight` shows a whole fight offline; add `--boards DIR` to save every board image it posts. The images need Pillow, which comes with the `bot` extra; without it, every post uses the text board.
+
+### Levels and the tutorial's tournament
+
+Characters level up by story, not experience points, up to level 3 for now.
+
+- **Milestones:** when the story has earned it, the DM calls a milestone and every member of the party levels up, those who missed the session too. It happens at most once a session, and never during a fight.
+- **Picks made for you:** the bot picks each new choice (a fighting style, spells, Metamagic, Expertise, a Wild Shape form) with a beginner in mind, and explains every pick.
+- **The Status Update:** each player gets a private message: new hit points and how they were worked out, each new feature in a sentence, the picks and why, the subclass at level 3, and any change to the proficiency bonus.
+- **The tournament:** once the whole party is level 3, the DM can open the tutorial's tournament, once per party. Members who are here vote **As a team** (one bracket; the party fights teams) or **Each of us alone** (a bracket each; one-on-one duels). A majority decides, and a tie goes to the team. A party of one goes straight to its bracket.
+- **The bracket:** 8 entrants and 3 rounds, with a challenger chosen to teach one thing each round: Armor Class (a Guard), range and cover (a Scout) and finding a hidden foe (a Spy). The engine plays every match on a 10×8 arena; matches that don't involve the party are settled by a seeded roll. **`/bracket`** shows it privately.
+- **Losing isn't dying:** everyone is knocked out, never killed. The rival who won goes into the world bible, and the DM writes what the loss cost (a nickname, a debt, the start of a rivalry).
+- **The end of the tutorial:** a champion's name goes into the world bible's Hall of Champions. When the tournament ends, everyone who entered has finished the tutorial (🎓).
+
+`isekai-dm bot --dry-run tournament` shows two milestones, the format vote and the tournament offline.
 
 ## Attribution
 

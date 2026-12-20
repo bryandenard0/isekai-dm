@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from isekai_dm.ai.checks import CHECK_TOOL, resolve_check
 from isekai_dm.ai.client import DMClient, DMClientError, DMResult
-from isekai_dm.ai.fight_ai import FIGHT_STARTED, FIGHT_TOOL, round_request
+from isekai_dm.ai.fight_ai import (
+    FIGHT_STARTED,
+    FIGHT_TOOL,
+    MILESTONE_TOOL,
+    TOURNAMENT_OPENED,
+    TOURNAMENT_TOOL,
+    milestone_result,
+    round_request,
+)
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
@@ -17,8 +25,11 @@ from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.fights import FightError, opening_text, start_fight
 from isekai_dm.bot.lessons import lesson_nudge
+from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.sessions import active_session
+from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
+from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
 
@@ -53,6 +64,7 @@ class DM:
     primer: str
     clock: Callable[[], float]
     rng: object
+    private: list[tuple[str, str]] = field(default_factory=list)   # (player, text) for single players
 
     # --- public -------------------------------------------------------------------------------
     def turn(self, server: str, party_name: str, batch: list[str], *, since: float | None = None) -> list[str]:
@@ -95,6 +107,10 @@ class DM:
         story += log_lines(entries, names, self.settings.dm_log_lines)
         fighting = self.store.load_fight(server, party_name) is not None
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
+        if milestone_refusal(self.store, server, party_name) is None:
+            tools.append(MILESTONE_TOOL)
+        if tournament_refusal(self.store, server, party_name) is None:
+            tools.append(TOURNAMENT_TOOL)
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
                                 tools=tools, party=party_lines(members),
@@ -127,6 +143,21 @@ class DM:
                 if rounds > MAX_TOOL_ROUNDS:
                     answers.append(_tool_answer(call["id"], NARRATE_NOW, True))
                     continue
+                if call.get("name") == TOURNAMENT_TOOL["name"]:
+                    args = call.get("input", {})
+                    try:
+                        t = open_tournament(self.store, server, party_name, args.get("name", ""),
+                                            args.get("place", ""), self.rng.getrandbits(32))
+                    except TournamentError as e:
+                        answers.append(_tool_answer(call["id"], str(e), True))
+                        continue
+                    posts += self._post(server, party_name, ["tournament"], [f"🏟️ {t.name} opens at {t.place}."])
+                    answers.append(_tool_answer(call["id"], TOURNAMENT_OPENED, False))
+                    continue
+                if call.get("name") == MILESTONE_TOOL["name"]:
+                    text, is_error = self._milestone(server, party_name, posts)
+                    answers.append(_tool_answer(call["id"], text, is_error))
+                    continue
                 if call.get("name") == FIGHT_TOOL["name"]:
                     text, is_error = self._start_fight(server, party_name, call.get("input", {}), session, now)
                     if not is_error:
@@ -144,6 +175,22 @@ class DM:
                 answers.append(_tool_answer(call["id"], outcome.result, outcome.is_error))
             request.messages = [*request.messages, {"role": "assistant", "content": result.content},
                                 {"role": "user", "content": answers}]
+
+    def _milestone(self, server: str, party_name: str, posts: list[str]) -> tuple[str, bool]:
+        """Level the party up; the thread lines go into `posts`, the Status Updates wait in `self.private`."""
+        try:
+            done = milestone(self.srd, self.store, server, party_name)
+        except CreationError as e:
+            return str(e), True
+        posts += self._post(server, party_name, ["level"] * len(done),
+                            [f"⬆️ {u.name} reaches level {u.level}." for u in done])
+        self.private += [(u.player, u.update) for u in done]
+        return milestone_result([(u.name, u.level) for u in done]), False
+
+    def take_private(self) -> list[tuple[str, str]]:
+        """Messages for single players from the last turn (Status Updates), once."""
+        out, self.private = self.private, []
+        return out
 
     def _start_fight(self, server, party_name, spec: dict, session: dict, now: float) -> tuple[str, bool]:
         """(the fight's opening post, False), or (why the layout was refused, True)."""
