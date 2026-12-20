@@ -32,7 +32,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 12 | Monsters that cast spells | — |
 | 13 | Treasure and magic items | 11 (item power fits levels 4–5) |
 | 14 | Player against player | 10 (lethal fights), the admin queue |
-| 15 | Senpai: graduates and newcomers | 10, 11 (see the open question) |
+| 15 | Senpai: graduates and newcomers | 10, 11 |
 | 16 | Art: portraits, tiles and item pictures | your choice of image model |
 
 Plans 10, 11 and 12 don't depend on each other and can be built in any order; 10 comes first because it is what graduation means. Plan 16 can slot in anywhere once the image model is chosen.
@@ -51,7 +51,7 @@ What graduation changes, at its core: a graduate's fights are real.
   - the player can begin again in the White Void (Plan 7's flow), and their next character starts with tips off.
 - **The death-save lesson,** taught the first time a graduate falls.
 
-Open question: whether a dead character can be brought back. *Revivify*, a level-3 spell in the SRD, becomes available to a Cleric at level 5 (Plan 11). The SRD rule is that it works within a minute and needs a 300 gp diamond. My suggestion is to allow it as the SRD writes it.
+**Bringing a character back (decided):** as the SRD writes it. *Revivify* works within a minute of death and uses up a 300 gp diamond; a Cleric can cast it from level 5 (Plan 11), and a *Spell Scroll* of it can turn up as treasure (Plan 13). Past that minute, death is final. Plan 10 builds the rule (the time of death is recorded, and the spell checks it); the casters and the diamonds arrive with Plans 11 and 13.
 
 ### Plan 11: Levels 4 and 5, and the Gift's awakenings
 
@@ -93,9 +93,11 @@ Open question: whether a dead character can be brought back. *Revivify*, a level
 
 ### Plan 15: Senpai: graduates and newcomers
 
-The Phase 1 plans only name this: "Senpai difficulty scaling", listed beside graduation's effects. **The design doc's description is needed before this plan is written** (see the open questions).
+**Decided:** a graduate who joins a party of tutorial characters becomes their Senpai, a mentor.
 
-My reading: a graduate who joins a party of newcomers becomes their Senpai. The encounter difficulty scales to the newcomers, not to the Senpai, so the graduate can't trivialize the tutorial. The Senpai might also get credit, or a small reward, for teaching.
+- **Fights scale to the newcomers.** Encounter difficulty is worked out from the tutorial characters only, so the Senpai can't make the tutorial trivial. The Senpai stays lethal-eligible while the newcomers stay protected (Plan 10's rule).
+- **The Senpai teaches.** The DM gives the Senpai moments to explain a rule to the newcomers, and the lessons the newcomers pass count toward a small reward for the Senpai.
+- **Limits:** at most one Senpai in a party, and a Senpai's own milestones stay tied to their own level, not the newcomers'.
 
 ### Plan 16: Art
 
@@ -114,9 +116,9 @@ My reading: a graduate who joins a party of newcomers becomes their Senpai. The 
 - **Secrets stay in AWS** (SSM), never in the repo. Nothing calls the real API in tests. Live checks are opt-in, and they say what they cost.
 - **Migrations:** each plan that changes a stored document loads old ones as before, with a test, because real players' data will exist by then.
 
-## Open questions for you
+## Decisions (Dec 19, 2026)
 
-1. **Senpai:** what the design doc says it is (Plan 15 can't be written without it).
-2. **Bringing characters back:** do you want *Revivify* and similar spells as the SRD writes them, or death that is always final?
-3. **The image model** for Plan 16, and how much a month to allow for images.
-4. **Order:** this roadmap puts death first. If you'd rather players see levels 4–5 first, Plans 10 and 11 can swap.
+1. **Senpai** is a graduate mentoring a party of newcomers, with fights scaled to the newcomers and a small reward for teaching (Plan 15).
+2. **Bringing characters back** follows the SRD: *Revivify* within a minute, with a 300 gp diamond. Otherwise death is final (Plan 10).
+3. **The image model** is chosen when Plan 16 is written. Plans 10–15 don't need it.
+4. **Order:** death first (Plan 10), then levels 4–5 (Plan 11).
