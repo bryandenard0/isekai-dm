@@ -42,7 +42,7 @@ def test_a_layout_starts_a_fight():
     assert enc.combatants["goblin-warrior-2"].name == "Goblin Warrior 2"
     assert enc.position("goblin-warrior-1") == "F3" and enc.position("Kaito") == "A4"
     assert enc.combatants["Kaito"].protected and len(enc.order) == 4
-    assert enc.nonlethal                                      # tutorial fights knock out, never kill
+    assert not enc.nonlethal and f.kind == "tutorial"         # tutorial fights: monsters die, characters fall
     assert f.reason == "Goblins burst from the shrine."
 
 
@@ -140,3 +140,39 @@ def test_a_hidden_fighter_gets_a_private_board():
     assert "🫥 Kaito hides (Stealth 24)." in r.lines
     assert r.private == {"u1": "Kaito"}
     assert board_text(f) != board_text(f, "Kaito")             # the public board doesn't show his square
+
+
+
+def _layout_fight(kind="tutorial"):
+    store = party()
+    return store, start_fight(SRD, store, "g", "Lanterns", SPEC, random.Random(1), 1.0, kind=kind)
+
+
+def test_tutorial_fights_kill_monsters_and_protect_characters():
+    from isekai_dm.bot.fights import end_fight
+    from isekai_dm.combat.hp import apply_hit
+    store, f = _layout_fight()
+    goblin, kaito = f.enc.combatants["goblin-warrior-1"], f.enc.combatants["Kaito"]
+    assert apply_hit(goblin, [(50, "slashing")], nonlethal=f.enc.nonlethal).died and goblin.dead
+    apply_hit(kaito, [(kaito.hp + 3, "slashing")], nonlethal=f.enc.nonlethal)
+    assert kaito.hp == 0 and kaito.stable and not kaito.dead and kaito.death_failures == 0
+    from isekai_dm.present.board_text import render_board_text
+    assert " ✝ " in render_board_text(f.enc, f.names)
+    assert "Kaito" in end_fight(store, "g", f)
+    assert store.character_of("g", "u1").current_hp == 1
+
+
+def test_tournament_matches_knock_everyone_out():
+    from isekai_dm.combat.hp import apply_hit
+    _store, f = _layout_fight(kind="tournament")
+    goblin = f.enc.combatants["goblin-warrior-1"]
+    report = apply_hit(goblin, [(50, "slashing")], nonlethal=f.enc.nonlethal)
+    assert report.knocked_out and not goblin.dead and f.kind == "tournament"
+
+
+def test_an_old_fight_loads_as_a_tutorial():
+    from isekai_dm.bot.fights import Fight
+    _store, f = _layout_fight()
+    doc = f.to_doc()
+    del doc["kind"]
+    assert Fight.from_doc(doc).kind == "tutorial"
