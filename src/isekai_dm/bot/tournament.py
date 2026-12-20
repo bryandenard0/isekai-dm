@@ -33,7 +33,7 @@ ROSTER = (
     Challenger("Scout", "Range and cover: fighting someone who shoots from far away.",
                ("Wren Farsight", "Ilka of the Long Reeds", "Corvin Swiftstring")),
     Challenger("Spy", "Finding a hidden foe: the Search action and passive Perception.",
-               ("Masked Vey", "Sable Quill", "the Whisper of Lowmarket")),
+               ("Masked Vey", "Sable Quill", "Whisper of Lowmarket")),
 )
 FILLERS = ("Ysolde Brightmoor", "Tamsin Rook", "Garrick Ashvale", "Odile Fenn", "Bram Kettleworth",
            "Senna Marlow", "Pell Dunmore", "Ivo Hartgrave", "Maren Coalbrook", "Dace Wintermere")
@@ -104,20 +104,31 @@ def challenger(rnd: int) -> Challenger:
     return ROSTER[rnd]
 
 
-def _division(entry: str, players: list[str], rng: random.Random) -> Division:
-    names = [rng.choice(c.names) for c in ROSTER]
-    fillers = rng.sample(FILLERS, 4)
+class _Draw:
+    """Names without repeats across divisions while each pool lasts."""
+    def __init__(self, rng: random.Random) -> None:
+        self.rng, self.left = rng, {}
+
+    def take(self, pool: tuple[str, ...]) -> str:
+        left = self.left.get(pool) or self.rng.sample(pool, len(pool))
+        name, self.left[pool] = left[0], left[1:]
+        return name
+
+
+def _division(entry: str, players: list[str], draw: _Draw) -> Division:
+    names = [draw.take(c.names) for c in ROSTER]
+    fillers = [draw.take(FILLERS) for _ in range(4)]
     seats = [entry, names[0], names[1], fillers[0], names[2], fillers[1], fillers[2], fillers[3]]
     return Division(entry, list(players), seats)
 
 
 def make_divisions(t: Tournament, members: list[tuple[str, str]]) -> None:
     """`members`: (player, character name). Team: one division for the party; alone: one per member."""
-    rng = random.Random(t.seed)
+    draw = _Draw(random.Random(t.seed))
     if t.fmt == "team":
-        t.divisions = [_division(t.party, [p for p, _ in members], rng)]
+        t.divisions = [_division(t.party, [p for p, _ in members], draw)]
     else:
-        t.divisions = [_division(name, [p], rng) for p, name in members]
+        t.divisions = [_division(name, [p], draw) for p, name in members]
 
 
 def vote_format(t: Tournament, player: str, choice: str, present: list[str]) -> str | None:

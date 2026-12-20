@@ -80,6 +80,8 @@ def test_brackets_have_8_seats_and_are_seeded():
     assert all(len(d.seats) == 8 and len(set(d.seats)) == 8 for d in alone.divisions)
     assert tourney().divisions[0].seats == tourney().divisions[0].seats
     assert team.divisions[0].seats[1] in ROSTER[0].names
+    kaito, mira = alone.divisions
+    assert not set(kaito.seats[1:]) & set(mira.seats[1:])              # no challenger in two brackets
 
 
 def test_a_team_match_scales_with_the_party_and_stays_in_budget():
