@@ -20,6 +20,7 @@ class Settings:
     database_url: str = field(default="sqlite:///isekai.db", repr=False)
     adventures_channel: str = "adventures"
     void_channel: str = ""           # where White Void threads open; empty means the adventures channel
+    party_finder_channel: str = "party-finder"
     batch_seconds: float = 4
     batch_max_seconds: float = 12
     pause_minutes: float = 30
@@ -54,6 +55,7 @@ class Settings:
             database_url=env.get("DATABASE_URL", "").strip() or d.database_url,
             adventures_channel=env.get("ADVENTURES_CHANNEL", "").strip() or d.adventures_channel,
             void_channel=env.get("VOID_CHANNEL", "").strip(),
+            party_finder_channel=env.get("PARTY_FINDER_CHANNEL", "").strip() or d.party_finder_channel,
             batch_seconds=float(env.get("BATCH_SECONDS") or d.batch_seconds),
             batch_max_seconds=float(env.get("BATCH_MAX_SECONDS") or d.batch_max_seconds),
             pause_minutes=float(env.get("PAUSE_MINUTES") or d.pause_minutes),
