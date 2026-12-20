@@ -594,10 +594,12 @@ def main(argv: list[str] | None = None) -> int:
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
     bot = sub.add_parser("bot", help="Run the Discord bot (needs DISCORD_TOKEN), or --dry-run a scripted session.")
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
-    bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight"),
+    bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
+                                                        "tournament"),
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
-                          "story memory across two sessions, teaching, the White Void, or a fight.")
+                          "story memory across two sessions, teaching, the White Void, a fight, or levelling up "
+                          "and the tournament.")
     bot.add_argument("--boards", default=None, metavar="DIR",
                      help="With --dry-run fight: save every board image the fight posts into this folder.")
     bot.add_argument("--live-check", action="store_true",
@@ -631,6 +633,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bot" and args.live_check:
         from isekai_dm.cli_bot import live_check
         return live_check()
+    elif args.command == "bot" and args.dry_run and args.scene == "tournament":
+        from isekai_dm.cli_bot import tournament_dry_run
+        tournament_dry_run()
     elif args.command == "bot" and args.dry_run and args.scene == "fight":
         from isekai_dm.cli_bot import fight_dry_run
         fight_dry_run(boards=args.boards)
