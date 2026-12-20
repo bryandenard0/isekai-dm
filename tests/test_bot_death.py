@@ -7,6 +7,7 @@ import pytest
 from isekai_dm.bot.fights import _death_lines, resolve_round, start_fight
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.combat.hp import apply_damage, apply_hit
+from isekai_dm.rules.dice import FixedRng
 from tests.test_bot_core import FIGHT, Clock, _party
 from tests.test_bot_fights import SPEC, SRD, party
 
@@ -130,3 +131,59 @@ def test_the_death_save_lesson_comes_once_to_the_graduate(core):
     core.command("g", "u2", "do", action="dodge")
     out = core.tick(["g"])
     assert not [r for r in out if r.dm == "u1" and "death saving throw" in r.text.lower()]
+
+
+# --- settling the dying when a fight ends (Task 4) -------------------------------------------------------------
+def _over(f, *, enemies_dead=True):
+    for c in f.enc.combatants.values():
+        if c.side == "enemy" and enemies_dead:
+            c.dead, c.hp = True, 0
+
+
+def test_a_win_with_spare_the_dying_settles_after_one_save():
+    from isekai_dm.bot.fights import settle_dying
+    store = party(players=(("u1", "kaito"), ("u3", "sora")))
+    _store, f = adventure(store)
+    k = f.enc.combatants["Kaito"]
+    apply_damage(k, k.hp, "slashing")
+    _over(f)
+    f.enc.rng = FixedRng([8])
+    lines = settle_dying(f)
+    assert k.stable and not k.dead
+    assert lines == ["💀 Kaito's death saving throw: 8, a failure (0 successes, 1 failure).",
+                     "🩹 Sora casts Spare the Dying: Kaito is stable."]
+
+
+def test_a_win_without_it_has_the_best_medic_tend_each_round():
+    from isekai_dm.bot.fights import settle_dying
+    _store, f = adventure()
+    k = f.enc.combatants["Kaito"]
+    apply_damage(k, k.hp, "slashing")
+    _over(f)
+    f.enc.rng = FixedRng([8, 15])
+    lines = settle_dying(f)
+    assert k.stable
+    assert lines == ["💀 Kaito's death saving throw: 8, a failure (0 successes, 1 failure).",
+                     "🩹 Mira tends Kaito: Medicine 16 against DC 10, a success. Kaito is stable."]
+
+
+def test_the_whole_party_down_settles_alone():
+    from isekai_dm.bot.fights import settle_dying
+    _store, f = adventure(grads=("Kaito", "Mira"))
+    for n in ("Kaito", "Mira"):
+        c = f.enc.combatants[n]
+        apply_damage(c, c.hp, "slashing")
+    assert f.enc.is_over() == "enemy"
+    lines = settle_dying(f)
+    assert all(f.enc.combatants[n].stable or f.enc.combatants[n].dead for n in ("Kaito", "Mira"))
+    assert not any("tends" in line or "Spare the Dying" in line for line in lines)
+
+
+def test_the_round_settles_the_dying_when_the_fight_ends():
+    _store, f = adventure(grads=("Kaito", "Mira"))
+    for n in ("Kaito", "Mira"):
+        c = f.enc.combatants[n]
+        apply_damage(c, c.hp, "slashing")
+    result = resolve_round(f, SRD)
+    assert result.over == "enemy"
+    assert all(f.enc.combatants[n].stable or f.enc.combatants[n].dead for n in ("Kaito", "Mira"))

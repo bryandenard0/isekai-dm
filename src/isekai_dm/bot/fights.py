@@ -540,7 +540,55 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
             fight.hurt.add(name)
     private = {p: n for p, n in fight.fighters.items() if n in enc.hide_totals}
     dying = [n for n in fight.fighters.values() if enc.dying(enc.combatants[n])]
+    if enc.is_over() is not None and dying:
+        lines += settle_dying(fight)
     return RoundResult(lines, private, enc.is_over(), dying)
+
+
+def _tender(fight: Fight) -> Combatant | None:
+    """After a win, the standing fighter best at saving the dying: one who knows Spare the Dying, else the best
+    Medicine bonus (ties go to the earlier fighter)."""
+    from isekai_dm.combat.encounter import knows_spare_the_dying
+    from isekai_dm.rules.derived import skill_bonus
+    from isekai_dm.srd import load_srd
+    standing = [fight.enc.combatants[n] for n in fight.fighters.values() if fight.enc.combatants[n].conscious]
+    if not standing:
+        return None
+    srd = load_srd()
+    return max(standing, key=lambda c: (knows_spare_the_dying(c), skill_bonus(srd, c.character, "medicine")))
+
+
+def settle_dying(fight: Fight) -> list[str]:
+    """The fight is over and someone is dying: the engine rolls on until each is stable or dead, with the best
+    tender helping when the party won. Nobody is left in limbo."""
+    enc = fight.enc
+    tender = _tender(fight) if enc.is_over() == "party" else None
+    counts = {c.name: [c.death_successes, c.death_failures] for c in enc.combatants.values() if enc.dying(c)}
+    notes = enc.finish_dying(tender_id=tender.id if tender else None)
+    out: list[str] = []
+    for i, note in enumerate(notes):
+        name, sep, _ = note.partition(" makes a death saving throw:")
+        if sep and name in counts:
+            m = re.search(r": (\d+) \((success|failure)\)", note)
+            roll, outcome = int(m.group(1)), m.group(2)
+            tally = counts[name]
+            if outcome == "success":
+                tally[0] += 1
+            else:
+                tally[1] += 2 if roll == 1 else 1
+            nxt = notes[i + 1] if i + 1 < len(notes) else ""
+            ends = nxt.startswith(name) and nxt.endswith(("is stable.", "has died.", "regains 1 hit point."))
+            sc, fl = tally
+            tail = "." if ends else (f" ({sc} success{'es' if sc != 1 else ''}, "
+                                     f"{fl} failure{'s' if fl != 1 else ''}).")
+            out.append(f"💀 {name}'s death saving throw: {roll}, a {outcome}{tail}")
+        elif note.endswith(" has died."):
+            out.append(f"✝ {note}")
+        elif tender is not None and note.startswith(tender.name):
+            out.append(f"🩹 {note}")
+        else:
+            out.append(note)
+    return out
 
 
 def _death_lines(c: Combatant, engine_line: str) -> list[str]:
