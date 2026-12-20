@@ -187,3 +187,76 @@ def test_the_round_settles_the_dying_when_the_fight_ends():
     result = resolve_round(f, SRD)
     assert result.over == "enemy"
     assert all(f.enc.combatants[n].stable or f.enc.combatants[n].dead for n in ("Kaito", "Mira"))
+
+
+# --- a death and its aftermath (Task 5) --------------------------------------------------------------------
+def _kill_in_fight(core, *names):
+    """The stored fight: `names` die outright and every enemy falls, so the next round ends it."""
+    from isekai_dm.bot.fights import load_fight, save_fight
+    f = load_fight(core.store, "g", "Lanterns")
+    for n in names:
+        c = f.enc.combatants[n]
+        apply_damage(c, c.hp + c.max_hp, "slashing")
+        c.died_round = f.enc.round
+    for c in f.enc.combatants.values():
+        if c.side == "enemy":
+            c.dead, c.hp = True, 0
+    save_fight(core.store, "g", f)
+    return f
+
+
+def test_a_death_and_its_aftermath(core):
+    from isekai_dm.ai.client import Usage, text_result
+    from isekai_dm.bot.bible import find_entry
+    core_fight(core, text_result("The goblin falls.", Usage(10, 5)), text_result("Kaito is gone.", Usage(10, 5)))
+    gift = core.store.character_of("g", "u1").gift_id
+    _kill_in_fight(core, "Kaito")
+    core.command("g", "u2", "do", action="dodge")
+    out = core.tick(["g"])
+    assert core.store.character_of("g", "u1") is None
+    assert "u1" not in core.store.load_party("g", "Lanterns")["members"]
+    assert any(e.text == "✝ Kaito fell in battle." for e in core.store.read_log("g", "Lanterns"))
+    assert gift is None or core.store.load_pool("g").is_free(gift)
+    died = load_profile(core.store, "g", "Kaito")["died"]
+    assert died["reason"] == "A goblin leaps from the reeds." and died["round"] >= 1
+    assert find_entry(core.store, "g", "The Fall of Kaito")["kind"] == "event"
+    [note] = [r for r in out if r.dm == "u1" and r.text.startswith("✝")]
+    assert note.text == ("✝ Kaito has died. Their story stays in /journal Kaito. When you're ready, /reincarnate.")
+    core.clock_.now += 60
+    core.tick(["g"])                                       # the aftermath turn
+    request = core.dm.client.requests[-1]
+    sent = " ".join(str(m["content"]) for m in request.messages)
+    assert "Kaito has died" in sent and "Give the death its weight" in sent and "Don't undo it" in sent
+
+
+def test_two_deaths_make_two_events_and_the_last_one_out_disbands_the_party(core):
+    from isekai_dm.ai.client import Usage, text_result
+    from isekai_dm.bot.bible import find_entry
+    core_fight(core, text_result("Ruin.", Usage(10, 5)), grads=("Kaito", "Mira"))
+    _kill_in_fight(core, "Kaito", "Mira")
+    out = core.tick(["g"])
+    assert find_entry(core.store, "g", "The Fall of Kaito") and find_entry(core.store, "g", "The Fall of Mira")
+    assert core.store.load_party("g", "Lanterns") is None
+    assert any(r.text == "🕯️ No one of Lanterns is left. Their names are in the world's history." for r in out)
+    n = len(core.dm.client.requests)
+    core.clock_.now += 60
+    core.tick(["g"])
+    assert len(core.dm.client.requests) == n                 # no party left to narrate to
+
+
+def test_one_aftermath_names_everyone_who_died(core):
+    _party(core)
+    change_profile(core.store, "g", "Kaito", lambda p: p.update(goal="Find my sister"))
+    note = core._death_note("g", ["Kaito", "Mira"])
+    assert note.startswith("Kaito and Mira have died.") and "goal: Find my sister" in note
+    assert "Give the death its weight" in note and "Don't undo it" in note
+
+
+def test_retire_still_works_the_same(core):
+    from isekai_dm.bot.void import retire
+    _party(core)
+    text = retire(core.store, "g", "u1", "Kaito", 5.0)
+    assert text == "🕯️ Kaito has retired. Use /reincarnate when you're ready."
+    assert core.store.character_of("g", "u1") is None
+    assert any(e.text == "🕯️ Kaito retired from adventuring." for e in core.store.read_log("g", "Lanterns"))
+    assert load_profile(core.store, "g", "Kaito")["retired"] is True

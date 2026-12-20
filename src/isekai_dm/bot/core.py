@@ -44,6 +44,7 @@ from isekai_dm.bot.admin import (
 from isekai_dm.bot.batching import Batcher, batch_lines
 from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry, record_fact
 from isekai_dm.bot.config import Settings
+from isekai_dm.bot.death import fall
 from isekai_dm.bot.dm import DM
 from isekai_dm.bot.fights import (
     FIGHT_LOST,
@@ -867,9 +868,14 @@ class BotCore:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
         now = self.clock()
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
+        dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead]
         knocked = end_fight(self.store, server, fight)
+        notes = [Reply(fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now), dm=p)
+                 for p, n in dead]
         learned = []
         for name in fight.fighters.values():
+            if any(n == name for _, n in dead):
+                continue
             keys = fight_lessons(True, name in fight.attacked, name in fight.hurt)
             change_profile(self.store, server, name,
                            lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
@@ -885,9 +891,29 @@ class BotCore:
         if knocked:
             note += (f" Knocked out, now awake at 1 HP: {', '.join(knocked)}. Write what being knocked out cost "
                      "them (lost gold, an injury, a debt to whoever saved them).")
+        if dead:
+            note += " " + self._death_note(server, [n for _, n in dead])
+        if dead and self.store.load_party(server, fight.party) is None:     # the last ones out: no one to narrate to
+            epitaph = f"🕯️ No one of {fight.party} is left. Their names are in the world's history."
+            return _replies("\n".join([end, *learned]), channel=fight.thread) + [
+                Reply(epitaph, channel=fight.thread)] + notes
         self.store.append_log(server, fight.party, now, "note", "bot", note)
         self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
-        return _replies("\n".join([end, *learned]), channel=fight.thread)
+        return _replies("\n".join([end, *learned]), channel=fight.thread) + notes
+
+    def _death_note(self, server: str, names: list[str]) -> str:
+        """The aftermath's request for a death: who died, their story threads, and the rule that it stands."""
+        who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        threads = []
+        for n in names:
+            p = load_profile(self.store, server, n)
+            bits = [f"{label}: {p[k]}" for k, label in (("backstory", "old life"), ("goal", "goal"),
+                                                         ("unfinished", "unfinished")) if p.get(k)]
+            if bits:
+                threads.append(f"{n} ({'; '.join(bits)})")
+        story = f" Their story threads: {' | '.join(threads)}." if threads else ""
+        return (f"{who} {'has' if len(names) == 1 else 'have'} died.{story} Give the death its weight in one moment, "
+                "honoring what they were reaching for. Don't undo it: the death is final.")
 
     def _match_over(self, server: str, fight, won: bool, now: float) -> tuple[list[str], str]:
         """A tournament match's result: the bracket moves on, a loser gains a rival, and at the end the Hall of

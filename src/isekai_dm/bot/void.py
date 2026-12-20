@@ -7,7 +7,6 @@ from dataclasses import replace
 
 from isekai_dm.bot import BotError
 from isekai_dm.bot.kits import ARRANGEMENTS, build_from_choices, class_skill_options, suggested_increase
-from isekai_dm.bot.parties import leave, party_of
 from isekai_dm.bot.profiles import change_profile
 from isekai_dm.rules.abilities import ABILITIES
 from isekai_dm.rules.character import Character
@@ -272,13 +271,7 @@ def retire(store, server: str, player: str, name: str, now: float) -> str:
     ch = store.character_of(server, player)
     if ch is None or ch.name != name:
         raise BotError(PASSED)
-    party = party_of(store, server, player)
-    if party is not None:
-        store.append_log(server, party["name"], now, "note", "bot", f"🕯️ {name} retired from adventuring.")
-        leave(store, server, player)
-    pool = store.load_pool(server)
-    pool.died(name)
-    store.save_pool(server, pool)
-    store.mark_dead(server, player)
+    from isekai_dm.bot.death import leave_the_world
+    leave_the_world(store, server, player, name, now, f"🕯️ {name} retired from adventuring.")
     change_profile(store, server, name, lambda p: p.update(retired=True))
     return f"🕯️ {name} has retired. Use /reincarnate when you're ready."

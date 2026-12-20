@@ -232,6 +232,9 @@ def end_fight(store, server: str, fight: Fight) -> list[str]:
     for player, name in fight.fighters.items():
         c = fight.enc.combatants[name]
         ch = sync_to_character(c)
+        if c.dead:
+            store.save_character(server, player, ch)      # the core then records the death (bot/death.py)
+            continue
         if c.hp <= 0 or c.knocked_out or "unconscious" in c.conditions:
             knocked.append(name)
             ch = replace(ch, current_hp=max(1, ch.current_hp))
