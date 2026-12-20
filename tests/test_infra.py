@@ -149,3 +149,23 @@ def test_the_budget_and_snapshots():
     dlm = block(tf("backups.tf"), "aws_dlm_lifecycle_policy", "data")
     assert "target_tags    = { Backup = local.name }" in dlm and "count = 7" in dlm
     assert "Backup = local.name" in block(tf("instance.tf"), "aws_ebs_volume", "data")
+
+
+def test_only_main_of_this_repository_can_deploy():
+    gh = tf("github_oidc.tf")
+    trust = block(gh, "aws_iam_policy_document", "github_trust")
+    assert '"repo:${var.github_repo}:ref:refs/heads/main"' in trust
+    assert 'values   = ["sts.amazonaws.com"]' in trust
+    assert "StringLike" not in trust and "*" not in trust.split("sub")[1]      # no wildcard owner or branch
+    assert 'default     = "bryandenard0/isekai-dm"' in tf("variables.tf")
+
+
+def test_the_deploy_role_is_narrow():
+    policy = block(tf("github_oidc.tf"), "aws_iam_policy_document", "deploy")
+    assert "aws_ecr_repository.bot.arn" in statement(policy, "EcrPush")
+    send = statement(policy, "RunTheDeployOnTheServer")
+    assert "ssm:resourceTag/App" in send and "[local.name]" in send
+    assert "document/AWS-RunShellScript" in statement(policy, "WithTheShellDocumentOnly")
+    for forbidden in ("iam:", "ssm:GetParameter", "ssm:PutParameter", "s3:", "ec2:Terminate", "ssm:StartSession"):
+        assert forbidden not in policy
+    assert "ecr:DeleteRepository" not in policy and "ecr:BatchDeleteImage" not in policy
