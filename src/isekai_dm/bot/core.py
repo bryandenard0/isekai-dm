@@ -75,7 +75,7 @@ from isekai_dm.bot.fights import (
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
-from isekai_dm.bot.lessons import CORE, fight_lessons, lessons_for
+from isekai_dm.bot.lessons import CORE, DEATH_SAVE_TIP, DEATH_SAVES, fight_lessons, lessons_for
 from isekai_dm.bot.logs import HEARTBEAT_EVERY, Heartbeat
 from isekai_dm.bot.parties import (
     create_party,
@@ -834,6 +834,7 @@ class BotCore:
         if not any(tips_on(load_profile(self.store, server, n)) for n in fight.fighters.values()):
             lines = [line for line in lines if not line.startswith("💡")]
         save_fight(self.store, server, fight)
+        out_private = self._death_save_lessons(server, fight, result.dying)
         engine = "\n".join(lines)
         self.store.append_log(server, party, now, "roll", "bot", engine)
         out = _replies(engine, channel=turn.thread) if engine else []
@@ -843,10 +844,24 @@ class BotCore:
         if story:
             out += _replies(story, channel=turn.thread)
         out += [self._board_reply(fight, name, dm=p) for p, name in result.private.items()]
+        out += out_private
         if result.over is not None:
             return out + self._fight_over(server, fight, result.over)
         next_round(self.store, server, fight, now)
         return out + self._round_prompt(server, party, turn.thread)
+
+    def _death_save_lessons(self, server: str, fight, dying: list[str]) -> list[Reply]:
+        """The first time a graduate is dying, the death-save lesson: learned, and explained privately (if tips are
+        on)."""
+        out = []
+        for name in dying:
+            profile = load_profile(self.store, server, name)
+            if DEATH_SAVES in profile.get("learned", []):
+                continue
+            change_profile(self.store, server, name, lambda p: p["learned"].append(DEATH_SAVES))
+            if tips_on(profile):
+                out.append(Reply(DEATH_SAVE_TIP.format(name=name), dm=fight.player_of(name)))
+        return out
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""

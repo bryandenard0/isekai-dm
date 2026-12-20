@@ -10,6 +10,13 @@ from isekai_dm.srd import Srd
 
 CORE = (("ability-check", "Ability checks"), ("saving-throw", "Saving throws"), ("attack", "Attack rolls and AC"),
         ("initiative", "Initiative"), ("damage", "Damage and hit points"), ("resting", "Short and long rests"))
+DEATH_SAVES = "death-saves"   # Plan 10: taught the first time a graduate drops to 0 HP
+DEATH_SAVE_TIP = (
+    "💀 {name} is dying. You've graduated, so 0 HP is no longer safe. At the start of each of your turns you make a "
+    "death saving throw: a d20, no bonuses. 10 or higher is a success, lower is a failure. Three successes and you "
+    "are stable; three failures and {name} dies. A 20 brings you back with 1 HP, and a 1 counts as two failures. "
+    "Being hit while down is a failure (a critical hit, two). Your allies can save you: the Help action with a "
+    "Medicine check, Spare the Dying, or any healing.")
 TEACHABLE = frozenset({"ability-check", "saving-throw", "attack", "initiative", "damage"})
 FIGHT_NUDGE = ("{name} hasn't been in a fight yet. When the story allows, let trouble find the party (a weak monster "
                "or a few bandits, nothing deadly) and start it with start_fight: fights teach initiative, attack rolls "
