@@ -4,6 +4,8 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY lore ./lore
+# The server's deploy files travel with the image, so each deploy runs its own version of them.
+COPY deploy ./deploy
 RUN pip install --no-cache-dir ".[bot,ai,aws]"
 RUN useradd --create-home isekai
 USER isekai

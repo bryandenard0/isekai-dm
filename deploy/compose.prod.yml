@@ -1,0 +1,44 @@
+# The server: the bot and Postgres. deploy.sh runs it with IMAGE, SSM_PREFIX and AWS_REGION set.
+# Secrets never appear here: the bot reads them from SSM; Postgres reads its password from a root-only file.
+name: isekai
+services:
+  bot:
+    image: ${IMAGE:?IMAGE is the ECR image and tag}
+    environment:
+      SSM_PREFIX: ${SSM_PREFIX:?}
+      AWS_REGION: ${AWS_REGION:?}
+      HEARTBEAT_FILE: /tmp/isekai-heartbeat
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /isekai-dm/bot
+        awslogs-create-group: "false"
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: isekai
+      POSTGRES_DB: isekai
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - /srv/isekai/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isekai"]
+      interval: 10s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /isekai-dm/db
+        awslogs-create-group: "false"
+secrets:
+  db_password:
+    file: /srv/isekai/secrets/db_password
