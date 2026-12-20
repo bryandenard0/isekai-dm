@@ -17,7 +17,7 @@ Try it offline first: `isekai-dm bot --dry-run` plays a scripted session (a part
 To run it on your own test server:
 
 1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
-2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads and Read Message History.
+2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History and Attach Files (the battle board is posted as an image).
 3. Make a text channel named `adventures` (party threads go there).
 4. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`. Leave `DATABASE_URL` empty to use a local SQLite file, or set a `postgresql://` address.
 5. Install the bot extra and run it:
