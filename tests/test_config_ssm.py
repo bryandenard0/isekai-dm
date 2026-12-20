@@ -84,3 +84,30 @@ def test_on_aws_there_is_no_quiet_sqlite_fallback():
     fake = FakeSsm([{"DISCORD_TOKEN": "tok", "DB_PASSWORD": "set-me"}])
     with pytest.raises(SettingsError, match="put DB_PASSWORD under /isekai-dm/prod"):
         load_settings(env={"SSM_PREFIX": PREFIX}, dotenv={}, ssm_client=lambda: fake)
+
+
+class _FakeBoto3:
+    def __init__(self):
+        self.calls = []
+
+    def client(self, service, region_name=None):
+        self.calls.append((service, region_name))
+        return object()
+
+
+def test_the_boto3_clients_are_given_the_servers_region(monkeypatch):
+    # boto3 reads AWS_DEFAULT_REGION, not AWS_REGION; the server sets AWS_REGION, so it must be passed on.
+    import sys
+
+    from isekai_dm.bot.config import _boto3_ssm, aws_region
+    from isekai_dm.cli_bot import _s3_for
+    fake = _FakeBoto3()
+    monkeypatch.setitem(sys.modules, "boto3", fake)
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    _boto3_ssm()
+    _s3_for("s3://bucket/nightly")
+    assert fake.calls == [("ssm", "us-east-1"), ("s3", "us-east-1")]
+    assert aws_region({"AWS_DEFAULT_REGION": "eu-west-1"}) == "eu-west-1"
+    assert aws_region({"AWS_REGION": "us-east-1", "AWS_DEFAULT_REGION": "eu-west-1"}) == "us-east-1"
+    assert aws_region({}) is None

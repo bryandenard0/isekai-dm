@@ -105,9 +105,16 @@ def ssm_values(prefix: str, client) -> dict[str, str]:
         args["NextToken"] = page["NextToken"]
 
 
+def aws_region(env: Mapping[str, str] | None = None) -> str | None:
+    """The AWS region from AWS_REGION (what the server sets) or AWS_DEFAULT_REGION. boto3 reads only the second, so
+    every client is given this explicitly."""
+    env = os.environ if env is None else env
+    return env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or None
+
+
 def _boto3_ssm():
     import boto3  # the `aws` extra; only needed when SSM_PREFIX is set
-    return boto3.client("ssm")
+    return boto3.client("ssm", region_name=aws_region())
 
 
 def load_settings(env: Mapping[str, str] | None = None, dotenv: Mapping[str, str] | None = None,
