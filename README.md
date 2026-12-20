@@ -120,6 +120,19 @@ Characters level up by story, not experience points, up to level 3 for now.
 
 `isekai-dm bot --dry-run tournament` shows two milestones, the format vote and the tournament offline.
 
+### Death, for graduates
+
+Finishing the tutorial makes fights real. Characters still in the tutorial stay safe wherever they are, so a mixed party is safe for its newcomers.
+
+- **Who is at risk:** only graduates (🎓). A fight with a graduate in it is an adventure, with monsters up to the graduates' level. Tournament matches stay nonlethal for everyone.
+- **Dying, by the SRD:** at 0 HP a graduate makes a death saving throw at the start of each turn. 10 or higher is a success, and three successes make them stable. Three failures kill. A 20 brings them back with 1 HP, and a 1 counts as two failures. Damage while down is a failure (a critical hit, two), and damage of at least their maximum HP kills outright. The first time it happens, the player gets a private lesson on what the rolls mean.
+- **Saving a friend:** **`/do help <ally>`** on a dying ally within 5 feet is a DC 10 Medicine check, and *Spare the Dying* stabilizes them with no check. Any healing wakes them.
+- **No one is left in limbo:** when a fight ends with someone dying, the engine plays it out. After a win, the standing ally best at it tends them each round. If the whole party is down, the dying roll alone.
+- **A death is final.** The character leaves the party, their Gift returns to the world, "The Fall of …" goes into the world bible, and the DM gives the death its weight in one moment. **`/journal`** and **`/status`** still show the fallen, and their name stays theirs.
+- **Beginning again:** **`/reincarnate`** works at once. A player who has lost or retired a graduate starts their next character with tips off; **`/tips on`** brings them back.
+
+`isekai-dm bot --dry-run death` shows a newcomer falling safely, a friend saved by a Medicine check, and a death with its aftermath, offline.
+
 ## Hosting on AWS
 
 The bot runs on one small ARM server on EC2, with Postgres beside it in Docker, for about $22 a month. Everything is code:
