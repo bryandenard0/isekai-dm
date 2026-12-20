@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 
@@ -10,10 +10,14 @@ class MissingToken(RuntimeError):
     pass
 
 
+class SettingsError(RuntimeError):
+    """Settings couldn't be read (never carries a setting's value)."""
+
+
 @dataclass(frozen=True)
 class Settings:
     discord_token: str = field(default="", repr=False)
-    database_url: str = "sqlite:///isekai.db"
+    database_url: str = field(default="sqlite:///isekai.db", repr=False)
     adventures_channel: str = "adventures"
     batch_seconds: float = 4
     batch_max_seconds: float = 12
@@ -81,3 +85,42 @@ def load_dotenv(path: str = ".env") -> dict[str, str]:
     except FileNotFoundError:
         pass
     return out
+
+
+def ssm_values(prefix: str, client) -> dict[str, str]:
+    """Every parameter directly under `prefix`, decrypted, keyed by the last part of its name."""
+    out: dict[str, str] = {}
+    args = {"Path": prefix.rstrip("/"), "Recursive": False, "WithDecryption": True}
+    while True:
+        page = client.get_parameters_by_path(**args)
+        for p in page.get("Parameters", []):
+            out[p["Name"].rsplit("/", 1)[-1]] = p["Value"]
+        if not page.get("NextToken"):
+            return out
+        args["NextToken"] = page["NextToken"]
+
+
+def _boto3_ssm():
+    import boto3  # the `aws` extra; only needed when SSM_PREFIX is set
+    return boto3.client("ssm")
+
+
+def load_settings(env: Mapping[str, str] | None = None, dotenv: Mapping[str, str] | None = None,
+                  ssm_client: Callable[[], object] = _boto3_ssm) -> Settings:
+    """The environment, over SSM Parameter Store (when SSM_PREFIX is set), over the local .env file. An empty value
+    doesn't count. Without DATABASE_URL, a DB_PASSWORD builds the URL for the Postgres container."""
+    from urllib.parse import quote
+    env = os.environ if env is None else env
+    dotenv = load_dotenv() if dotenv is None else dotenv
+    merged = {k: v for k, v in dotenv.items() if v.strip()}
+    prefix = (env.get("SSM_PREFIX") or merged.get("SSM_PREFIX") or "").strip()
+    if prefix:
+        try:
+            merged.update({k: v for k, v in ssm_values(prefix, ssm_client()).items() if v.strip()})
+        except Exception as e:  # noqa: BLE001 -- boto3's errors, a missing extra, no credentials: all fatal here
+            code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code") or type(e).__name__
+            raise SettingsError(f"Couldn't read settings from SSM under {prefix}: {code}") from None
+    merged.update({k: v for k, v in env.items() if v.strip()})
+    if not merged.get("DATABASE_URL") and merged.get("DB_PASSWORD"):
+        merged["DATABASE_URL"] = f"postgresql://isekai:{quote(merged['DB_PASSWORD'], safe='')}@db:5432/isekai"
+    return Settings.from_env(merged)

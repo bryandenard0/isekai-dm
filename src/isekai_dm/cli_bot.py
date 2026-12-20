@@ -18,7 +18,7 @@ from isekai_dm.ai.client import (
 )
 from isekai_dm.ai.pricing import price_cents
 from isekai_dm.bot.admin import record_spend
-from isekai_dm.bot.config import MissingToken, Settings, load_dotenv
+from isekai_dm.bot.config import MissingToken, Settings, SettingsError, load_dotenv, load_settings
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.store import SqliteStore, open_store
 from isekai_dm.srd import load_srd
@@ -133,7 +133,7 @@ def health() -> int:
     import time
 
     from isekai_dm.bot.logs import HEARTBEAT_MAX_AGE, Heartbeat
-    path = Settings.from_env({**load_dotenv(), **os.environ}).heartbeat_file
+    path = os.environ.get("HEARTBEAT_FILE") or load_dotenv().get("HEARTBEAT_FILE", "")
     if not path:
         print("No heartbeat file is set (HEARTBEAT_FILE).")
         return 1
@@ -149,7 +149,11 @@ def health() -> int:
 
 
 def run_bot() -> int:
-    settings = Settings.from_env({**load_dotenv(), **os.environ})
+    try:
+        settings = load_settings()
+    except SettingsError as e:
+        print(e, file=sys.stderr)
+        return 2
     from isekai_dm.bot.logs import setup_logging
     setup_logging(settings.log_level)
     try:
@@ -1000,7 +1004,11 @@ def live_check() -> int:
     """One real opening scene for a two-character party, twice, then one real wrap-up, one real question to the
     goddess, one real backstory draft, and one real fight (the DM's layout and one round's narration), printing tokens,
     cache reads and the cost. Opt-in only: it spends real money (about 8 cents)."""
-    settings = Settings.from_env({**load_dotenv(), **os.environ})
+    try:
+        settings = load_settings()
+    except SettingsError as e:
+        print(e, file=sys.stderr)
+        return 2
     if not settings.anthropic_api_key:
         print("Set ANTHROPIC_API_KEY (see .env.example).", file=sys.stderr)
         return 2
