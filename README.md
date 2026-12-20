@@ -84,6 +84,19 @@ New players make their own character in the White Void, guided by the goddess.
 
 Every character the White Void makes is built and checked by the rules engine; the AI writes only words. Ready-made characters stay available with `/character pregen`. `isekai-dm bot --dry-run void` shows a whole creation offline.
 
+### Fights
+
+When combat breaks out, the DM describes the battlefield (SRD monsters, walls and terrain, starting squares, the light) and the rules engine checks it, rolls initiative and posts the board. From then on the engine runs the fight.
+
+- **Post freely, resolve in order:** each round, players post what they do in their own words ("I run into the smoke and hide") or with **`/move`**, **`/attack`**, **`/cast`** and **`/do`** (dodge, dash, disengage, hide, search, help). The bot echoes each plan, with a warning when a move would provoke an opportunity attack. A newer message replaces the plan; a message that starts with `(` is table talk.
+- **The clock:** the round plays out when every fighter has a plan, or after 2 minutes. Anyone in the fight can press **Need more time** once per round for 2 more minutes. A fighter with no plan takes the Dodge action.
+- **The engine plays the enemies:** they go for the nearest fighter they can see, close in and attack, by the same rules as everyone else.
+- **Every number is the engine's:** Haiku only turns a player's words into steps, and the DM narrates each round after the engine has played it.
+- **Hidden means hidden:** the thread's board shows `?` where a hidden character was last seen; that player gets their true square by direct message. **`/board`** shows the board as you see it.
+- **Tutorial fights don't kill:** a character at 0 HP is knocked out, wakes at 1 HP when the fight ends, and the DM writes what it cost them. Fights teach the initiative, attack and damage lessons.
+
+A fight survives a bot restart and a session ending; it resumes at the next session. `isekai-dm bot --dry-run fight` shows a whole fight offline.
+
 ## Attribution
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.

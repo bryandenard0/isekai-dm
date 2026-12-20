@@ -404,3 +404,41 @@ def test_the_turn_carries_threads_and_nudges(srd, world):
     text = client.requests[1].messages[0]["content"]
     assert "## Spotlight\nMira hasn't had" in text and "## Lessons still to learn\nMira hasn't made" in text
     assert client.requests[0].system == client.requests[1].system
+
+
+SPEC = {"enemies": [{"monster": "Goblin Warrior", "count": 1, "squares": ["F3"]}], "size": [8, 8],
+        "terrain": [{"kind": "wall", "squares": ["D4", "D5"]}], "party_start": ["A4", "A5"], "light": "bright",
+        "surprise": "none", "reason": "A goblin leaps from the reeds."}
+
+
+def test_the_dm_starts_a_fight(srd, world):
+    client = ScriptedClient([tool_result("", ("f1", SPEC, "start_fight"), usage=WARM),
+                             text_result("Steel flashes in the reeds.", WARM)])
+    posts = _turn(_dm(srd, world, client))
+    assert posts[0].startswith("⚔️ A fight! A goblin leaps from the reeds.\nInitiative:\n1. ")
+    assert "```" in posts[0] and posts[-1] == "Steel flashes in the reeds."
+    fight = world.load_fight("g", "Lanterns")
+    assert set(fight["fighters"]) == {"u1", "u2"}         # the session's players, not Goro
+    tools = [t["name"] for t in client.requests[0].tools]
+    assert tools == ["request_check", "start_fight"]
+    answer = client.requests[1].messages[-1]["content"][0]
+    assert answer["is_error"] is False and "The fight has started" in answer["content"]
+
+
+def test_a_bad_layout_goes_back_to_the_dm(srd, world):
+    bad = {**SPEC, "enemies": [{"monster": "Beholder", "count": 1, "squares": ["F3"]}]}
+    client = ScriptedClient([tool_result("", ("f1", bad, "start_fight"), usage=WARM),
+                             tool_result("", ("f2", SPEC, "start_fight"), usage=WARM),
+                             text_result("Steel flashes.", WARM)])
+    posts = _turn(_dm(srd, world, client))
+    answer = client.requests[-1].messages[2]["content"][0]       # the answer to the first call
+    assert answer["is_error"] is True and "No monster named 'Beholder'" in answer["content"]
+    assert posts[0].startswith("⚔️ A fight!") and world.load_fight("g", "Lanterns") is not None
+
+
+def test_no_fight_tool_while_a_fight_is_on(srd, world):
+    _turn(_dm(srd, world, ScriptedClient([tool_result("", ("f1", SPEC, "start_fight"), usage=WARM),
+                                          text_result("Go.", WARM)])))
+    client = ScriptedClient([text_result("The goblin snarls.", WARM)])
+    _dm(srd, world, client).opening("g", "Lanterns")
+    assert [t["name"] for t in client.requests[0].tools] == ["request_check"]

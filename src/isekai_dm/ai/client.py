@@ -79,9 +79,11 @@ def json_result(obj, usage: Usage | None = None, *, model: str = "claude-haiku-5
 
 def tool_result(text: str, *calls: tuple[str, dict], usage: Usage | None = None,
                 model: str = "claude-sonnet-5-5") -> DMResult:
-    """A scripted reply that asks for checks: each call is (tool_use id, request_check input)."""
+    """A scripted reply that calls tools: each call is (tool_use id, input), a request_check, or (tool_use id, input,
+    tool name)."""
     content = [{"type": "text", "text": text}] if text else []
-    content += [{"type": "tool_use", "id": i, "name": "request_check", "input": dict(args)} for i, args in calls]
+    content += [{"type": "tool_use", "id": c[0], "name": c[2] if len(c) > 2 else "request_check", "input": dict(c[1])}
+                for c in calls]
     return DMResult(content, "tool_use", usage or Usage(0, 0), model)
 
 

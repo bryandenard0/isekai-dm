@@ -10,13 +10,23 @@ from isekai_dm.srd import Srd
 
 CORE = (("ability-check", "Ability checks"), ("saving-throw", "Saving throws"), ("attack", "Attack rolls and AC"),
         ("initiative", "Initiative"), ("damage", "Damage and hit points"), ("resting", "Short and long rests"))
-TEACHABLE = frozenset({"ability-check", "saving-throw"})
+TEACHABLE = frozenset({"ability-check", "saving-throw", "attack", "initiative", "damage"})
+FIGHT_NUDGE = ("{name} hasn't been in a fight yet. When the story allows, let trouble find the party (a weak monster "
+               "or a few bandits, nothing deadly) and start it with start_fight: fights teach initiative, attack rolls "
+               "and damage.")
 NUDGES = {
     "ability-check": "{name} hasn't made an ability check yet. When the story allows, work in a moment that calls "
                      "for one, such as a lock, a climb or a lie to see through, and ask for it with request_check.",
     "saving-throw": "{name} hasn't made a saving throw yet. When the story allows, work in a moment that calls for "
                     "one, such as a trap, a fall or a poison, and ask for it with request_check.",
+    "attack": FIGHT_NUDGE, "initiative": FIGHT_NUDGE, "damage": FIGHT_NUDGE,
 }
+
+
+def fight_lessons(fought: bool, attacked: bool, hurt: bool) -> list[str]:
+    """What a fight taught: everyone learns initiative; attacking or being attacked teaches attack rolls; dealing or
+    taking damage teaches damage."""
+    return [k for k, on in (("initiative", fought), ("attack", attacked), ("damage", hurt)) if on]
 
 
 @dataclass(frozen=True)

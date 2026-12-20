@@ -1,0 +1,95 @@
+"""The AI's side of a fight: the DM's start_fight tool, reading a player's plan into engine steps (Haiku, strict
+JSON), and the round's narration. The AI never sets a number: the engine checks and runs everything."""
+from __future__ import annotations
+
+FIGHT_TOOL = {
+    "name": "start_fight",
+    "description": (
+        "Start a fight on a battle board when combat breaks out. Describe the battlefield as structure: SRD monsters "
+        "by name and how many, one square per enemy, the board size (8 to 12 squares each way, columns A-L, rows "
+        "1-12), walls and other terrain, one starting square per character who is here, the light and who is "
+        "surprised. The rules engine checks it (a bad layout comes back as an error to fix), rolls initiative and "
+        "from then on runs every move, attack and enemy turn. After it starts, describe the moment the fight breaks "
+        "out in a sentence or two and stop. Keep fights fair: level-1 characters face weak monsters (CR 1/4 at most)."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "enemies": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"monster": {"type": "string", "description": "An SRD monster's name."},
+                               "count": {"type": "integer"},
+                               "squares": {"type": "array", "items": {"type": "string"},
+                                           "description": "One square per monster, like F3."}},
+                "required": ["monster", "count", "squares"], "additionalProperties": False}},
+            "size": {"type": "array", "items": {"type": "integer"}, "description": "[columns, rows], 8 to 12 each."},
+            "terrain": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"kind": {"type": "string", "enum": ["wall", "rubble", "water", "darkness", "fog"]},
+                               "squares": {"type": "array", "items": {"type": "string"}}},
+                "required": ["kind", "squares"], "additionalProperties": False}},
+            "party_start": {"type": "array", "items": {"type": "string"},
+                            "description": "At least one square per character who is here."},
+            "light": {"type": "string", "enum": ["bright", "dim", "dark"]},
+            "surprise": {"type": "string", "enum": ["none", "party", "enemies"]},
+            "reason": {"type": "string", "description": "One sentence: what starts the fight."},
+        },
+        "required": ["enemies", "size", "terrain", "party_start", "light", "surprise", "reason"],
+        "additionalProperties": False,
+    },
+}
+
+FIGHT_STARTED = ("The fight has started; the board and initiative are posted. Describe the moment it breaks out in a "
+                 "sentence or two and stop: the players act next, and the engine plays the enemies.")
+
+
+# --- reading a player's plan ---------------------------------------------------------------------
+STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help")
+MAX_STEPS = 4
+ACTION_MAX_TOKENS = 400
+_NULLABLE = {"type": ["string", "null"]}
+ACTION_SCHEMA = {
+    "type": "object",
+    "properties": {"steps": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"kind": {"type": "string", "enum": list(STEP_KINDS)}, "square": _NULLABLE, "target": _NULLABLE,
+                       "weapon": _NULLABLE, "spell": _NULLABLE, "aim": _NULLABLE},
+        "required": ["kind", "square", "target", "weapon", "spell", "aim"], "additionalProperties": False}}},
+    "required": ["steps"],
+    "additionalProperties": False,
+}
+ACTION_RULES = """You turn one player's message in a D&D fight into the steps the rules engine will run, in order.
+Only what the player said they do this turn; never add steps they didn't ask for, and never decide outcomes.
+Kinds: move (square: where to), attack (target: a name from the board's list; weapon: one of the character's, or
+null for the first), cast (spell: one the character has; target and/or square; aim: a direction for a cone or line,
+else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: the ally helped).
+Squares are a column letter and a row number, like E5. At most 4 steps. If the message isn't an action in the fight,
+return no steps."""
+
+
+def action_request(*, model: str, name: str, text: str, square: str, board: str, weapons: list[str],
+                   spells: list[str], others: list[str]):
+    from isekai_dm.ai.client import DMRequest
+    content = "\n".join([
+        f"## {name}", f"Square: {square}", f"Weapons: {', '.join(weapons) or 'none'}",
+        f"Spells: {', '.join(spells) or 'none'}", "", "## Everyone else on the board", *others, "",
+        "## The board", board, "", "## What the player wrote", text])
+    return DMRequest(model=model, max_tokens=ACTION_MAX_TOKENS, effort="low", tools=[],
+                     system=[{"type": "text", "text": ACTION_RULES}],
+                     messages=[{"role": "user", "content": content}], output_schema=ACTION_SCHEMA)
+
+
+# --- narrating a round -----------------------------------------------------------------------------
+ROUND_MAX_TOKENS = 400
+ROUND_RULES = ("Narrate this round in at most 120 words. The numbers and results are final; never change who hit, "
+               "who missed or how much damage was done. Plain prose for Discord, no numbers of your own, no lists. "
+               "Don't say what anyone does next: the players decide.")
+
+
+def round_request(*, model: str, primer: str, party: list[str], lines: list[str]):
+    from isekai_dm.ai.client import DMRequest
+    content = "\n".join(["## The fighters", *party, "", "## This round, as the rules engine played it", *lines])
+    system = [{"type": "text", "text": primer}] if primer else []
+    return DMRequest(model=model, max_tokens=ROUND_MAX_TOKENS, effort="low", tools=[],
+                     system=[*system, {"type": "text", "text": ROUND_RULES}],
+                     messages=[{"role": "user", "content": content}])

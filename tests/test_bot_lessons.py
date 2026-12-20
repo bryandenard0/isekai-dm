@@ -11,14 +11,14 @@ def test_rogue_lessons(srd, kaito):
                                               "Damage and hit points", "Short and long rests"]
     assert [x.label for x in lessons[6:]] == ["Expertise", "Sneak Attack", "Thieves' Cant", "Weapon Mastery"]
     assert lessons[7].key == "feature:rogue-sneak-attack"
-    assert [x.teachable for x in lessons] == [True, True] + [False] * 8
+    assert [x.teachable for x in lessons] == [True] * 5 + [False] * 5
 
 
 def test_casters_end_with_spellcasting(srd, rin):
     lessons = lessons_for(srd, rin)
     assert lessons[-1].key == "spellcasting" and lessons[-1].label == "Spellcasting"
     assert "feature:wizard-spellcasting" not in [x.key for x in lessons]
-    assert TEACHABLE == frozenset({"ability-check", "saving-throw"})
+    assert TEACHABLE == frozenset({"ability-check", "saving-throw", "attack", "initiative", "damage"})
 
 
 def test_missing(srd, kaito):
@@ -37,5 +37,13 @@ def test_lesson_nudge():
     assert lesson_nudge([("Mira", _p("ability-check")), ("Kaito", _p("ability-check"))]) == (
         "Kaito hasn't made a saving throw yet. When the story allows, work in a moment that calls for one, such as a "
         "trap, a fall or a poison, and ask for it with request_check.")
-    assert lesson_nudge([("Mira", _p("ability-check", "saving-throw"))]) is None
+    assert lesson_nudge([("Mira", _p("ability-check", "saving-throw"))]).startswith(
+        "Mira hasn't been in a fight yet. When the story allows, let trouble find the party")
+    assert lesson_nudge([("Mira", _p("ability-check", "saving-throw", "attack", "initiative", "damage"))]) is None
     assert lesson_nudge([]) is None
+
+
+def test_fight_lessons():
+    from isekai_dm.bot.lessons import fight_lessons
+    assert fight_lessons(True, False, False) == ["initiative"]
+    assert fight_lessons(True, True, True) == ["initiative", "attack", "damage"]

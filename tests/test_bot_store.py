@@ -185,3 +185,11 @@ def test_creations(store):
     assert store.creations("s1") == [{"step": "class"}]
     store.delete_creation("s1", "u1")
     assert store.load_creation("s1", "u1") is None and store.load_creation("s2", "u1") == {"step": "name"}
+
+
+def test_fights(store):
+    assert store.load_fight("s1", "Lanterns") is None
+    store.save_fight("s1", "Lanterns", {"round": 1})
+    assert store.load_fight("s1", "lanterns") == {"round": 1} and store.fights("s1") == [{"round": 1}]
+    store.delete_fight("s1", "Lanterns")
+    assert store.fights("s1") == []
