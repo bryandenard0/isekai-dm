@@ -140,7 +140,7 @@ def test_the_deploy_says_so_when_aws_isnt_set_up():
 
 def test_ci_runs_the_same_checks_as_here():
     w = workflow("ci.yml")
-    for step in ("ruff check .", "pytest -q", "terraform fmt -check -recursive infra", "terraform validate",
+    for step in ("ruff check .", "pytest -q", 'pip install -e ".[dev,bot,ai]"', "terraform fmt -check -recursive infra", "terraform validate",
                  "workflow_call:", 'python-version: "3.12"'):
         assert step in w
 
