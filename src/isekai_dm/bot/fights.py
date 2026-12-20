@@ -173,7 +173,7 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
     # Protection belongs to the character: only graduates can be dying, or die (Plan 10)
-    party_side = [from_character(srd, characters[p], protected=not graduated[p]) for p in fighters]
+    party_side = [from_character(srd, characters[p], protected=kind == "tournament" or not graduated[p]) for p in fighters]
     combatants = [*party_side, *enemies]
     layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
               "party_start": list(spec.get("party_start") or [])}

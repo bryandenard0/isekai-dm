@@ -79,7 +79,7 @@ def _wrap(line: str) -> list[str]:
 def render_status(srd: Srd, ch: Character, *, fallen: bool = False) -> str:
     """The status window, sized for a phone: a title, a rule, and lines that never run past WIDTH."""
     class_name = srd.cls(ch.class_index)["name"]
-    mark = " · ✝ Fallen" if fallen else ""
+    mark = " ✝" if fallen else ""
     out = _wrap(f"STATUS · {ch.name}{mark} · Lv {ch.level} {class_name}") + ["═" * WIDTH]
     for line in status_lines(srd, ch):
         out += _wrap(line)

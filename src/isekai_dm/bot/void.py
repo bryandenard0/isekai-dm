@@ -188,8 +188,6 @@ def answer(store, server: str, player: str, text: str) -> dict:
             raise BotError("Names are 2 to 24 letters (spaces, ' and - are fine).")
         if store.character_named(server, text) is not None:
             raise BotError(f"Someone on this server already plays {text}.")
-        if store.name_taken(server, text):
-            raise BotError(f"{text} has left the story, and the name stays with them. Choose another.")
         c["name"] = text
     elif step == "appearance":
         if len(text.split()) > APPEARANCE_WORDS:
@@ -279,6 +277,6 @@ def retire(store, server: str, player: str, name: str, now: float) -> str:
     if ch is None or ch.name != name:
         raise BotError(PASSED)
     from isekai_dm.bot.death import leave_the_world
-    leave_the_world(store, server, player, name, now, f"🕯️ {name} retired from adventuring.")
-    change_profile(store, server, name, lambda p: p.update(retired=True))
+    label = leave_the_world(store, server, player, name, now, f"🕯️ {name} retired from adventuring.", why="retired")
+    change_profile(store, server, label, lambda p: p.update(retired=True))
     return f"🕯️ {name} has retired. Use /reincarnate when you're ready."

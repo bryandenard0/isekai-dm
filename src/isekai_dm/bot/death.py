@@ -7,12 +7,19 @@ from isekai_dm.bot.bible import record_fact
 from isekai_dm.bot.parties import leave, party_of
 from isekai_dm.bot.profiles import change_profile, load_profile
 
-FALLEN_NOTE = "✝ {name} has died. Their story stays in /journal {name}. When you're ready, /reincarnate."
+FALLEN_NOTE = "✝ {name} has died. Their story stays in /journal {label}. When you're ready, /reincarnate."
 
 
-def leave_the_world(store, server: str, player: str, name: str, now: float, log_line: str) -> None:
+def rested_name(label: str) -> str:
+    """"Kaito (fallen 2)" → "Kaito"."""
+    return label.rsplit(" (", 1)[0] if label.endswith(")") else label
+
+
+def leave_the_world(store, server: str, player: str, name: str, now: float, log_line: str,
+                    why: str = "fallen") -> str:
     """Shared by retiring and dying: out of the party (with `log_line` in its log), the Gift back to the pool, and the
-    character marked dead so the player may reincarnate."""
+    character laid to rest under "<name> (<why>)", so the player may reincarnate and the name is free. Returns the
+    resting name."""
     party = party_of(store, server, player)
     if party is not None:
         store.append_log(server, party["name"], now, "note", "bot", log_line)
@@ -20,18 +27,19 @@ def leave_the_world(store, server: str, player: str, name: str, now: float, log_
     pool = store.load_pool(server)
     pool.died(name)
     store.save_pool(server, pool)
-    store.mark_dead(server, player)
+    return store.lay_to_rest(server, player, why) or name
 
 
 def fall(store, server: str, player: str, name: str, reason: str, died_round: int | None, now: float) -> str:
     """A graduate died in a fight: the bookkeeping, the profile's `died`, and "The Fall of <name>" in the world
-    bible. Returns the private note for the player."""
-    leave_the_world(store, server, player, name, now, f"✝ {name} fell in battle.")
-    change_profile(store, server, name,
+    bible. Returns the resting name ("Kaito (fallen)"), where the profile and journal now live."""
+    label = leave_the_world(store, server, player, name, now, f"✝ {name} fell in battle.")
+    change_profile(store, server, label,
                    lambda p: p.update(died={"at": now, "reason": reason, "round": died_round}))
     what = reason.strip().rstrip(".") or "a fight"
-    record_fact(store, server, "event", f"The Fall of {name}", f"{name} died in battle: {what}.", "death", now)
-    return FALLEN_NOTE.format(name=name)
+    title = f"The Fall of {name}" if store.load_entry(server, f"The Fall of {name}") is None else f"The Fall of {label}"
+    record_fact(store, server, "event", title, f"{name} died in battle: {what}.", "death", now)
+    return label
 
 
 def lost_a_graduate(store, server: str, player: str) -> bool:

@@ -609,7 +609,7 @@ def test_retire_then_reincarnate(core):
     assert done.edit and done.text == "🕯️ Kaito has retired. Use /reincarnate when you're ready."
     assert core.store.character_of("g", "u1") is None
     assert core.store.load_pool("g").is_free(gift_id)
-    assert core.store.load_profile("g", "Kaito")["retired"] is True
+    assert core.store.load_profile("g", "Kaito (retired)")["retired"] is True
     party = core.store.load_party("g", "Lanterns")
     assert party["members"] == ["u2"] and party["leader"] == "u2"
     assert any(e.text == "🕯️ Kaito retired from adventuring." for e in core.store.read_log("g", "Lanterns"))

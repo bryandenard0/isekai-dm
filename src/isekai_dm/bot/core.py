@@ -44,7 +44,7 @@ from isekai_dm.bot.admin import (
 from isekai_dm.bot.batching import Batcher, batch_lines
 from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry, record_fact
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.death import fall
+from isekai_dm.bot.death import FALLEN_NOTE, fall, rested_name
 from isekai_dm.bot.dm import DM
 from isekai_dm.bot.fights import (
     FIGHT_LOST,
@@ -297,8 +297,8 @@ class BotCore:
         if ch is None:
             fallen = self._last_fallen(server, player)
             if fallen is not None:
-                return [Reply(f"✝ {fallen.name} has fallen. Read their story with /journal {fallen.name}, or begin "
-                              "again with /reincarnate.", ephemeral=True),
+                return [Reply(f"✝ {rested_name(fallen.name)} has fallen. Read their story with /journal {fallen.name}, "
+                              "or begin again with /reincarnate.", ephemeral=True),
                         *_replies(render_status(self.srd, fallen, fallen=True), ephemeral=True, code=True)]
             raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
                            "with /character pregen.")
@@ -883,8 +883,9 @@ class BotCore:
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
         dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead]
         knocked = end_fight(self.store, server, fight)
-        notes = [Reply(fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now), dm=p)
-                 for p, n in dead]
+        rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
+                  for p, n in dead}
+        notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
         learned = []
         for name in fight.fighters.values():
             if any(n == name for _, n in dead):
@@ -905,7 +906,7 @@ class BotCore:
             note += (f" Knocked out, now awake at 1 HP: {', '.join(knocked)}. Write what being knocked out cost "
                      "them (lost gold, an injury, a debt to whoever saved them).")
         if dead:
-            note += " " + self._death_note(server, [n for _, n in dead])
+            note += " " + self._death_note(server, [n for _, n in dead], rested)
         if dead and self.store.load_party(server, fight.party) is None:     # the last ones out: no one to narrate to
             epitaph = f"🕯️ No one of {fight.party} is left. Their names are in the world's history."
             return _replies("\n".join([end, *learned]), channel=fight.thread) + [
@@ -914,12 +915,12 @@ class BotCore:
         self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
         return _replies("\n".join([end, *learned]), channel=fight.thread) + notes
 
-    def _death_note(self, server: str, names: list[str]) -> str:
+    def _death_note(self, server: str, names: list[str], rested: dict[str, str] | None = None) -> str:
         """The aftermath's request for a death: who died, their story threads, and the rule that it stands."""
         who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
         threads = []
         for n in names:
-            p = load_profile(self.store, server, n)
+            p = load_profile(self.store, server, (rested or {}).get(n, n))
             bits = [f"{label}: {p[k]}" for k, label in (("backstory", "old life"), ("goal", "goal"),
                                                          ("unfinished", "unfinished")) if p.get(k)]
             if bits:

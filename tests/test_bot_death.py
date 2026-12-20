@@ -5,7 +5,9 @@ import random
 import pytest
 
 from isekai_dm.bot.fights import _death_lines, resolve_round, start_fight
+from isekai_dm.bot.pregens import build_pregen
 from isekai_dm.bot.profiles import change_profile, load_profile
+from isekai_dm.bot.sessions import here
 from isekai_dm.combat.hp import apply_damage, apply_hit
 from isekai_dm.rules.dice import FixedRng
 from tests.test_bot_core import FIGHT, Clock, _party
@@ -217,11 +219,12 @@ def test_a_death_and_its_aftermath(core):
     assert "u1" not in core.store.load_party("g", "Lanterns")["members"]
     assert any(e.text == "✝ Kaito fell in battle." for e in core.store.read_log("g", "Lanterns"))
     assert gift is None or core.store.load_pool("g").is_free(gift)
-    died = load_profile(core.store, "g", "Kaito")["died"]
+    died = load_profile(core.store, "g", "Kaito (fallen)")["died"]
     assert died["reason"] == "A goblin leaps from the reeds." and died["round"] >= 1
     assert find_entry(core.store, "g", "The Fall of Kaito")["kind"] == "event"
     [note] = [r for r in out if r.dm == "u1" and r.text.startswith("✝")]
-    assert note.text == ("✝ Kaito has died. Their story stays in /journal Kaito. When you're ready, /reincarnate.")
+    assert note.text == ("✝ Kaito has died. Their story stays in /journal Kaito (fallen). When you're ready, "
+                         "/reincarnate.")
     core.clock_.now += 60
     core.tick(["g"])                                       # the aftermath turn
     request = core.dm.client.requests[-1]
@@ -259,7 +262,7 @@ def test_retire_still_works_the_same(core):
     assert text == "🕯️ Kaito has retired. Use /reincarnate when you're ready."
     assert core.store.character_of("g", "u1") is None
     assert any(e.text == "🕯️ Kaito retired from adventuring." for e in core.store.read_log("g", "Lanterns"))
-    assert load_profile(core.store, "g", "Kaito")["retired"] is True
+    assert load_profile(core.store, "g", "Kaito (retired)")["retired"] is True
 
 
 # --- the fallen stay readable (Task 6) ------------------------------------------------------------------------
@@ -279,18 +282,55 @@ def test_journal_of_the_fallen(core):
 def test_status_after_death(core):
     _fallen_kaito(core)
     out = core.command("g", "u1", "status")
-    assert out[0].text == ("✝ Kaito has fallen. Read their story with /journal Kaito, or begin again with "
-                           "/reincarnate.")
+    assert out[0].text == ("✝ Kaito has fallen. Read their story with /journal Kaito (fallen), or begin again "
+                           "with /reincarnate.")
     card = out[1].text
-    assert "✝ Fallen" in card.splitlines()[1] or "✝ Fallen" in card.splitlines()[0] + card.splitlines()[1]
+    assert "STATUS · Kaito (fallen) ✝" in card
     from isekai_dm.present.status import WIDTH
     assert all(len(line) <= WIDTH + 1 for line in card.strip("`\n").splitlines())
 
 
-def test_a_fallen_name_is_not_free_again(core):
-    from isekai_dm.bot import BotError
+def test_a_new_kaito_starts_fresh_and_the_fallen_stays_readable(core):
+    from isekai_dm.bot.pregens import take_pregen
     _fallen_kaito(core)
-    core.command("g", "u3", "pregen", name="Rin")
-    with pytest.raises(BotError, match="Kaito has left the story"):
-        from isekai_dm.bot.pregens import take_pregen
-        take_pregen(core.srd, core.store, "g", "u4", "kaito", random.Random(1))
+    graduate(core.store, "Kaito (fallen)")
+    take_pregen(core.srd, core.store, "g", "u4", "kaito", random.Random(1))
+    assert not load_profile(core.store, "g", "Kaito").get("graduated")
+    [r] = core.command("g", "u2", "journal", name="Kaito (fallen)")
+    assert "✝ Fell in battle" in r.text and "Kaito found the shrine." in r.text
+
+
+def test_a_sibling_claim_on_a_fallen_graduates_name_is_a_newcomer():
+    from isekai_dm.bot.death import fall
+    store = graduate(party(), "Kaito")
+    fall(store, "g", "u1", "Kaito", "A goblin leaps.", 2, 5.0)
+    store.save_character("g", "u5", build_pregen(SRD, "kaito"))      # as an approved sibling claim does
+    p = store.load_party("g", "Lanterns")
+    p["members"].append("u5")
+    store.save_party("g", p)
+    here(store, "g", "u5", 0.0)
+    f = start_fight(SRD, store, "g", "Lanterns", SPEC, random.Random(5), 1.0)
+    assert f.kind == "tutorial" and f.enc.combatants["Kaito"].protected
+
+
+def test_tournament_fighters_are_protected_even_when_graduated():
+    store = graduate(party(), "Kaito")
+    f = start_fight(SRD, store, "g", "Lanterns", SPEC, random.Random(5), 1.0, kind="tournament")
+    assert f.enc.combatants["Kaito"].protected
+
+
+def test_a_newcomer_in_an_adventure_never_dies_round_after_round():
+    """Every damage path the engine takes in play, through whole rounds: Rin at 0 HP among hard-hitting foes."""
+    from isekai_dm.combat.hp import apply_hit
+    store = graduate(party(players=(("u1", "kaito"), ("u2", "rin"))), "Kaito")
+    f = start_fight(SRD, store, "g", "Lanterns", SPEC, random.Random(9), 1.0)
+    rin = f.enc.combatants["Rin"]
+    assert f.kind == "adventure" and rin.protected
+    apply_damage(rin, rin.hp, "slashing")
+    for crit in (False, True):
+        apply_hit(rin, [(4, "piercing")], critical=crit)                  # an attack, a critical
+    apply_damage(rin, rin.max_hp * 3, "fire")                           # a spell big enough to kill outright
+    for _ in range(8):
+        f.plans = {n: [] for n in f.fighters.values()}
+        resolve_round(f, SRD)
+        assert not rin.dead and rin.death_failures == 0 and not f.enc.dying(rin)
