@@ -149,7 +149,7 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
             raise FightError(f"Between 1 and {MAX_PER_MONSTER} of each monster, not {count}.")
         if len(squares) != count:
             raise FightError(f"{count} {m['name']} need {count} squares; the layout gives {len(squares)}.")
-        if _cr(m["challenge_rating"]) > cr_cap(level):
+        if kind == "tutorial" and _cr(m["challenge_rating"]) > cr_cap(level):   # code builds tournament matches
             raise FightError(f"A {m['name']} (CR {m['challenge_rating']}) is too strong for level {level}; "
                              f"the most is CR {cr_cap(level):g}.")
         taken = sum(1 for c in enemies if c.monster_index == m["index"])
