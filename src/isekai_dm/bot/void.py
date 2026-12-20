@@ -44,6 +44,11 @@ def _need(store, server: str, player: str) -> dict:
     return c
 
 
+def _veteran(store, server: str, player: str) -> bool:
+    from isekai_dm.bot.death import lost_a_graduate
+    return lost_a_graduate(store, server, player)
+
+
 def open_void(store, server: str, player: str, now: float) -> dict:
     existing = store.load_creation(server, player)
     if existing is not None:
@@ -57,7 +62,7 @@ def open_void(store, server: str, player: str, now: float) -> dict:
     c = {"player": player, "thread": None, "step": "class", "class": None, "background": None, "species": None,
          "scores": None, "increase": None, "skills": [], "swap": [], "offers": [], "gift": None, "name": None,
          "appearance": None, "answers": [], "draft": None, "redrafted": False, "questions": 0, "asks": [], "draft_tries": 0,
-         "started": now}
+         "started": now, "veteran": _veteran(store, server, player)}
     store.save_creation(server, player, c)
     return c
 
@@ -249,7 +254,7 @@ def finish(srd: Srd, store, server: str, player: str) -> Character:
     draft = c["draft"] or {}
     change_profile(store, server, ch.name, lambda p: p.update(
         backstory=draft.get("backstory", ""), goal=draft.get("goal", ""), unfinished=draft.get("unfinished", ""),
-        appearance=c["appearance"] or ""))
+        appearance=c["appearance"] or "", **({"tips": False} if c.get("veteran") else {})))
     store.delete_creation(server, player)
     return ch
 

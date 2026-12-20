@@ -128,12 +128,15 @@ def gift_offer_text(gift_id: str) -> str:
     return "\n".join(lines)
 
 
+VETERAN = "You've done this before: teaching tips start off. /tips on brings them back."
+
+
 def screen(srd: Srd, c: dict) -> Screen:
     """The goddess's message and buttons for the creation's current step."""
     step = c["step"]
     if step == "class":
         lines = ["✨ Welcome, traveler. You died, and you are not done. Let's choose who you'll be in Aetheris.",
-                 "First, your class: what you're best at.", ""]
+                 *([VETERAN] if c.get("veteran") else []), "First, your class: what you're best at.", ""]
         lines += [f"{name}: {pitch}" for name, pitch in PITCHES.items()]
         lines += ["", "(In a hurry? /reincarnate cancel, then /character pregen gives you a ready-made character.)",
                   "", ASK]

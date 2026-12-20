@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from isekai_dm.bot.bible import record_fact
 from isekai_dm.bot.parties import leave, party_of
-from isekai_dm.bot.profiles import change_profile
+from isekai_dm.bot.profiles import change_profile, load_profile
 
 FALLEN_NOTE = "✝ {name} has died. Their story stays in /journal {name}. When you're ready, /reincarnate."
 
@@ -32,3 +32,8 @@ def fall(store, server: str, player: str, name: str, reason: str, died_round: in
     what = reason.strip().rstrip(".") or "a fight"
     record_fact(store, server, "event", f"The Fall of {name}", f"{name} died in battle: {what}.", "death", now)
     return FALLEN_NOTE.format(name=name)
+
+
+def lost_a_graduate(store, server: str, player: str) -> bool:
+    """The player has had a graduate die or retire on this server: they know the basics, so tips start off."""
+    return any(load_profile(store, server, ch.name).get("graduated") for ch in store.fallen_of(server, player))

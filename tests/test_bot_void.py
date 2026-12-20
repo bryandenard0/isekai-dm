@@ -172,3 +172,48 @@ def test_redraft_once(store, rng):
     set_draft(store, "g", "u1", DRAFT)
     with pytest.raises(BotError, match=PASSED):
         _p(store, rng, "draft", "redraft")
+
+
+# --- beginning again (Plan 10) ---------------------------------------------------------------------------------
+VETERAN = "You've done this before: teaching tips start off. /tips on brings them back."
+
+
+def _lose(store, rng, *, graduated, died=True):
+    """u1 takes Kaito, who then dies (or retires); `graduated` says whether Kaito had left the tutorial."""
+    from isekai_dm.bot.death import fall
+    from isekai_dm.bot.profiles import change_profile
+    from isekai_dm.bot.void import retire
+    take_pregen(SRD, store, "g", "u1", "Kaito", rng)
+    if graduated:
+        change_profile(store, "g", "Kaito", lambda p: p.update(graduated=True))
+    if died:
+        fall(store, "g", "u1", "Kaito", "A goblin leaps.", 3, 5.0)
+    else:
+        retire(store, "g", "u1", "Kaito", 5.0)
+
+
+@pytest.mark.parametrize("died", [True, False])
+def test_after_losing_a_graduate_the_next_character_starts_with_tips_off(store, rng, died):
+    from isekai_dm.bot.void_text import screen
+    _lose(store, rng, graduated=True, died=died)
+    assert VETERAN in screen(SRD, open_void(store, "g", "u1", 10.0)).text
+    cancel(store, "g", "u1")
+    _walk(store, rng)
+    ch = finish(SRD, store, "g", "u1")
+    assert load_profile(store, "g", ch.name)["tips"] is False
+
+
+def test_after_retiring_a_tutorial_character_tips_stay_on(store, rng):
+    from isekai_dm.bot.profiles import tips_on
+    from isekai_dm.bot.void_text import screen
+    _lose(store, rng, graduated=False, died=False)
+    assert VETERAN not in screen(SRD, open_void(store, "g", "u1", 10.0)).text
+    cancel(store, "g", "u1")
+    _walk(store, rng)
+    assert tips_on(load_profile(store, "g", finish(SRD, store, "g", "u1").name))
+
+
+def test_a_pregen_after_losing_a_graduate_starts_with_tips_off(store, rng):
+    _lose(store, rng, graduated=True)
+    take_pregen(SRD, store, "g", "u1", "Mira", rng)
+    assert load_profile(store, "g", "Mira")["tips"] is False

@@ -77,6 +77,11 @@ def take_pregen(srd: Srd, store, server: str, player: str, name: str, rng: Rng) 
     best = max(offers, key=lambda g: RANKS.index(g.rank))
     pool.pick(player, ch.name, best.id)
     ch = replace(ch, gift_id=best.id)
+    from isekai_dm.bot.death import lost_a_graduate
+    from isekai_dm.bot.profiles import set_tips
+    veteran = lost_a_graduate(store, server, player)
     store.save_character(server, player, ch)
     store.save_pool(server, pool)
+    if veteran:
+        set_tips(store, server, ch.name, False)
     return ch, offers
