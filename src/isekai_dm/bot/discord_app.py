@@ -30,6 +30,71 @@ def has_admin_role(member, settings: Settings) -> bool:
     return any(role.name == settings.admin_role for role in getattr(member, "roles", ()))
 
 
+SETUP_CATEGORY = "Isekai"
+SETUP_REASON = "Isekai-DM /admin setup"
+NEEDS_PERMISSIONS = ("I'm missing permissions: give my role Manage Channels and Manage Roles (Server Settings → "
+                     "Roles), then run /admin setup again. You can take them away afterwards.")
+
+
+def can_run_setup(guild, member, settings: Settings) -> bool:
+    """The server owner, anyone with Manage Server, or the admin role: before setup the role may not exist yet."""
+    perms = getattr(member, "guild_permissions", None)
+    return (member.id == guild.owner_id or bool(perms and (perms.manage_guild or perms.administrator))
+            or has_admin_role(member, settings))
+
+
+async def setup_server(guild, member, settings: Settings) -> str:
+    """Create what the bot needs and is missing: the admin role (given to whoever ran setup), an Isekai category,
+    the thread channels (players talk only in their threads), the party finder and a hidden admin channel. Anything
+    already there by name is left as it is, so running it twice changes nothing."""
+    made, kept = [], []
+    try:
+        role = discord.utils.get(guild.roles, name=settings.admin_role)
+        if role is None:
+            role = await guild.create_role(name=settings.admin_role, reason=SETUP_REASON)
+            made.append(f"role {role.name}")
+        else:
+            kept.append(f"role {role.name}")
+        if role not in member.roles:
+            await member.add_roles(role, reason=SETUP_REASON)
+        threads_only = {guild.default_role: discord.PermissionOverwrite(send_messages=False,
+                                                                        send_messages_in_threads=True),
+                        guild.me: discord.PermissionOverwrite(send_messages=True, send_messages_in_threads=True,
+                                                              create_public_threads=True,
+                                                              create_private_threads=True)}
+        hidden = {guild.default_role: discord.PermissionOverwrite(view_channel=False),
+                  role: discord.PermissionOverwrite(view_channel=True, send_messages=True),
+                  guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
+        wanted = [(settings.adventures_channel, "Party threads: sessions are played here, one thread per party.",
+                   threads_only)]
+        if settings.void_channel and settings.void_channel != settings.adventures_channel:
+            wanted.append((settings.void_channel, "The White Void: each new character is made in a private thread.",
+                           threads_only))
+        finder = "Looking for a party? Post here. Leaders invite with /party invite; start your own with /party create."
+        wanted += [(settings.party_finder_channel, finder, {}),
+                   (settings.admin_channel, "Sibling claims and admin tools. Admins only.", hidden)]
+        category = None
+        for name, topic, overwrites in wanted:
+            if discord.utils.get(guild.text_channels, name=name) is not None:
+                kept.append(f"#{name}")
+                continue
+            if category is None:
+                category = (discord.utils.get(guild.categories, name=SETUP_CATEGORY)
+                            or await guild.create_category(SETUP_CATEGORY, reason=SETUP_REASON))
+            await guild.create_text_channel(name, category=category, topic=topic, overwrites=overwrites,
+                                            reason=SETUP_REASON)
+            made.append(f"#{name}")
+    except discord.Forbidden:
+        return NEEDS_PERMISSIONS
+    lines = []
+    if made:
+        lines.append("Created: " + ", ".join(made) + (f" (in the {SETUP_CATEGORY} category)." if category else "."))
+    if kept:
+        lines.append("Already there: " + ", ".join(kept) + ".")
+    lines.append(f"You have the {settings.admin_role} role.")
+    return "\n".join(lines)
+
+
 STYLES = {"success": discord.ButtonStyle.success, "danger": discord.ButtonStyle.danger,
           "secondary": discord.ButtonStyle.secondary}
 
@@ -355,6 +420,16 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     @admin.command(name="claims", description="Open sibling claims, with their buttons")
     async def admin_claims(interaction: discord.Interaction) -> None:
         await run(interaction, "admin_claims")
+
+    @admin.command(name="setup", description="Create the channels and admin role this bot needs (server owner)")
+    async def admin_setup(interaction: discord.Interaction) -> None:
+        if not can_run_setup(interaction.guild, interaction.user, bot.settings):
+            await interaction.response.send_message("Only the server owner, or someone with Manage Server, can "
+                                                    "run setup.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.followup.send(await setup_server(interaction.guild, interaction.user, bot.settings),
+                                        ephemeral=True)
 
     @admin.command(name="spend", description="This month's AI and image spend against the caps")
     async def admin_spend(interaction: discord.Interaction) -> None:
