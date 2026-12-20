@@ -34,6 +34,8 @@ start() {
 }
 
 echo "Starting $TAG (previous: ${PREVIOUS:-none})"
+# compose.prod.yml requires IMAGE, so every compose call below needs it (ps and logs too, not only up).
+export IMAGE="$ECR_REPO:$TAG"
 start "$TAG"
 for _ in $(seq 1 36); do              # up to 3 minutes
   sleep 5

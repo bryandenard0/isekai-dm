@@ -44,6 +44,16 @@ def test_deploy_waits_for_health_and_rolls_back():
     assert "> /srv/isekai/current_tag" in d
 
 
+def test_every_compose_call_in_the_deploy_has_the_image():
+    # compose.prod.yml requires IMAGE (${IMAGE:?}); a call without it fails, and the first real deploy read that
+    # failure as "still starting" until it gave up on a healthy bot.
+    lines = text("deploy.sh").splitlines()
+    exported = next((i for i, line in enumerate(lines) if line.startswith('export IMAGE="$ECR_REPO:')), None)
+    for i, line in enumerate(lines):
+        if '"${COMPOSE[@]}"' in line and "IMAGE=" not in line:
+            assert exported is not None and exported < i, f"line {i + 1} runs compose without IMAGE: {line.strip()}"
+
+
 def test_the_backup_runs_nightly_through_the_bot_image():
     assert "OnCalendar=*-*-* 04:00:00 UTC" in text("isekai-backup.timer")
     assert "ExecStart=/srv/isekai/deploy/backup.sh" in text("isekai-backup.service")
