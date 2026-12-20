@@ -176,3 +176,28 @@ def test_an_old_fight_loads_as_a_tutorial():
     doc = f.to_doc()
     del doc["kind"]
     assert Fight.from_doc(doc).kind == "tutorial"
+
+
+def test_do_help_on_a_downed_ally_stabilizes_and_on_a_foe_still_helps():
+    from isekai_dm.bot.fights import _step
+    from isekai_dm.combat.hp import apply_damage
+    from isekai_dm.rules.dice import FixedRng
+    _store, f = fight()
+    enc = f.enc
+    enc.board.positions["Mira"], enc.board.positions["Kaito"] = enc.board.square("B4"), enc.board.square("A4")
+    while enc.current != "Mira":
+        enc.end_turn()
+    enc.start_turn()
+    kaito = enc.combatants["Kaito"]
+    kaito.protected = False                           # a graduate, dying
+    apply_damage(kaito, kaito.hp, "slashing")
+    enc.rng = FixedRng([18])
+    lines = _step(f, SRD, enc.combatants["Mira"], {"kind": "help", "target": "Kaito"})
+    assert kaito.stable and lines[0].startswith("🩹 Mira tends Kaito: Medicine")
+    enc.end_turn()
+    while enc.current != "Mira":
+        enc.end_turn()
+    enc.start_turn()
+    enc.board.positions["goblin-warrior-1"] = enc.board.square("C4")
+    lines = _step(f, SRD, enc.combatants["Mira"], {"kind": "help", "target": "goblin-warrior-1"})
+    assert lines == ["🤝 Mira helps against Goblin Warrior 1."]

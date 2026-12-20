@@ -346,6 +346,23 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         self.use("action")
         self.turns[self.current].dodging = True
 
+    def stabilize_ally(self, target_id: str) -> tuple[CheckResult, str]:
+        """The Help action on a creature at 0 HP within 5 feet: DC 10 Wisdom (Medicine) makes it stable."""
+        me, t = self.actor, self._get(target_id)
+        if t.dead:
+            raise ActionError(f"{t.name} is dead; there's no one to stabilize.")
+        if t.hp > 0:
+            raise ActionError(f"{t.name} is still standing. Helping an ally works on someone at 0 HP; to help an "
+                              "attack, Help against an enemy.")
+        if t.stable:
+            raise ActionError(f"{t.name} is already stable.")
+        if me.character is None:
+            raise ActionError(f"{me.name} can't tend the wounded.")
+        if self.board is not None and self.board.distance_between(me.id, t.id) > 5:
+            raise ActionError(f"{t.name} is too far away: you need to be within 5 feet.")
+        self.use("action")
+        return self.medicine_check(me, t)
+
     def help_attack(self, target_id: str) -> None:
         """Help (assist an attack): an enemy within 5 feet of the helper."""
         self._require_within(self.actor, self._get(target_id), 5, "Help")
@@ -704,6 +721,14 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             marked = self._get(targets[0])
             if marked.dead or marked.hp == 0:
                 raise SpellError(f"{marked.name} is already down; mark another creature.")
+        if p.index == "spare-the-dying":
+            if len(targets) != 1:
+                raise SpellError("Spare the Dying touches one creature; name exactly one.")
+            patient = self._get(targets[0])
+            if patient.dead:
+                raise SpellError(f"{patient.name} is dead; Spare the Dying can't help.")
+            if patient.hp > 0:
+                raise SpellError(f"{patient.name} isn't at 0 hit points.")
         if p.casting == "long":
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):
@@ -812,6 +837,10 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
             seeking="seeking" in mm_keys, transmute=mm.get("transmuted") if "transmuted" in mm_keys else None)
         notes += spell_notes
+        if p.index == "spare-the-dying":
+            from isekai_dm.combat.hp import stabilize
+            stabilize(resolved[0])
+            notes.append(f"{resolved[0].name} is stable.")
         if self.board is not None:  # Repelling Blast pushes for real on a board
             outcomes = [replace(o, notes=tuple(self.push(o.target_id, caster.id, 10)
                                                if n.endswith(" is pushed 10 feet away.") else n for n in o.notes))

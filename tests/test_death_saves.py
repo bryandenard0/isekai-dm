@@ -57,7 +57,7 @@ def test_massive_damage_kills(srd, kaito):
 # --- the time of death ---------------------------------------------------------------------------------
 def _fight(srd, *chars):
     cs = [from_character(srd, ch) for ch in chars] + [from_monster(srd, "goblin-warrior", combatant_id="goblin-1")]
-    rolls = [20 - i for i in range(len(cs))]        # characters first in initiative
+    rolls = [20 - 5 * i for i in range(len(cs))]    # characters first in initiative, in the order given
     return Encounter(cs, FixedRng(rolls)), cs
 
 
@@ -121,7 +121,7 @@ def test_finish_dying_is_the_same_for_the_same_seed(srd, kaito):
 
 
 def test_a_tender_with_spare_the_dying_stabilizes_at_once(srd, kaito, sora):
-    sora = replace(sora, cantrips=("Sacred Flame", "Spare the Dying"))
+    sora = replace(sora, cantrips=("sacred-flame", "spare-the-dying"))
     enc, (k, _s, _g) = _fight(srd, kaito, sora)
     _down(k)
     enc.rng = FixedRng([5])                          # one failed save, then Sora casts Spare the Dying
@@ -137,3 +137,73 @@ def test_a_tender_without_it_makes_the_medicine_check(srd, kaito, mira):
     notes = enc.finish_dying(tender_id="Mira")
     assert k.stable and not k.dead
     assert "Mira tends Kaito: Medicine 10 against DC 10, a success. Kaito is stable." in notes
+
+
+# --- saving a dying ally (Task 2) --------------------------------------------------------------------
+from isekai_dm.combat.board import Board
+
+
+def _boarded(srd, *chars, squares=("A1", "A2", "A3")):
+    """Characters on a board in initiative order (the first acts first), and a goblin far away."""
+    enc, cs = _fight(srd, *chars)
+    board = Board(8, 8)
+    for c, sq in zip(cs, (*squares[:len(chars)], "H8"), strict=True):
+        board.positions[c.id] = board.square(sq)
+    enc.board = board
+    enc.start_turn()
+    return enc, cs
+
+
+def test_help_with_medicine_stabilizes_a_dying_ally(srd, sora, kaito):
+    enc, (_s, k, _g) = _boarded(srd, sora, kaito)
+    _down(k)
+    enc.rng = FixedRng([5])                          # 5 + Wis 3 + proficiency 2 = 10: Sora is proficient
+    result, note = enc.stabilize_ally("Kaito")
+    assert result.total == 10 and k.stable
+    assert note == "Sora tends Kaito: Medicine 10 against DC 10, a success. Kaito is stable."
+    assert not enc.turns["Sora"].action
+
+
+def test_a_low_medicine_check_uses_the_action_and_changes_nothing(srd, mira, kaito):
+    enc, (_m, k, _g) = _boarded(srd, mira, kaito)
+    _down(k)
+    enc.rng = FixedRng([3])
+    _result, note = enc.stabilize_ally("Kaito")
+    assert not k.stable and note.endswith("not enough.") and not enc.turns["Mira"].action
+
+
+def test_help_on_an_ally_is_refused_with_a_reason(srd, mira, kaito):
+    enc, (_m, k, _g) = _boarded(srd, mira, kaito, squares=("A1", "A5"))
+    _down(k)
+    with pytest.raises(ActionError, match="Kaito is too far away: you need to be within 5 feet."):
+        enc.stabilize_ally("Kaito")
+    enc2, (_m2, k2, _g2) = _boarded(srd, mira, kaito)
+    with pytest.raises(ActionError, match="Kaito is still standing"):
+        enc2.stabilize_ally("Kaito")
+    apply_damage(k2, k2.hp + k2.max_hp, "slashing")
+    with pytest.raises(ActionError, match="Kaito is dead"):
+        enc2.stabilize_ally("Kaito")
+    assert enc2.turns["Mira"].action                   # a refusal spends nothing
+
+
+def test_spare_the_dying_stabilizes_at_15_feet_and_not_at_20(srd, sora, kaito):
+    sora = replace(sora, cantrips=("sacred-flame", "spare-the-dying"))
+    enc, (_s, k, _g) = _boarded(srd, sora, kaito, squares=("A1", "A4"))
+    _down(k)
+    r = enc.cast(srd, "Spare the Dying", targets=["Kaito"])
+    assert k.stable and "Kaito is stable." in r.notes
+    enc2, (_s2, k2, _g2) = _boarded(srd, sora, kaito, squares=("A1", "A5"))
+    _down(k2)
+    with pytest.raises(ValueError, match="out of Spare the Dying's range"):
+        enc2.cast(srd, "Spare the Dying", targets=["Kaito"])
+    enc3, (_s3, _k3, _g3) = _boarded(srd, sora, kaito, squares=("A1", "A2"))
+    with pytest.raises(ValueError, match="Kaito isn't at 0 hit points"):
+        enc3.cast(srd, "Spare the Dying", targets=["Kaito"])
+
+
+def test_healing_wakes_the_dying_and_clears_their_saves(srd, kaito):
+    from isekai_dm.combat.hp import heal
+    k = _down(from_character(srd, kaito))
+    death_save(k, FixedRng([4]))
+    heal(k, 3)
+    assert k.conscious and k.death_failures == 0 and k.death_successes == 0

@@ -483,6 +483,9 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
         found = "and finds them" if r.success else "but finds no one"
         return [*r.notes, f"🔎 {me.name} searches for {names[s['target']]} (Perception {r.total}) {found}."]
     if k == "help":
+        if enc.combatants[s["target"]].side == me.side:      # a dying ally: the Help action with Medicine
+            _result, note = enc.stabilize_ally(s["target"])
+            return [f"🩹 {note}"]
         enc.help_attack(s["target"])
         return [f"🤝 {me.name} helps against {names[s['target']]}."]
     raise ActionError(f"{k} isn't an action.")
