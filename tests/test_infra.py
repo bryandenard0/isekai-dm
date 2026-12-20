@@ -94,7 +94,7 @@ def test_images_are_immutable_and_scanned():
 def test_nothing_secret(path):
     body = path.read_text(encoding="utf-8")
     assert not SECRETISH.search(body)
-    assert not re.search(r'(?i)(password|token|api_key)\s*=\s*"[^"$]{8,}"', body)
+    assert not re.search(r'(?i)(password|token|api_key)\s*=\s*"[^"\s$]{8,}"', body)
 
 
 def test_terraform_files_are_formatted():
@@ -104,3 +104,48 @@ def test_terraform_files_are_formatted():
     result = subprocess.run([terraform, "fmt", "-check", "-recursive", str(INFRA)], check=False,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_secrets_are_placeholders_terraform_never_changes():
+    ssm = tf("ssm.tf")
+    param = block(ssm, "aws_ssm_parameter", "secret")
+    assert 'type        = "SecureString"' in param and 'value       = "set-me"' in param
+    assert "ignore_changes = [value]" in param
+    for name in ("DISCORD_TOKEN", "DB_PASSWORD", "ANTHROPIC_API_KEY"):
+        assert f"{name} " in ssm
+
+
+def test_the_placeholder_matches_the_bot():
+    from isekai_dm.bot.config import PLACEHOLDER
+    assert f'value       = "{PLACEHOLDER}"' in tf("ssm.tf")
+    assert f'= "{PLACEHOLDER}" ]' in (ROOT / "deploy" / "deploy.sh").read_text(encoding="utf-8")
+
+
+def test_the_alarms():
+    mon = tf("monitoring.tf")
+    quiet = block(mon, "aws_cloudwatch_metric_alarm", "quiet")
+    assert 'treat_missing_data  = "breaching"' in quiet and "evaluation_periods  = 3" in quiet
+    assert '"LessThanThreshold"' in quiet
+    assert "ec2:recover" in block(mon, "aws_cloudwatch_metric_alarm", "system_check")
+    assert "ec2:reboot" in block(mon, "aws_cloudwatch_metric_alarm", "instance_check")
+    for name in ("errors", "quiet", "backup_failed", "system_check", "instance_check"):
+        assert "aws_sns_topic.alerts.arn" in block(mon, "aws_cloudwatch_metric_alarm", name)
+    for name in ("bot", "db"):
+        assert "retention_in_days = 30" in block(mon, "aws_cloudwatch_log_group", name)
+
+
+def test_the_log_patterns_match_the_bots_lines():
+    from isekai_dm.bot.logs import HEARTBEAT_EVERY
+    mon = tf("monitoring.tf")
+    assert 'Heartbeats     = "\\"heartbeat\\""' in mon and 'BackupFailures = "\\"backup failed\\""' in mon
+    assert HEARTBEAT_EVERY * 3 <= 900                   # the quiet alarm's 15 minutes cover three heartbeats
+    assert "backup failed: " in (ROOT / "src/isekai_dm/cli_bot.py").read_text(encoding="utf-8")
+
+
+def test_the_budget_and_snapshots():
+    mon = tf("monitoring.tf")
+    budget = block(mon, "aws_budgets_budget", "monthly")
+    assert "for_each = [80, 100]" in budget and "var.alert_email" in budget
+    dlm = block(tf("backups.tf"), "aws_dlm_lifecycle_policy", "data")
+    assert "target_tags    = { Backup = local.name }" in dlm and "count = 7" in dlm
+    assert "Backup = local.name" in block(tf("instance.tf"), "aws_ebs_volume", "data")

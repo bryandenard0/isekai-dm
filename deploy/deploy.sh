@@ -15,6 +15,10 @@ install -d -m 700 /srv/isekai/secrets
 umask 077
 aws ssm get-parameter --region "$AWS_REGION" --name "$SSM_PREFIX/DB_PASSWORD" --with-decryption \
   --query Parameter.Value --output text > /srv/isekai/secrets/db_password.new
+if [ "$(cat /srv/isekai/secrets/db_password.new)" = "set-me" ]; then
+  echo "DB_PASSWORD is still Terraform's placeholder: put the real one first (see the runbook)." >&2
+  exit 1
+fi
 chown 999:999 /srv/isekai/secrets/db_password.new
 chmod 400 /srv/isekai/secrets/db_password.new
 mv /srv/isekai/secrets/db_password.new /srv/isekai/secrets/db_password

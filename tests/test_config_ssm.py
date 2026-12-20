@@ -28,7 +28,8 @@ def test_ssm_values_pages_and_decrypts():
 
 
 def test_environment_beats_ssm_beats_dotenv():
-    fake = FakeSsm([{"ADVENTURES_CHANNEL": "from-ssm", "ADMIN_ROLE": "ssm-admins", "LOG_LEVEL": "debug"}])
+    fake = FakeSsm([{"ADVENTURES_CHANNEL": "from-ssm", "ADMIN_ROLE": "ssm-admins", "LOG_LEVEL": "debug",
+                     "DB_PASSWORD": "pw"}])
     s = load_settings(env={"SSM_PREFIX": PREFIX, "ADVENTURES_CHANNEL": "from-env", "ADMIN_ROLE": ""},
                       dotenv={"ADMIN_ROLE": "dotenv-admins", "ADMIN_CHANNEL": "dotenv-desk"},
                       ssm_client=lambda: fake)
@@ -71,3 +72,15 @@ def test_a_boto_style_error_reports_its_code():
             self.response = {"Error": {"Code": "ParameterNotFound", "Message": "secret stuff"}}
     with pytest.raises(SettingsError, match="ParameterNotFound$"):
         load_settings(env={"SSM_PREFIX": PREFIX}, dotenv={}, ssm_client=lambda: FakeSsm([], error=ClientError()))
+
+
+def test_terraforms_placeholder_counts_as_not_set():
+    fake = FakeSsm([{"DISCORD_TOKEN": "set-me", "ANTHROPIC_API_KEY": "set-me", "DB_PASSWORD": "pw"}])
+    s = load_settings(env={"SSM_PREFIX": PREFIX}, dotenv={}, ssm_client=lambda: fake)
+    assert s.discord_token == "" and s.anthropic_api_key == ""
+
+
+def test_on_aws_there_is_no_quiet_sqlite_fallback():
+    fake = FakeSsm([{"DISCORD_TOKEN": "tok", "DB_PASSWORD": "set-me"}])
+    with pytest.raises(SettingsError, match="put DB_PASSWORD under /isekai-dm/prod"):
+        load_settings(env={"SSM_PREFIX": PREFIX}, dotenv={}, ssm_client=lambda: fake)

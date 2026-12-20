@@ -89,6 +89,9 @@ def load_dotenv(path: str = ".env") -> dict[str, str]:
     return out
 
 
+PLACEHOLDER = "set-me"         # what Terraform creates each secret with; never a real value
+
+
 def ssm_values(prefix: str, client) -> dict[str, str]:
     """Every parameter directly under `prefix`, decrypted, keyed by the last part of its name."""
     out: dict[str, str] = {}
@@ -118,11 +121,14 @@ def load_settings(env: Mapping[str, str] | None = None, dotenv: Mapping[str, str
     prefix = (env.get("SSM_PREFIX") or merged.get("SSM_PREFIX") or "").strip()
     if prefix:
         try:
-            merged.update({k: v for k, v in ssm_values(prefix, ssm_client()).items() if v.strip()})
+            merged.update({k: v for k, v in ssm_values(prefix, ssm_client()).items()
+                           if v.strip() and v.strip() != PLACEHOLDER})
         except Exception as e:  # noqa: BLE001 -- boto3's errors, a missing extra, no credentials: all fatal here
             code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code") or type(e).__name__
             raise SettingsError(f"Couldn't read settings from SSM under {prefix}: {code}") from None
     merged.update({k: v for k, v in env.items() if v.strip()})
     if not merged.get("DATABASE_URL") and merged.get("DB_PASSWORD"):
         merged["DATABASE_URL"] = f"postgresql://isekai:{quote(merged['DB_PASSWORD'], safe='')}@db:5432/isekai"
+    if prefix and not merged.get("DATABASE_URL"):
+        raise SettingsError(f"On AWS the database is Postgres: put DB_PASSWORD under {prefix} (see the runbook).")
     return Settings.from_env(merged)

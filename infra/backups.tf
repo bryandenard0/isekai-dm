@@ -50,6 +50,49 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups" {
   }
 }
 
+# The second layer: a snapshot of the database disk every day, kept a week.
+data "aws_iam_policy_document" "dlm_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["dlm.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "dlm" {
+  name               = "${local.name}-snapshots"
+  assume_role_policy = data.aws_iam_policy_document.dlm_trust.json
+}
+
+resource "aws_iam_role_policy_attachment" "dlm" {
+  role       = aws_iam_role.dlm.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
+}
+
+resource "aws_dlm_lifecycle_policy" "data" {
+  description        = "Daily snapshots of the isekai-dm database disk"
+  execution_role_arn = aws_iam_role.dlm.arn
+  state              = "ENABLED"
+  policy_details {
+    resource_types = ["VOLUME"]
+    target_tags    = { Backup = local.name }
+    schedule {
+      name      = "daily"
+      copy_tags = true
+      create_rule {
+        interval      = 24
+        interval_unit = "HOURS"
+        times         = ["03:00"]
+      }
+      retain_rule {
+        count = 7
+      }
+    }
+  }
+}
+
 data "aws_iam_policy_document" "backups_tls_only" {
   statement {
     sid       = "TlsOnly"
