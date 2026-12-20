@@ -681,23 +681,38 @@ class FightClient:
         return self.dm.pop(0)
 
 
-def fight_dry_run(seed: int = DM_SEED) -> None:
-    """A fight: the DM sets the board, the players plan in words and commands, and the engine plays it out."""
+def fight_dry_run(seed: int = DM_SEED, boards: str | None = None) -> None:
+    """A fight: the DM sets the board, the players plan in words and commands, and the engine plays it out.
+    `boards`: a folder to save every board image the fight posts."""
     from isekai_dm.bot.fights import load_fight
     clock = DemoClock()
     clock.now = DM_START
     client = FightClient()
     core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=client)
     who = {"u1": "Kaito", "u2": "Mira"}
+    saved: list[str] = []
+    pressed: dict[str, str] = {}
 
-    def show(replies: list[Reply]) -> None:
+    def save(r: Reply, player: str | None) -> str:
+        from pathlib import Path
+        folder = Path(boards)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{len(saved) + 1:02d}-{who[player].lower() if player else 'board'}.png"
+        path.write_bytes(r.image)
+        saved.append(str(path))
+        return str(path)
+
+    def show(replies: list[Reply], player: str | None = None) -> None:
         for r in replies:
+            for b in r.buttons:
+                pressed[b.label] = b.custom_id
             head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
                     else "   [#Lanterns thread] " if r.channel else "   ")
             lines = r.text.split("\n") if r.text else []
             if r.image:
-                whose = f"{who[r.dm]}'s own board" if r.dm else "the board"
-                lines.append(f"🖼️ [{whose}, as an image]")
+                viewer = r.dm or (player if r.ephemeral else None)
+                whose = f"{who[viewer]}'s own board" if viewer else "the board"
+                lines.append(f"🖼️ [{whose}, as an image]" + (f" saved to {save(r, viewer)}" if boards else ""))
             for i, line in enumerate(lines):
                 print(f"{head if i == 0 else '   '}{line}")
             if r.buttons:
@@ -707,7 +722,11 @@ def fight_dry_run(seed: int = DM_SEED) -> None:
 
     def cmd(player: str, command: str, label: str, **args) -> None:
         print(f"{who[player]}: /{label}")
-        show(core.command(SERVER, player, command, **args))
+        show(core.command(SERVER, player, command, **args), player)
+
+    def press(player: str, label: str) -> None:
+        print(f"{who[player]} presses [{label}]")
+        show(core.button(SERVER, player, pressed[label]), player)
 
     def say(player: str, text: str) -> None:
         clock.now += 2
@@ -753,6 +772,8 @@ def fight_dry_run(seed: int = DM_SEED) -> None:
     print("=== Round 1: plans in words and by command ===")
     say("u1", "I run into the incense smoke at A8 and hide there.")
     wait(1)
+    cmd("u1", "board", "board")
+    press("u1", "Move anyway")
     cmd("u2", "attack", "attack Goblin Warrior 1", target="Goblin Warrior 1")
     wait(1)
     print()

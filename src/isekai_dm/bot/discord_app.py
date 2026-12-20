@@ -3,6 +3,7 @@ back out as messages. Every decision stays in BotCore."""
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 
 import discord
@@ -43,14 +44,20 @@ def make_view(buttons) -> discord.ui.View | None:
     return view
 
 
+def attach(r: Reply) -> dict:
+    """The board image as a file attachment (a fresh discord.File each send: one can only be sent once)."""
+    return {"file": discord.File(io.BytesIO(r.image), filename=r.image_name)} if r.image else {}
+
+
 async def send_replies(interaction, replies: list[Reply]) -> None:
     """The first reply answers the slash command; the rest follow up."""
     for r in replies:
         extra = {"view": make_view(r.buttons)} if r.buttons else {}
+        extra |= attach(r)
         if not interaction.response.is_done():
-            await interaction.response.send_message(r.text, ephemeral=r.ephemeral, **extra)
+            await interaction.response.send_message(r.text or None, ephemeral=r.ephemeral, **extra)
         else:
-            await interaction.followup.send(r.text, ephemeral=r.ephemeral, **extra)
+            await interaction.followup.send(r.text or None, ephemeral=r.ephemeral, **extra)
 
 
 async def post_replies(client, replies: list[Reply]) -> None:
@@ -58,15 +65,13 @@ async def post_replies(client, replies: list[Reply]) -> None:
     boards to hidden fighters."""
     for r in replies:
         if r.dm:
-            await send_dm(client, r.dm, r.text)
+            await send_dm(client, r.dm, r)
             continue
         channel = client.get_channel(int(r.channel))
         if channel is None:
             channel = await client.fetch_channel(int(r.channel))
-        if r.buttons:
-            await channel.send(r.text, view=make_view(r.buttons))
-        else:
-            await channel.send(r.text)
+        extra = {"view": make_view(r.buttons)} if r.buttons else {}
+        await channel.send(r.text or None, **extra, **attach(r))
         if r.archive:
             await channel.edit(archived=True)
 
@@ -99,9 +104,12 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
         core.request_posted(str(guild.id), r.buttons[0].custom_id.split(":")[3], str(message.id))
 
 
-async def send_dm(client, player: str, text: str) -> None:
+async def send_dm(client, player: str, reply: Reply | str) -> None:
     user = client.get_user(int(player)) or await client.fetch_user(int(player))
-    await user.send(text)
+    if isinstance(reply, str):
+        await user.send(reply)
+    else:
+        await user.send(reply.text or None, **attach(reply))
 
 
 async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
@@ -109,7 +117,7 @@ async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> Non
     answer = []
     for r in replies:
         if r.dm:
-            await send_dm(interaction.client, r.dm, r.text)
+            await send_dm(interaction.client, r.dm, r)
         elif r.admin:
             await post_admin(core, interaction.guild, r)
         elif r.edit:
@@ -315,8 +323,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await run(interaction, "do", action=action.value, target=target)
 
     @app_commands.command(name="board", description="In a fight: the board as you see it (only you)")
-    async def board(interaction: discord.Interaction) -> None:
-        await run(interaction, "board")
+    @app_commands.describe(view="text: the board as a text grid, for screen readers and slow connections")
+    @app_commands.choices(view=[app_commands.Choice(name="text", value="text")])
+    async def board(interaction: discord.Interaction, view: app_commands.Choice[str] | None = None) -> None:
+        await run(interaction, "board", view=view.value if view else None)
 
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:

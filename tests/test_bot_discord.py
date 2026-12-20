@@ -1,6 +1,7 @@
 """The discord.py adapter, with fakes: no network, no token."""
 import asyncio
 import random
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -29,9 +30,10 @@ class FakeResponse:
     def is_done(self):
         return self._done
 
-    async def send_message(self, content, ephemeral=False):
+    async def send_message(self, content, ephemeral=False, view=None, file=None):
         self._done = True
         self.sent.append(("response", content, ephemeral))
+        self.files = getattr(self, "files", []) + [file]
 
     async def edit_message(self, content=None, view=None):
         self._done = True
@@ -42,7 +44,7 @@ class FakeFollowup:
     def __init__(self, sent):
         self.sent = sent
 
-    async def send(self, content, ephemeral=False):
+    async def send(self, content, ephemeral=False, view=None, file=None):
         self.sent.append(("followup", content, ephemeral))
 
 
@@ -59,9 +61,10 @@ class FakeChannel:
         self.id, self.name, self.sent, self.threads, self.messages = cid, name, [], [], {}
         self.users, self.archived, self.views = [], False, []
 
-    async def send(self, content, view=None):
+    async def send(self, content, view=None, file=None):
         self.sent.append(content)
         self.views.append(view)
+        self.files = getattr(self, "files", []) + [file]
         msg = FakeMessage(500 + len(self.messages), content, view)
         self.messages[msg.id] = msg
         return msg
@@ -87,8 +90,9 @@ class FakeUser:
     def __init__(self, uid):
         self.id, self.dms = uid, []
 
-    async def send(self, content):
+    async def send(self, content, file=None):
         self.dms.append(content)
+        self.files = getattr(self, "files", []) + [file]
 
 
 class FakeClient:
@@ -368,8 +372,8 @@ def test_private_boards_go_by_dm_and_thread_only_replies_still_answer():
     client = FakeClient()
     dms = []
 
-    async def fake_dm(c, player, text):
-        dms.append((player, text))
+    async def fake_dm(c, player, reply):
+        dms.append((player, reply.text))
     import isekai_dm.bot.discord_app as app
     real, app.send_dm = app.send_dm, fake_dm
     try:
@@ -388,3 +392,34 @@ def test_archive_after_posting():
     client = SimpleNamespace(get_channel=lambda cid: {9: t9}.get(cid))
     asyncio.run(post_replies(client, [Reply("The White Void fades.", channel="9", archive=True)]))
     assert t9.sent == ["The White Void fades."] and t9.archived
+
+
+
+PNG = b"\x89PNG\r\n\x1a\nfake"
+
+
+def test_a_board_image_goes_as_a_file_in_a_thread_privately_and_by_dm():
+    thread = FakeChannel(42)
+    client = FakeClient(channels=[thread])
+    asyncio.run(post_replies(client, [Reply("Round 2.", channel="42", image=PNG),
+                                      Reply("", dm="9", image=PNG)]))
+    [f] = thread.files
+    assert thread.sent == ["Round 2."] and f.filename == "board.png" and f.fp.read() == PNG
+    user = client.get_user(9)
+    assert user.dms == [None] and user.files[0].fp.read() == PNG
+    press = interaction()
+    asyncio.run(send_replies(press, [Reply("", ephemeral=True, image=PNG)]))
+    assert press.sent == [("response", None, True)] and press.response.files[0].fp.read() == PNG
+
+
+def test_board_has_a_text_choice(core):
+    bot = IsekaiBot(core, Settings())
+    board = next(c for c in bot.tree.get_commands() if c.name == "board")
+    [param] = board.parameters
+    assert param.name == "view" and [c.value for c in param.choices] == ["text"] and not param.required
+
+
+def test_core_button_template_matches_the_warning_buttons():
+    t = CoreButton.__discord_ui_compiled_template__
+    m = re.fullmatch(t, "isekai:fight:123:The Lanterns:disengage:456:2:a1b2c3")
+    assert m and m["kind"] == "fight"

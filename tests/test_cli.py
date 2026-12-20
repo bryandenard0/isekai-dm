@@ -1,3 +1,5 @@
+import pytest
+
 from isekai_dm.cli import main
 
 
@@ -259,6 +261,8 @@ def test_fight_dry_run_is_reproducible(capsys):
     steps = ["⚔️ A fight! Two goblins burst from behind the broken altar of the shrine.", "Initiative:",
              "[Need more time (+2 min)]", "Kaito in #Lanterns thread: I run into the incense smoke at A8 and hide there.",
              "📝 Kaito: move to A8, then hide.", "⚠️ Moving out of Goblin Warrior 1's reach provokes an opportunity",
+             "[Move anyway] · [Disengage first]", "Kaito: /board", "🖼️ [Kaito's own board, as an image]",
+             "(only the player sees this)", "Kaito presses [Move anyway]", "👍 Kaito moves anyway.",
              "Mira: /attack Goblin Warrior 1", "📝 Mira: attack Goblin Warrior 1 with the Katana.",
              "⚔️ Goblin Warrior 1 attacks Kaito with Scimitar.", "🫥 Kaito hides (Stealth 25).",
              "Steel scrapes on stone", "[only Kaito sees this, by direct message] 🖼️ [Kaito's own board, as an image]",
@@ -270,3 +274,16 @@ def test_fight_dry_run_is_reproducible(capsys):
         found = out.find(step, at)
         assert found >= 0, step
         at = found + 1
+
+
+
+def test_fight_dry_run_saves_its_boards(tmp_path, capsys):
+    pytest.importorskip("PIL")
+    first, second = tmp_path / "a", tmp_path / "b"
+    assert main(["bot", "--dry-run", "fight", "--boards", str(first)]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "fight", "--boards", str(second)])
+    names = sorted(f.name for f in first.iterdir())
+    assert names[:2] == ["01-board.png", "02-kaito.png"] and len(names) >= 4
+    assert all((first / n).read_bytes() == (second / n).read_bytes() for n in names)   # reproducible
+    assert f"saved to {first / '02-kaito.png'}" in out
