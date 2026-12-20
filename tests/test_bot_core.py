@@ -968,3 +968,54 @@ def test_board_text_and_outside_a_fight(core):
     _party(core)
     [r] = core.command("g", "u1", "board")
     assert r.text == "You're not in a fight." and r.ephemeral
+
+
+def _next_to_goblin(core):
+    from isekai_dm.bot.fights import load_fight, save_fight
+    _fight(core)
+    f = load_fight(core.store, "g", "Lanterns")
+    f.enc.board.positions["Kaito"] = f.enc.board.square("C4")       # next to the goblin at D4
+    save_fight(core.store, "g", f)
+
+
+def test_a_warning_carries_move_anyway_and_disengage_first(core):
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    assert "⚠️" in r.text
+    labels = [b.label for b in r.buttons]
+    assert labels == ["Move anyway", "Disengage first"]
+    assert r.buttons[0].custom_id.startswith("isekai:fight:g:Lanterns:anyway:u1:1:")
+    [plain] = core.command("g", "u2", "move", square="A6")
+    assert "⚠️" not in plain.text and plain.buttons == ()
+
+
+def test_move_anyway_keeps_the_plan(core):
+    from isekai_dm.bot.fights import load_fight
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    [out] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert out.edit and out.text.endswith("👍 Kaito moves anyway.") and out.buttons == ()
+    assert load_fight(core.store, "g", "Lanterns").plans["Kaito"] == [{"kind": "move", "square": "A4"}]
+
+
+def test_disengage_first_puts_it_before_the_move(core):
+    from isekai_dm.bot.fights import load_fight
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    [out] = core.button("g", "u1", r.buttons[1].custom_id)
+    assert out.edit and out.text == "📝 Kaito: disengage, then move to A4." and out.buttons == ()
+    assert load_fight(core.store, "g", "Lanterns").plans["Kaito"][0] == {"kind": "disengage"}
+    [again] = core.button("g", "u1", r.buttons[1].custom_id)
+    assert again.ephemeral and again.text == "That plan has changed; post again."
+
+
+def test_warning_buttons_refuse_others_and_stale_plans(core):
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    [other] = core.button("g", "u2", r.buttons[0].custom_id)
+    assert other.ephemeral and other.text == "That's someone else's plan."
+    core.command("g", "u1", "move", square="A3")
+    [stale] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert stale.text == "That plan has changed; post again."
+    [bad] = core.button("g", "u1", "isekai:fight:g:Lanterns:dance")
+    assert bad.text == "That button isn't one of mine."

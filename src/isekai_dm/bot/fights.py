@@ -366,6 +366,19 @@ def add_step(store, server: str, fight: Fight, player: str, step: dict) -> list[
     return steps
 
 
+def plan_digest(steps: list[dict]) -> str:
+    """A short fingerprint of a plan, so a button pressed after the plan changed can tell."""
+    import hashlib
+    import json
+    return hashlib.sha1(json.dumps(steps, sort_keys=True).encode()).hexdigest()[:6]
+
+
+def disengage_first(steps: list[dict]) -> list[dict]:
+    """The plan with a Disengage before its first move."""
+    move = next(i for i, s in enumerate(steps) if s["kind"] == "move")
+    return [*steps[:move], {"kind": "disengage"}, *steps[move:]]
+
+
 def echo(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
     name = fight.fighters[player]
     text = f"📝 {name}: {plan_text(fight, steps)}."
