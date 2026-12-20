@@ -51,14 +51,17 @@ def test_rests_restore_gift_uses(srd, kaito):
 
 def test_status_shows_gift(srd, kaito):
     text = render_status(srd, _with(kaito, "Ember Veins"))
-    assert "🌀 Gift: Ember Veins (B) · house rule · 2/2 uses per Long Rest" in text
-    assert "+2d6 fire damage" in text
-    assert "Drawback: Disadvantage on saving throws against cold damage." in text
+    lines = text.splitlines()
+    assert "🌀 Gift: Ember Veins (B)" in lines and "   house rule · 2/2 per Long Rest" in lines
+    assert "+2d6 fire" in text
+    flat = " ".join(line.strip() for line in lines)
+    assert "Drawback: Disadvantage on saving throws against cold damage." in flat
     assert "🌀" not in render_status(srd, kaito)
     eye = render_status(srd, _with(kaito, "Stillwater Eye", gift_quest_done=True))
-    assert "(lessened by your quest)" in eye and "Some factions hunt S-rank holders." in eye
-    widths = {len(line) + line.count("🌀") for line in text.splitlines()}
-    assert len(widths) == 1  # the box stays square: 🌀 is two columns wide
+    eye_flat = " ".join(line.strip() for line in eye.splitlines())
+    assert "(lessened by your quest)" in eye_flat and "Some factions hunt S-rank holders." in eye_flat
+    from isekai_dm.present.status import WIDTH, _width
+    assert all(_width(line) <= WIDTH for line in eye.splitlines())  # 🌀 counts as two columns
 
 
 def test_offer_card():

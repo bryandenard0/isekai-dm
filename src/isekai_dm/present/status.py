@@ -1,6 +1,8 @@
 """The Status screen: the character sheet as an isekai status window."""
 from __future__ import annotations
 
+import textwrap
+
 from isekai_dm.gifts.model import drawback_text, heat_text, power_text
 from isekai_dm.rules.abilities import ABILITIES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
@@ -11,6 +13,7 @@ from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
 
 STAR = "★"
+WIDTH = 36  # columns: fits a Discord code block on a phone, so no line wraps
 
 
 def _cell(ch: Character, ability: str) -> str:
@@ -20,13 +23,15 @@ def _cell(ch: Character, ability: str) -> str:
 
 
 def status_lines(srd: Srd, ch: Character) -> list[str]:
-    lines = [
-        "  ".join(_cell(ch, a) for a in ABILITIES[:3]).rstrip(),
-        "  ".join(_cell(ch, a) for a in ABILITIES[3:]).rstrip(),
-        (f"HP {ch.current_hp}/{ch.max_hp}   AC {armor_class(srd, ch)}   "
-        f"Prof {proficiency_bonus(ch.level):+d}   Speed {ch.speed} ft"),
-        "Saves: " + "  ".join(f"{a.upper()} {save_bonus(ch, a):+d} {STAR}"
-                              for a in ABILITIES if a in ch.save_proficiencies),
+    """The card's lines before wrapping: abilities paired body/mind (★ = a saving throw you're proficient in),
+    then the numbers you look up most, then weapons, resources and the Gift."""
+    body, mind = ABILITIES[:3], ABILITIES[3:]
+    lines = [(_cell(ch, b) + "   " + _cell(ch, m)).rstrip() for b, m in zip(body, mind, strict=True)]
+    saves = ", ".join(f"{a.upper()} {save_bonus(ch, a):+d}" for a in ABILITIES if a in ch.save_proficiencies)
+    lines += [
+        "",
+        f"HP {ch.current_hp}/{ch.max_hp}   AC {armor_class(srd, ch)}   Speed {ch.speed} ft",
+        f"Prof {proficiency_bonus(ch.level):+d}    Saves: {saves}",
     ]
     if ch.weapons:
         lines.append("Weapons: " + ", ".join(resolve_weapon(srd, w).display_name for w in ch.weapons))
@@ -34,7 +39,8 @@ def status_lines(srd: Srd, ch: Character) -> list[str]:
     if top:
         left = uses_left(srd, ch)
         lines.append("Resources: " + " · ".join(f"{RESOURCES[k].name} {left[k]}/{n}" for k, n in top.items()))
-    return lines + gift_lines(ch)
+    gift = gift_lines(ch)
+    return lines + ([""] + gift if gift else [])
 
 
 def gift_lines(ch: Character) -> list[str]:
@@ -43,9 +49,10 @@ def gift_lines(ch: Character) -> list[str]:
     if g is None:
         return []
     top = gift_max_uses(ch)
-    uses = f" · {gift_uses_left(ch)}/{top} uses per {gift_recharge(ch)}" if top is not None else " · always on"
+    uses = f"{gift_uses_left(ch)}/{top} per {gift_recharge(ch)}" if top is not None else "always on"
     lessened = ch.gift_quest_done and g.rank in ("A", "S")
-    lines = [f"🌀 Gift: {g.name} ({g.rank}) · house rule{uses}",
+    lines = [f"🌀 Gift: {g.name} ({g.rank})",
+             f"   house rule · {uses}",
              f"   {power_text(g, ch.level)}",
              f"   Drawback: {drawback_text(g, lessened)}" + (" (lessened by your quest)" if lessened else "")]
     heat = heat_text(g)
@@ -59,14 +66,20 @@ def _width(line: str) -> int:
     return len(line) + sum(1 for ch in line if ord(ch) >= 0x1F300)
 
 
+def _wrap(line: str) -> list[str]:
+    """One logical line as card lines of at most WIDTH columns; a continuation is indented under its first line."""
+    if not line:
+        return [""]
+    lead = line[: len(line) - len(line.lstrip())]
+    wrapper = textwrap.TextWrapper(width=WIDTH - (_width(line) - len(line)), initial_indent=lead,
+                                   subsequent_indent=lead or "   ", break_long_words=False, break_on_hyphens=False)
+    return wrapper.wrap(line.strip()) or [""]
+
+
 def render_status(srd: Srd, ch: Character) -> str:
-    lines = status_lines(srd, ch)
+    """The status window, sized for a phone: a title, a rule, and lines that never run past WIDTH."""
     class_name = srd.cls(ch.class_index)["name"]
-    header = f"─ STATUS ─ {ch.name} · Lv {ch.level} {class_name} "
-    longest = max(_width(line) for line in lines)
-    inner = max(longest + 2, len(header) + 1)
-    longest = inner - 2
-    out = ["┌" + header.ljust(inner, "─") + "┐"]
-    out += ["│ " + line + " " * (longest - _width(line)) + " │" for line in lines]
-    out.append("└" + "─" * inner + "┘")
+    out = _wrap(f"STATUS · {ch.name} · Lv {ch.level} {class_name}") + ["═" * WIDTH]
+    for line in status_lines(srd, ch):
+        out += _wrap(line)
     return "\n".join(out)
