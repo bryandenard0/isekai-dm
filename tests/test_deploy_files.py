@@ -94,3 +94,59 @@ def test_nothing_secret_or_open(path):
     assert not SECRETISH.search(body)
     assert "0.0.0.0/0" not in body
     assert not re.search(r"(?i)(password|token|api_key)\s*[:=]\s*['\"]?[A-Za-z0-9]{8,}", body)
+
+
+# --- the GitHub workflows -------------------------------------------------------------------------------------------
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def workflow(name: str) -> str:
+    return (WORKFLOWS / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "deploy.yml"])
+def test_workflows_hold_no_aws_secrets_and_pin_their_actions(name):
+    w = workflow(name)
+    assert "secrets." not in w and "aws-access-key-id" not in w and "AWS_SECRET" not in w
+    for action in re.findall(r"uses: ([\w./-]+@[\w.]+)", w):
+        assert re.search(r"@(v\d+|[0-9a-f]{40})$", action), action
+    assert "\t" not in w
+
+
+def test_only_the_deploy_job_gets_an_aws_identity():
+    w = workflow("deploy.yml")
+    top = w.split("jobs:")[0]
+    assert "permissions:\n  contents: read\n" in top and "id-token" not in top
+    deploy = w.split("\n  deploy:")[1]
+    assert "permissions:\n      id-token: write\n      contents: read\n" in deploy
+    assert w.count("id-token: write") == 1
+    assert "id-token" not in workflow("ci.yml")
+
+
+def test_deploys_wait_for_ci_never_overlap_and_can_roll_back():
+    w = workflow("deploy.yml")
+    assert "needs: [ci, ready]" in w and "uses: ./.github/workflows/ci.yml" in w
+    assert "concurrency:\n  group: deploy\n  cancel-in-progress: false" in w
+    assert "workflow_dispatch:" in w and "tag:" in w
+    assert "platforms: linux/arm64" in w
+    assert "/usr/local/bin/isekai-deploy $TAG" in w and "Key=tag:App,Values=isekai-dm" in w
+    assert '[ "$STATUS" = "Success" ]' in w
+
+
+def test_the_deploy_says_so_when_aws_isnt_set_up():
+    w = workflow("deploy.yml")
+    assert "if: needs.ready.outputs.ready == 'true'" in w and "AWS_DEPLOY_ROLE isn't set" in w
+
+
+def test_ci_runs_the_same_checks_as_here():
+    w = workflow("ci.yml")
+    for step in ("ruff check .", "pytest -q", "terraform fmt -check -recursive infra", "terraform validate",
+                 "workflow_call:", 'python-version: "3.12"'):
+        assert step in w
+
+
+def test_the_deploy_command_names_match_the_server():
+    w = workflow("deploy.yml")
+    assert "REPOSITORY: isekai-dm" in w
+    assert 'name                 = local.name' in (ROOT / "infra" / "ecr.tf").read_text(encoding="utf-8")
+    assert "/usr/local/bin/isekai-deploy" in text("user_data.sh")
