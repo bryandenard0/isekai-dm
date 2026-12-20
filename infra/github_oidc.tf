@@ -22,7 +22,12 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+      # GitHub sends one of two forms: the classic repo:owner/name, or, for repositories using immutable subject
+      # claims, repo:owner@ownerId/name@repoId. Both name this repository's main branch only.
+      values = [
+        "repo:${var.github_repo}:ref:refs/heads/main",
+        "repo:${var.github_repo_immutable}:ref:refs/heads/main",
+      ]
     }
   }
 }

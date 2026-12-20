@@ -27,6 +27,12 @@ variable "github_repo" {
   default     = "bryandenard0/isekai-dm"
 }
 
+variable "github_repo_immutable" {
+  description = "The same repository as owner@ownerId/name@repoId, for GitHub's immutable OIDC subject claims."
+  type        = string
+  default     = "bryandenard0@262887123/isekai-dm@1493254180"
+}
+
 variable "ssm_prefix" {
   description = "Where the bot's settings and secrets live in SSM Parameter Store."
   type        = string
