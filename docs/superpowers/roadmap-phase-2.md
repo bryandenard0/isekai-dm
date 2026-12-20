@@ -34,8 +34,10 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 14 | Player against player | 10 (lethal fights), the admin queue |
 | 15 | Senpai: graduates and newcomers | 10, 11 |
 | 16 | Art: portraits, tiles and item pictures | your choice of image model |
+| 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
+| 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 11 and 12 don't depend on each other and can be built in any order; 10 comes first because it is what graduation means. Plan 16 can slot in anywhere once the image model is chosen.
+Plans 10, 11 and 12 don't depend on each other and can be built in any order; 10 comes first because it is what graduation means. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -108,6 +110,50 @@ What graduation changes, at its core: a graduate's fights are real.
 - **The bracket reveal art.**
 - **Storage:** images in S3 beside the backups, with a lifecycle rule.
 
+## Campaigns and quests
+
+**Decided (Dec 20):** two ways to play.
+
+- **The campaign** is a party's main story: the sessions it plays together (`/session start`, with 60% of the party there). **Only campaigns progress a character.** Milestones (levels and the Gift's awakenings) come from campaign sessions alone.
+- **Quests** can be played any time, with whoever is around. They give **gold and items** (Plan 13) and **story elements** that build each character's arc. They never give a level.
+
+### Plan 17: The quest board
+
+- **A `#quest-board` channel,** made by `/admin setup` like the others. The board lists open quests, each sized for a group:
+
+  | Size | Players |
+  | --- | --- |
+  | Solo | 1 |
+  | Duo | 2 |
+  | Trio | 3 |
+  | Party | 4, the common size |
+
+- **Taking a quest:** `/quest board` shows what's open and `/quest take` claims one, alone or with whoever joins. Groups can meet in `#party-finder`. A quest group is separate from the campaign party, so anyone can quest without their party.
+- **One sitting:** a quest is built to finish in one sitting, in its own thread. There's no attendance check: the quest starts when its group is full.
+- **The quests themselves:**
+  - drawn from the world bible (places, factions and people play has established) and from Aetheris's lore;
+  - with fights balanced for the group's size and levels by code, as the tutorial fights are.
+- **Rewards:**
+  - **gold and items:** rolled by code, by the quest's difficulty, from Plan 13's treasure tables;
+  - **story elements:** a lead, a contact, a rumour or a rival, written into the character's journal. The best quests touch the character's own goal or unfinished business (`/character story`), so solo quests grow into a personal arc. The campaign DM sees these threads and can pay them off in the main story.
+- **No levels:** the milestone tool is switched off in quest threads, and a test proves it.
+- **Danger:** graduates' quest fights are lethal (Plan 10). Characters still in the tutorial are kept out of the quest board, or offered only protected practice quests (still to decide).
+- **Cost:** each quest is an AI DM session, so quests count against the monthly AI cap. `/admin spend` shows quest spending on its own line.
+
+### Plan 18: Raids
+
+- **Bigger groups than a party:** a raid is for 5 or more players, possibly from different campaign parties. It's posted on the same board, and takes longer to fill.
+- **Balanced for many:** encounter difficulty works for large groups. There's a boss with lair or legendary actions from the SRD's stat blocks, and more than one group of monsters.
+- **Keeping a big fight moving:** the round-planning batch (`/move`, `/attack`, `/cast`) gets a firmer deadline, and anyone who misses it takes the Dodge action.
+- **Rewards:** larger treasure shares, plus a story element tied to the world itself: the raid's outcome goes into the world bible as an `event`.
+- **Still no levels:** raids follow the quest rule.
+
+**To decide when Plans 17 and 18 are written:**
+- how large a raid can be (parties are capped at 8 today);
+- whether tutorial characters get practice quests;
+- how often the board refreshes, and whether quests expire;
+- whether a quest group can include people who have no character in a campaign party.
+
 ## Rules for every Phase 2 plan
 
 - **SRD 5.2.1 only:** no rules, monsters, spells or items from outside it. No real anime IP.
@@ -122,3 +168,8 @@ What graduation changes, at its core: a graduate's fights are real.
 2. **Bringing characters back** follows the SRD: *Revivify* within a minute, with a 300 gp diamond. Otherwise death is final (Plan 10).
 3. **The image model** is chosen when Plan 16 is written. Plans 10–15 don't need it.
 4. **Order:** death first (Plan 10), then levels 4–5 (Plan 11).
+
+## Decisions (Dec 20, 2026)
+
+5. **Quest boards** come after the tutorial (Plans 17 and 18). Solo, duo, trio and party quests (4 players) can be played any time, and raids are for bigger groups.
+6. **Only campaigns progress a character.** Quests give gold, items and story elements for character arcs, never levels.
