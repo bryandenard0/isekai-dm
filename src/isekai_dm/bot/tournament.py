@@ -279,3 +279,17 @@ def open_tournament(store, server: str, party_name: str, name: str, place: str, 
 VOTE_TEXT = ("🏟️ How does the party enter {name}? Each member here votes; the first choice with a majority wins "
              "(a tie goes to the team).\n• **As a team:** you fight side by side against teams of challengers.\n"
              "• **Each of us alone:** each of you has your own bracket and fights your duels one by one.")
+
+
+def hall_entry(t: Tournament) -> tuple[str, str] | None:
+    """The Hall of Champions entry (name, text) for a finished tournament with a champion from the party."""
+    won = champions(t)
+    if not won:
+        return None
+    who = " and ".join(won)
+    return f"Hall of Champions: {t.name}", f"{who} won {t.name} at {t.place}."
+
+
+def graduates(t: Tournament) -> list[str]:
+    """The players who finished the tutorial: everyone who entered, once the tournament is over."""
+    return [p for d in t.divisions for p in d.players] if t.done else []

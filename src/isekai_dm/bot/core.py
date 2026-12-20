@@ -42,7 +42,7 @@ from isekai_dm.bot.admin import (
     withdraw_claim,
 )
 from isekai_dm.bot.batching import Batcher, batch_lines
-from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry
+from isekai_dm.bot.bible import HEADINGS, KINDS, LoreError, admin_add, admin_edit, admin_remove, find_entry, record_fact
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.dm import DM
 from isekai_dm.bot.fights import (
@@ -101,11 +101,15 @@ from isekai_dm.bot.sessions import (
 )
 from isekai_dm.bot.tournament import (
     FORMAT_NAMES,
+    ROUND_NAMES,
     VOTE_TEXT,
     TournamentError,
     bracket_text,
+    graduates,
+    hall_entry,
     load_tournament,
     make_divisions,
+    match_over,
     match_spec,
     save_tournament,
     vote_format,
@@ -841,6 +845,11 @@ class BotCore:
                            lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
             labels = [label for k, label in CORE if k in keys]
             learned.append(f"📚 {name} learned: {', '.join(labels)}.")
+        if fight.kind == "tournament":
+            lines, note = self._match_over(server, fight, winner == "party", now)
+            self.store.append_log(server, fight.party, now, "note", "bot", note)
+            self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))
+            return _replies("\n".join([*lines, *learned]), channel=fight.thread)
         result = "won" if winner == "party" else "fell"
         note = f"The fight is over: the party {result}."
         if knocked:
@@ -849,6 +858,37 @@ class BotCore:
         self.store.append_log(server, fight.party, now, "note", "bot", note)
         self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
         return _replies("\n".join([end, *learned]), channel=fight.thread)
+
+    def _match_over(self, server: str, fight, won: bool, now: float) -> tuple[list[str], str]:
+        """A tournament match's result: the bracket moves on, a loser gains a rival, and at the end the Hall of
+        Champions and graduation. Returns the posted lines and the note for the DM's aftermath."""
+        t = load_tournament(self.store, server, fight.party)
+        d = t.divisions[t.current]
+        rnd, them = t.round, d.seats[d.opponent(t.round)]
+        lines = match_over(t, won)
+        note = f"{ROUND_NAMES[rnd]} of {t.name}: {d.entry} {'beat' if won else 'lost to'} {them}."
+        if not won:
+            fighters = ", ".join(fight.fighters.values())
+            record_fact(self.store, server, "person", them,
+                        f"Knocked {fighters} out of {t.name}; a rival of theirs now.", "tournament", now)
+            note += (f" {fighters} {'is' if len(fight.fighters) == 1 else 'are'} out of the tournament, never dead: "
+                     f"{them} is now a rival (it's in the world bible). Narrate what the loss costs: a nickname, "
+                     "a debt, or how the rivalry starts.")
+        else:
+            note += " Narrate the win briefly; the next match follows."
+        if t.done:
+            hall = hall_entry(t)
+            if hall:
+                record_fact(self.store, server, "event", hall[0], hall[1], "tournament", now)
+                lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
+                note += f" {hall[1]} Celebrate the champion."
+            for player in graduates(t):
+                name = self._name(server, player)
+                change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
+                lines.append(f"🎓 {name} has finished the tutorial.")
+            note += " The tournament is over, and with it the tutorial: they live in this world now."
+        save_tournament(self.store, server, t)
+        return lines, note
 
     def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target_server, _, rest = custom_id.removeprefix("isekai:fight:").partition(":")

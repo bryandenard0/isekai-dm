@@ -1112,3 +1112,59 @@ def test_a_party_of_one_goes_straight_to_the_bracket(core):
     assert not any(t.startswith("🏟️ How does") for t in texts)
     assert any(t.startswith("🏟️ the Ember Cup, the arena at Saltmere") for t in texts)
     assert any(t.startswith("⚔️ A fight! Round 1 of the Ember Cup: Kaito against ") for t in texts)
+
+
+def _end_match(core, won=True, narration="The crowd roars."):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result
+    from isekai_dm.bot.fights import load_fight
+    fight = load_fight(core.store, "g", "Lanterns")
+    lines = core._fight_over("g", fight, "party" if won else "enemies")
+    core.dm.client = ScriptedClient([text_result(narration, Usage(10, 5))])
+    after = core.tick(["g"])
+    return [line for r in lines for line in r.text.split("\n")], [r.text for r in after], core.dm.client.requests
+
+
+def test_a_won_match_posts_the_result_and_the_next_match_starts(core):
+    _cup(core, solo=True)
+    lines, after, _ = _end_match(core)
+    assert lines[0].startswith("🏆 Kaito beat ")
+    assert "The crowd roars." in after
+    assert any(t.startswith("⚔️ A fight! The semifinal of the Ember Cup: Kaito against ") for t in after)
+
+
+def test_a_lost_match_knocks_out_and_makes_a_rival(core):
+    from isekai_dm.bot.tournament import load_tournament
+    _cup(core)
+    core.button("g", "u1", "isekai:tourney:g:Lanterns:alone")
+    core.button("g", "u2", "isekai:tourney:g:Lanterns:alone")
+    t = load_tournament(core.store, "g", "Lanterns")
+    rival = t.divisions[0].seats[1]
+    lines, after, requests = _end_match(core, won=False, narration="Kaito limps off.")
+    assert lines[0] == f"💫 {rival} beat Kaito: Kaito is out of the Ember Cup."
+    assert core.store.load_entry("g", rival)["text"].startswith("Knocked Kaito out of the Ember Cup")
+    asked = str(requests[0].messages)
+    assert "never dead" in asked and "rival" in asked
+    assert core.store.character_of("g", "u1").current_hp >= 1
+    assert any(t.startswith("⚔️ A fight! Round 1 of the Ember Cup: Mira against ") for t in after)   # Mira's turn
+
+
+def test_a_champion_enters_the_hall_and_everyone_graduates(core):
+    from isekai_dm.bot.profiles import load_profile
+    _cup(core, solo=True)
+    _end_match(core)
+    _end_match(core)
+    lines, after, requests = _end_match(core, narration="The Ember Cup is Kaito's.")
+    assert "🏆 Kaito won the Ember Cup at the arena at Saltmere. Their names go into the Hall of Champions." in lines
+    assert "🎓 Kaito has finished the tutorial." in lines
+    assert core.store.load_entry("g", "Hall of Champions: the Ember Cup")["kind"] == "event"
+    assert load_profile(core.store, "g", "Kaito")["graduated"] is True
+    assert "Celebrate the champion" in str(requests[0].messages)
+    assert not any(t.startswith("⚔️") for t in after)
+
+
+def test_a_tournament_match_survives_a_restart(core):
+    from isekai_dm.bot.fights import load_fight
+    _cup(core, solo=True)
+    core.command("g", "u1", "session_end")
+    core.command("g", "u1", "session_start")
+    assert load_fight(core.store, "g", "Lanterns").kind == "tournament"
