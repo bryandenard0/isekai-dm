@@ -201,3 +201,15 @@ def test_tournaments(store):
     store.save_tournament("s1", "Lanterns", {"round": 0})
     store.save_tournament("s1", "Lanterns", {"round": 1})
     assert store.load_tournament("s1", "lanterns") == {"round": 1}
+
+
+def test_the_fallen_stay_findable_and_their_names_stay_taken(store, kaito, mira):
+    store.save_character("g", "u1", kaito)
+    store.mark_dead("g", "u1")
+    store.save_character("g", "u1", mira)                 # the player begins again
+    assert store.character_named("g", "Kaito") is None
+    player, ch = store.fallen_named("g", "kaito")
+    assert player == "u1" and ch.name == "Kaito"
+    assert [c.name for c in store.fallen_of("g", "u1")] == ["Kaito"]
+    assert store.name_taken("g", "KAITO") and store.name_taken("g", "Mira") and not store.name_taken("g", "Rin")
+    assert store.fallen_named("g", "Mira") is None

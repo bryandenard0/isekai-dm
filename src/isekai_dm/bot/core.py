@@ -295,9 +295,20 @@ class BotCore:
         if pending:
             return [Reply(pending, ephemeral=True)]
         if ch is None:
+            fallen = self._last_fallen(server, player)
+            if fallen is not None:
+                return [Reply(f"✝ {fallen.name} has fallen. Read their story with /journal {fallen.name}, or begin "
+                              "again with /reincarnate.", ephemeral=True),
+                        *_replies(render_status(self.srd, fallen, fallen=True), ephemeral=True, code=True)]
             raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
                            "with /character pregen.")
         return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
+
+    def _last_fallen(self, server: str, player: str):
+        """The player's most recent character to die (not retire), if any."""
+        died = [(load_profile(self.store, server, c.name).get("died"), c) for c in self.store.fallen_of(server, player)]
+        died = [(d["at"], c) for d, c in died if d]
+        return max(died, key=lambda x: x[0])[1] if died else None
 
     def _cmd_sibling(self, server, player, name: str, of: str):
         self._no_void(server, player)
@@ -616,7 +627,7 @@ class BotCore:
 
     def _cmd_journal(self, server, player, name: str | None = None):
         if name:
-            found = self.store.character_named(server, name)
+            found = self.store.character_named(server, name) or self.store.fallen_named(server, name)
             if found is None:
                 raise BotError(f"There's no character called {name.strip()} on this server.")
             ch = found[1]
@@ -626,11 +637,13 @@ class BotCore:
                 raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
                            "with /character pregen.")
         journal = self.store.load_journal(server, ch.name)
+        died = load_profile(self.store, server, ch.name).get("died")
+        end = f"\n\n✝ Fell in battle: {died['reason']}" if died else ""
         if not journal:
-            return [Reply(f"{ch.name}'s story hasn't been written yet. It begins when a session ends.",
+            return [Reply(f"{ch.name}'s story hasn't been written yet. It begins when a session ends.{end}",
                           ephemeral=True)]
         n = journal.get("sessions", 0)
-        return _replies(f"STORY ─ {ch.name} · {n} session{'s' if n != 1 else ''}\n\n{journal['text']}",
+        return _replies(f"STORY ─ {ch.name} · {n} session{'s' if n != 1 else ''}\n\n{journal['text']}{end}",
                         ephemeral=True, code=True)
 
     def _cmd_admin_spend(self, server, player):

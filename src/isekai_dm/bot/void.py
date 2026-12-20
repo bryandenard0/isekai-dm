@@ -183,6 +183,8 @@ def answer(store, server: str, player: str, text: str) -> dict:
             raise BotError("Names are 2 to 24 letters (spaces, ' and - are fine).")
         if store.character_named(server, text) is not None:
             raise BotError(f"Someone on this server already plays {text}.")
+        if store.name_taken(server, text):
+            raise BotError(f"{text} has left the story, and the name stays with them. Choose another.")
         c["name"] = text
     elif step == "appearance":
         if len(text.split()) > APPEARANCE_WORDS:

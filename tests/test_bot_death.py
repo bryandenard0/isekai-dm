@@ -260,3 +260,37 @@ def test_retire_still_works_the_same(core):
     assert core.store.character_of("g", "u1") is None
     assert any(e.text == "🕯️ Kaito retired from adventuring." for e in core.store.read_log("g", "Lanterns"))
     assert load_profile(core.store, "g", "Kaito")["retired"] is True
+
+
+# --- the fallen stay readable (Task 6) ------------------------------------------------------------------------
+def _fallen_kaito(core):
+    from isekai_dm.bot.death import fall
+    _party(core)
+    core.store.save_journal("g", "Kaito", {"text": "Kaito found the shrine.", "sessions": 1})
+    fall(core.store, "g", "u1", "Kaito", "A goblin leaps from the reeds.", 2, 10.0)
+
+
+def test_journal_of_the_fallen(core):
+    _fallen_kaito(core)
+    [r] = core.command("g", "u2", "journal", name="Kaito")
+    assert r.text.rstrip("`\n").endswith("✝ Fell in battle: A goblin leaps from the reeds.")
+
+
+def test_status_after_death(core):
+    _fallen_kaito(core)
+    out = core.command("g", "u1", "status")
+    assert out[0].text == ("✝ Kaito has fallen. Read their story with /journal Kaito, or begin again with "
+                           "/reincarnate.")
+    card = out[1].text
+    assert "✝ Fallen" in card.splitlines()[1] or "✝ Fallen" in card.splitlines()[0] + card.splitlines()[1]
+    from isekai_dm.present.status import WIDTH
+    assert all(len(line) <= WIDTH + 1 for line in card.strip("`\n").splitlines())
+
+
+def test_a_fallen_name_is_not_free_again(core):
+    from isekai_dm.bot import BotError
+    _fallen_kaito(core)
+    core.command("g", "u3", "pregen", name="Rin")
+    with pytest.raises(BotError, match="Kaito has left the story"):
+        from isekai_dm.bot.pregens import take_pregen
+        take_pregen(core.srd, core.store, "g", "u4", "kaito", random.Random(1))

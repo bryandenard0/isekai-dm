@@ -159,6 +159,22 @@ class SqlStore:
                           (server, _key(name)))
         return (rows[0][0], Character.from_dict(json.loads(rows[0][1]))) if rows else None
 
+    def fallen_named(self, server: str, name: str) -> tuple[str, Character] | None:
+        """A character who has left the story (died or retired), by name."""
+        rows = self._exec("SELECT player, data FROM characters WHERE server = ? AND name_key = ? AND alive = 0",
+                          (server, _key(name)))
+        return (rows[0][0], Character.from_dict(json.loads(rows[0][1]))) if rows else None
+
+    def fallen_of(self, server: str, player: str) -> list[Character]:
+        """Every character this player has had that has left the story."""
+        rows = self._exec("SELECT data FROM characters WHERE server = ? AND player = ? AND alive = 0 ORDER BY name_key",
+                          (server, player))
+        return [Character.from_dict(json.loads(r[0])) for r in rows]
+
+    def name_taken(self, server: str, name: str) -> bool:
+        """Living or not: a name stays with its character (profiles and journals are kept by name)."""
+        return bool(self._exec("SELECT 1 FROM characters WHERE server = ? AND name_key = ?", (server, _key(name))))
+
     def mark_dead(self, server: str, player: str) -> None:
         self._exec("UPDATE characters SET alive = 0 WHERE server = ? AND player = ?", (server, player))
 

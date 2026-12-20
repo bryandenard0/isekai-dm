@@ -70,6 +70,8 @@ def take_pregen(srd: Srd, store, server: str, player: str, name: str, rng: Rng) 
     ch = build_pregen(srd, name)
     if store.character_named(server, ch.name) is not None:
         raise BotError(f"{ch.name} is already played by someone on this server. Choose another.")
+    if store.name_taken(server, ch.name):
+        raise BotError(f"{ch.name} has left the story on this server. Choose another.")
     pool = store.load_pool(server)
     offers = pool.roll_offers(player, rng)
     best = max(offers, key=lambda g: RANKS.index(g.rank))
