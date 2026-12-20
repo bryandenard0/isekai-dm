@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First boot (a Terraform template: ${...} are Terraform's values, $${...} is bash's own).
+# First boot. A Terraform template: Terraform fills in its own values, and a doubled dollar sign becomes bash's.
 # Installs Docker and Compose, mounts the database disk, and writes the isekai-deploy command that the GitHub
 # deploy workflow runs over SSM. No secrets here: those stay in SSM Parameter Store.
 set -euo pipefail

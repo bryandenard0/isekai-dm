@@ -9,3 +9,11 @@ build/
 .superpowers/
 .env
 *.db
+
+# Terraform: local working files and state (state lives in S3; the bootstrap state stays on your machine)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform.lock.hcl.bak
+crash.log
