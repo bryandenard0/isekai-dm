@@ -7,7 +7,7 @@ import io
 from PIL import Image, ImageDraw, ImageFont
 
 from isekai_dm.combat.board import Square
-from isekai_dm.present.board_text import ZONE_TERRAIN
+from isekai_dm.present.board_text import ZONE_TERRAIN, _hidden_spots, render_board_text, token_labels
 
 CELL = 64
 MARGIN = 28
@@ -27,6 +27,17 @@ WATER = (92, 140, 196)
 WAVE = (170, 205, 236)
 DARKNESS = (28, 26, 34)
 FOG = (236, 236, 242, 170)
+GOLD = (212, 175, 55)
+RED = (196, 48, 48)
+PARTY_FILL = (250, 240, 215)
+ENEMY_FILL = (245, 220, 215)
+GREY = (150, 150, 150)
+GREY_FILL = (205, 205, 205)
+GLOW = (255, 222, 90, 150)
+FADED = (255, 255, 255, 150)
+BAR_BACK = (60, 56, 60)
+BAR_GREEN, BAR_AMBER, BAR_RED = (70, 170, 80), (230, 160, 40), (200, 50, 50)
+RADIUS, RING = 22, 4
 TERRAIN_KEY = {"wall": "wall", "rubble": "rubble (costs double)", "water": "water (costs double)",
                "darkness": "darkness", "fog": "fog"}
 
@@ -108,12 +119,99 @@ def _png(img: Image.Image) -> bytes:
     return out.getvalue()
 
 
-def render_board_image(enc, names: dict[str, str]) -> bytes:
+def token_center(sq: Square) -> tuple[int, int]:
+    x, y = center(sq)
+    return x, y - 4
+
+
+def _bar_color(hp: int, max_hp: int):
+    if hp * 4 <= max_hp:
+        return BAR_RED
+    return BAR_AMBER if hp * 2 <= max_hp else BAR_GREEN
+
+
+def _dashed_ring(draw, box, color, width):
+    for start in range(0, 360, 30):
+        draw.arc(box, start, start + 18, fill=color, width=width)
+
+
+def _draw_tokens(img: Image.Image, enc, viewer, waiting) -> bool:
+    """Tokens, bars, glows and hidden marks. True when a '?' was drawn."""
     board = enc.board
-    legend = [line for line in [_key_line(_kinds(enc), [])] if line]
+    labels = token_labels(enc)
+    spots = _hidden_spots(enc, viewer)
+    font = _font(16)
+    glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glow)
+    for cid in waiting:
+        c = enc.combatants.get(cid)
+        if c is not None and c.conscious and cid in board.positions and cid not in spots:
+            x, y = token_center(board.positions[cid])
+            glow_draw.ellipse((x - RADIUS - 8, y - RADIUS - 8, x + RADIUS + 8, y + RADIUS + 8), fill=GLOW)
+    img.alpha_composite(glow)
+    faded = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    faded_draw = ImageDraw.Draw(faded)
+    marked = False
+    for cid, sq in spots.items():
+        if sq is None:
+            continue
+        x, y = token_center(sq)
+        faded_draw.ellipse((x - RADIUS, y - RADIUS, x + RADIUS, y + RADIUS), fill=FADED, outline=(*GREY, 180),
+                           width=RING)
+        faded_draw.text((x, y), "?", fill=(*INK, 160), font=font, anchor="mm")
+        marked = True
+    img.alpha_composite(faded)
+    draw = ImageDraw.Draw(img)
+    for cid, c in enc.combatants.items():
+        if cid not in board.positions or cid in spots:
+            continue
+        x, y = token_center(board.positions[cid])
+        box = (x - RADIUS, y - RADIUS, x + RADIUS, y + RADIUS)
+        down = c.dead or not c.conscious
+        ring = GREY if down else (GOLD if c.side == "party" else RED)
+        fill = GREY_FILL if down else (PARTY_FILL if c.side == "party" else ENEMY_FILL)
+        draw.ellipse(box, fill=fill)
+        if cid == viewer and cid in getattr(enc, "hide_totals", {}):
+            _dashed_ring(draw, box, ring, RING)
+        else:
+            draw.ellipse(box, outline=ring, width=RING)
+        draw.text((x, y), labels[cid], fill=INK, font=font, anchor="mm")
+        if down:
+            mark = "x" if c.side == "enemy" or c.dead else "z"
+            draw.text((x + RADIUS - 2, y - RADIUS + 2), mark, fill=INK, font=_font(14), anchor="mm")
+        if not c.dead:
+            bx0, by0 = x - RADIUS, y + RADIUS + 4
+            draw.rectangle((bx0, by0, bx0 + 2 * RADIUS, by0 + 5), fill=BAR_BACK)
+            filled = round(2 * RADIUS * max(0, c.hp) / max(1, c.max_hp))
+            if filled:
+                draw.rectangle((bx0, by0, bx0 + filled, by0 + 5), fill=_bar_color(c.hp, c.max_hp))
+    return marked
+
+
+def legend_lines(enc, names: dict[str, str], viewer: str | None) -> list[str]:
+    """The text board's lines under the grid for the same viewer, without its key and turn lines."""
+    text = render_board_text(enc, names, viewer)
+    tail = text.split("\n\n", 1)[1].split("\n") if "\n\n" in text else []
+    return [line for line in tail if line and not line.startswith(("Key: ", "Turn: "))]
+
+
+def render_board_image(enc, names: dict[str, str], *, viewer: str | None = None, waiting=()) -> bytes:
+    """The public board, or with `viewer` that creature's own (its true square while hidden). `waiting`: fighters
+    who still have to post a plan; they glow."""
+    board = enc.board
+    extra = []
+    if _hidden_spots(enc, viewer) and any(v is not None for v in _hidden_spots(enc, viewer).values()):
+        extra.append("? last seen or heard")
+    if any(enc.combatants[c].conscious for c in waiting if c in enc.combatants):
+        extra.append("glow: still to post a plan")
+    legend = legend_lines(enc, names, viewer)
+    key = _key_line(_kinds(enc), extra)
+    if key:
+        legend.append(key)
     grid_w, grid_h = MARGIN + board.width * CELL + PAD, MARGIN + board.height * CELL
     img = Image.new("RGBA", (max(grid_w, MIN_WIDTH), grid_h + PAD + LINE * len(legend) + PAD), PAPER)
     _draw_terrain(img, enc)
+    _draw_tokens(img, enc, viewer, waiting)
     draw = ImageDraw.Draw(img)
     font = _font(14)
     for i, line in enumerate(legend):
