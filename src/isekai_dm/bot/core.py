@@ -884,6 +884,14 @@ class BotCore:
     def _cmd_do(self, server, player, action: str, target: str | None = None):
         return self._add_step(server, player, {"kind": action, "target": target})
 
-    def _cmd_board(self, server, player):
+    def _cmd_board(self, server, player, view: str | None = None):
+        """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""
         fight = self._my_fight(server, player)
-        return [Reply(board_text(fight, fight.fighters[player]), ephemeral=True)]
+        name = fight.fighters[player]
+        if view == "text":
+            return [Reply(board_text(fight, name), ephemeral=True)]
+        overlay = None
+        if fight.enc.combatants[name].conscious:
+            from isekai_dm.present.board_overlay import overlay_for
+            overlay = overlay_for(fight.enc, self.srd, name, fight.plans.get(name))
+        return [self._board_reply(fight, name, overlay=overlay, glow=True, ephemeral=True)]

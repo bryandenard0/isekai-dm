@@ -714,7 +714,8 @@ def test_commands_add_steps_without_a_call(core):
     assert r.ephemeral
     assert len(core.dm.client.requests) == calls
     [r] = core.command("g", "u2", "board")
-    assert r.ephemeral and r.text.startswith("```")
+    assert r.ephemeral and r.image.startswith(b"\x89PNG")
+    assert len(core.dm.client.requests) == calls                  # drawing costs no call
 
 
 def test_outside_a_fight_the_commands_refuse(core):
@@ -932,3 +933,38 @@ def test_without_pillow_the_prompt_carries_the_text_board(core, monkeypatch):
     monkeypatch.setitem(sys.modules, "isekai_dm.present.board_image", None)
     prompt = _fight(core)[-1]
     assert prompt.image is None and prompt.text.startswith("```") and "Round 1. Post what you do" in prompt.text
+
+
+def test_your_own_board_is_private_with_the_overlays_for_your_plan(core, monkeypatch):
+    _fight(core)
+    core.command("g", "u1", "move", square="B6")
+    seen = {}
+    import isekai_dm.present.board_overlay as bo
+    real = bo.overlay_for
+
+    def spy(enc, srd, viewer, plan):
+        seen["call"] = (viewer, plan)
+        return real(enc, srd, viewer, plan)
+    monkeypatch.setattr(bo, "overlay_for", spy)
+    [r] = core.command("g", "u1", "board")
+    assert r.ephemeral and r.image.startswith(b"\x89PNG") and not r.text
+    assert seen["call"] == ("Kaito", [{"kind": "move", "square": "B6"}])
+
+
+def test_a_hidden_players_board_shows_their_true_square(core):
+    from isekai_dm.bot.fights import load_fight, save_fight
+    from isekai_dm.present.board_image import render_board_image
+    _fight(core)
+    f = load_fight(core.store, "g", "Lanterns")
+    f.enc.hide_totals["Kaito"] = 20
+    save_fight(core.store, "g", f)
+    [r] = core.command("g", "u1", "board")
+    assert r.image != render_board_image(f.enc, f.names)          # not the public view
+    [t] = core.command("g", "u1", "board", view="text")
+    assert t.ephemeral and t.text.startswith("```") and "(hidden)" in t.text
+
+
+def test_board_text_and_outside_a_fight(core):
+    _party(core)
+    [r] = core.command("g", "u1", "board")
+    assert r.text == "You're not in a fight." and r.ephemeral
