@@ -40,3 +40,15 @@ jobs:
       - name: validate infra
         working-directory: infra
         run: terraform init -backend=false -input=false && terraform validate
+
+  image:
+    name: docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t isekai-dm:ci .
+      - name: smoke test
+        run: |
+          docker run --rm isekai-dm:ci isekai-dm bot --dry-run > /dev/null
+          docker run --rm isekai-dm:ci python -c "import boto3, discord, anthropic, psycopg"
+          docker run --rm isekai-dm:ci ls /app/deploy/deploy.sh /app/deploy/compose.prod.yml
