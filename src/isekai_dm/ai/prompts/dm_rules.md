@@ -55,7 +55,12 @@ with the battlefield: SRD monsters by name, one square each, walls and terrain, 
 who is here, the light, and who is surprised. Don't fight in prose: the rules engine runs every fight. It rolls
 initiative, checks every move and attack, and plays the enemies. If it refuses your layout, read why and call again
 with the fix. Once the fight is on, you narrate each round from the engine's results: never change who hit, who
-missed or how much damage was done. Fights in the tutorial don't kill: a character at 0 HP is knocked out.
+missed or how much damage was done. In the tutorial a character at 0 HP falls and wakes after the fight, with a
+story cost. Monsters die.
+
+## Milestones
+
+Characters level up by story: call milestone when the story has earned it, then narrate the moment briefly.
 
 ## Format
 

@@ -2,6 +2,7 @@
 reason a beginner can follow, and the party's milestone. The rules engine checks every pick."""
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, replace
 
 from isekai_dm.bot.kits import EXPERTISE_PREFERENCE
@@ -197,3 +198,59 @@ def apply_level_up(srd: Srd, ch: Character) -> tuple[Character, Picks]:
     """`ch` at the next level with the suggested picks. Raises CreationError if the engine refuses."""
     picks = suggested_choices(srd, ch)
     return level_up(srd, ch, **picks.kwargs), picks
+
+
+# --- the party's milestone ------------------------------------------------------------------------------------
+log = logging.getLogger(__name__)
+MILESTONE_DONE = "The party already went up a level this session."
+MILESTONE_CAP = "The party is at level 3, the tutorial's last level."
+MILESTONE_FIGHT = "Not during a fight: mark the milestone once it's over."
+
+
+@dataclass(frozen=True)
+class LevelUp:
+    player: str
+    name: str
+    level: int
+    update: str          # the private Status Update
+
+
+def milestone_refusal(store, server: str, party_name: str) -> str | None:
+    """Why the party can't reach a milestone now, or None."""
+    session = store.load_session(server, party_name)
+    if session is None:
+        return "Milestones happen during a session."
+    if session.get("milestone"):
+        return MILESTONE_DONE
+    if store.load_fight(server, party_name) is not None:
+        return MILESTONE_FIGHT
+    party = store.load_party(server, party_name)
+    levels = [ch.level for ch in (store.character_of(server, p) for p in party["members"]) if ch]
+    if not levels or min(levels) >= MAX_LEVEL_NOW:
+        return MILESTONE_CAP
+    return None
+
+
+def milestone(srd: Srd, store, server: str, party_name: str) -> list[LevelUp]:
+    """Every member below level 3 goes up a level with the suggested picks, present or not. Marks the session.
+    Raises CreationError with the refusal if the party can't reach a milestone now."""
+    refusal = milestone_refusal(store, server, party_name)
+    if refusal:
+        raise CreationError(refusal)
+    from isekai_dm.present.status_update import status_update
+    out = []
+    for player in store.load_party(server, party_name)["members"]:
+        ch = store.character_of(server, player)
+        if ch is None or ch.level >= MAX_LEVEL_NOW:
+            continue
+        try:
+            new, picks = apply_level_up(srd, ch)
+        except CreationError as e:
+            log.warning("No level-up for %s on %s: %s", ch.name, server, e)
+            continue
+        store.save_character(server, player, new)
+        out.append(LevelUp(player, ch.name, new.level, status_update(srd, ch, new, picks.reasons)))
+    session = store.load_session(server, party_name)
+    session["milestone"] = True
+    store.save_session(server, party_name, session)
+    return out

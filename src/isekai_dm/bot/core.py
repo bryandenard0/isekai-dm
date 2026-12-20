@@ -735,6 +735,7 @@ class BotCore:
         else:
             posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)
         out = [r for text in posts for r in _replies(text, channel=turn.thread)]
+        out += [r for player, text in self.dm.take_private() for r in _replies(text, dm=player)]
         if turn.wrapup:
             return out
         return out + self._round_prompt(turn.server, turn.party, turn.thread)

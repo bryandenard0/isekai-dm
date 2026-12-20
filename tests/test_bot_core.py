@@ -1019,3 +1019,16 @@ def test_warning_buttons_refuse_others_and_stale_plans(core):
     assert stale.text == "That plan has changed; post again."
     [bad] = core.button("g", "u1", "isekai:fight:g:Lanterns:dance")
     assert bad.text == "That button isn't one of mine."
+
+
+def test_a_milestone_posts_in_the_thread_and_status_updates_privately(core):
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result, tool_result
+    core.dm.client = ScriptedClient([tool_result("", ("m1", {"reason": "a"}, "milestone"), usage=Usage(10, 5)),
+                                     text_result("You feel it.", Usage(10, 5))])
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    out = core.tick(["g"])
+    assert any(r.text == "⬆️ Kaito reaches level 2." and r.channel for r in out)
+    private = [r for r in out if r.dm]
+    assert {r.dm for r in private} == {"u1", "u2"} and all(r.text.startswith("⬆️ Level 2") for r in private)
