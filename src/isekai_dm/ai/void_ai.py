@@ -81,5 +81,14 @@ def validate_draft(obj) -> dict:
 
 
 def offline_draft(answers: list[str]) -> dict:
+    """The story without the AI: the answers to the White Void's three questions (old life, death, longing), each
+    kept in its own place. The old life and the death make the backstory; the longing is the goal."""
     from isekai_dm.ai.wrapup import trim_words
-    return {"backstory": trim_words(" ".join(answers), 80), "goal": "", "unfinished": ""}
+
+    def sentence(text: str) -> str:
+        text = text.strip()
+        return text if not text or text[-1] in ".!?" else text + "."
+    old, death, longing = (list(answers) + ["", "", ""])[:3]
+    backstory = " ".join(part for part in (sentence(old), f"Death: {sentence(death)}" if death.strip() else "")
+                         if part)
+    return {"backstory": trim_words(backstory, 80), "goal": trim_words(longing.strip(), 25), "unfinished": ""}

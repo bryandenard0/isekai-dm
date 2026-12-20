@@ -193,8 +193,9 @@ def screen(srd: Srd, c: dict) -> Screen:
         if c["draft"] is None:
             return Screen("The goddess writes your story…")
         d = c["draft"]
-        text = "\n\n".join(["Here is your story as I see it.", f"Old life: {d['backstory']}", f"Goal: {d['goal']}",
-                            f"Unfinished: {d['unfinished']}", "Keep it, ask me once more, or write your own."])
+        text = "\n\n".join(["Here is your story as I see it.", f"Old life: {d['backstory'] or '—'}",
+                            f"Goal: {d['goal'] or '—'}", f"Unfinished: {d['unfinished'] or '—'}",
+                            "Keep it, ask me once more, or write your own."])
         buttons = [VoidButton("Keep it", "keep", "success")]
         if not c["redrafted"]:
             buttons.append(VoidButton("Redraft (once)", "redraft"))

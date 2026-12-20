@@ -551,7 +551,7 @@ def test_bad_json_retries_once_then_keeps_the_answers(core):
     assert core.run(core.due(["g"])[0][0]) == []
     out = core.run(core.due(["g"])[0][0])
     assert out[0].text.startswith("The goddess can't put pen to paper right now.")
-    assert core.store.load_creation("g", "u5")["draft"]["backstory"] == "A clerk. A truck. My brother."
+    assert core.store.load_creation("g", "u5")["draft"]["backstory"] == "A clerk. Death: A truck."
 
 
 def test_offline_draft(core):
@@ -559,6 +559,8 @@ def test_offline_draft(core):
     out = core.run(core.due(["g"])[0][0])
     assert out[0].text.startswith("The goddess can't put pen to paper right now. I kept your answers")
     assert out[-1].buttons[0].label == "Keep it"
+    story = "\n".join(r.text for r in out)
+    assert "\nGoal: \n" not in story and "Unfinished: —" in story      # nothing shown as a bare label
 
 
 def _arrive(core, player="u5"):
@@ -579,7 +581,8 @@ def test_keep_arrives_in_aetheris(core):
     assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
                          "an invite.") and out[-1].archive
     p = core.store.load_profile("g", "Haru")
-    assert p["appearance"] == "Tall, with a scar." and p["backstory"] == "A clerk. A truck. My brother."
+    assert p["appearance"] == "Tall, with a scar." and p["backstory"] == "A clerk. Death: A truck."
+    assert p["goal"] == "My brother."     # the longing answer is the goal, not lost
     [r] = core.command("g", "u5", "reincarnate", display="Haru")
     assert r.text.startswith("You already play Haru.")
 
