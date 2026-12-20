@@ -714,7 +714,8 @@ def test_commands_add_steps_without_a_call(core):
     assert r.ephemeral
     assert len(core.dm.client.requests) == calls
     [r] = core.command("g", "u2", "board")
-    assert r.ephemeral and r.text.startswith("```")
+    assert r.ephemeral and r.image.startswith(b"\x89PNG")
+    assert len(core.dm.client.requests) == calls                  # drawing costs no call
 
 
 def test_outside_a_fight_the_commands_refuse(core):
@@ -784,8 +785,9 @@ def test_a_round_posts_the_engine_the_narration_the_board_and_the_next_prompt(co
     engine = texts[0]
     assert "🛡️ Kaito takes the Dodge action." in engine and "🛡️ Mira takes the Dodge action." in engine
     assert texts[1] == "Blades ring in the reeds."
-    assert texts[2].startswith("```") and texts[3].startswith("Round 2. Post what you do")
-    assert out[3].buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    assert len(out) == 3 and texts[2].startswith("Round 2. Post what you do")
+    assert out[2].buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    assert out[2].image.startswith(b"\x89PNG")
     request = core.dm.client.requests[-1]
     assert "never change who hit" in request.system[-1]["text"]
     assert "🛡️ Kaito takes the Dodge action." in request.messages[0]["content"]
@@ -799,8 +801,8 @@ def test_offline_the_engine_lines_stand_alone(core):
     core.dm.client = OfflineClient()
     core.command("g", "u1", "do", action="dodge")
     core.command("g", "u2", "do", action="dodge")
-    texts = [r.text for r in core.tick(["g"])]
-    assert len(texts) == 3 and texts[1].startswith("```") and texts[2].startswith("Round 2.")
+    out = core.tick(["g"])
+    assert len(out) == 2 and out[1].text.startswith("Round 2.") and out[1].image is not None
 
 
 def test_a_hidden_fighter_gets_the_board_privately(core):
@@ -816,7 +818,7 @@ def test_a_hidden_fighter_gets_the_board_privately(core):
     core.command("g", "u2", "do", action="dodge")
     out = core.tick(["g"])
     private = [r for r in out if r.dm]
-    assert [r.dm for r in private] == ["u1"] and private[0].text.startswith("```")
+    assert [r.dm for r in private] == ["u1"] and private[0].image.startswith(b"\x89PNG")
 
 
 def _last_round(core, hp_goblin=None, knock=None):
@@ -914,3 +916,106 @@ def test_a_hidden_fighters_plan_and_moves_stay_private(core):
     out = core.tick(["g"])
     thread = "\n".join(r.text for r in out if r.channel)
     assert "🏃 Kaito moves, unseen." in thread and "A7" not in thread
+
+
+
+def test_the_prompt_carries_the_board_image_with_everyone_glowing(core):
+    replies = _fight(core)
+    assert "```" not in replies[0].text and "Initiative:" in replies[0].text
+    prompt = replies[-1]
+    assert prompt.image.startswith(b"\x89PNG") and prompt.image_name == "board.png"
+    from isekai_dm.bot.fights import load_fight, waiting
+    assert waiting(load_fight(core.store, "g", "Lanterns")) == ["Kaito", "Mira"]
+
+
+def test_without_pillow_the_prompt_carries_the_text_board(core, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "isekai_dm.present.board_image", None)
+    prompt = _fight(core)[-1]
+    assert prompt.image is None and prompt.text.startswith("```") and "Round 1. Post what you do" in prompt.text
+
+
+def test_your_own_board_is_private_with_the_overlays_for_your_plan(core, monkeypatch):
+    _fight(core)
+    core.command("g", "u1", "move", square="B6")
+    seen = {}
+    import isekai_dm.present.board_overlay as bo
+    real = bo.overlay_for
+
+    def spy(enc, srd, viewer, plan):
+        seen["call"] = (viewer, plan)
+        return real(enc, srd, viewer, plan)
+    monkeypatch.setattr(bo, "overlay_for", spy)
+    [r] = core.command("g", "u1", "board")
+    assert r.ephemeral and r.image.startswith(b"\x89PNG") and not r.text
+    assert seen["call"] == ("Kaito", [{"kind": "move", "square": "B6"}])
+
+
+def test_a_hidden_players_board_shows_their_true_square(core):
+    from isekai_dm.bot.fights import load_fight, save_fight
+    from isekai_dm.present.board_image import render_board_image
+    _fight(core)
+    f = load_fight(core.store, "g", "Lanterns")
+    f.enc.hide_totals["Kaito"] = 20
+    save_fight(core.store, "g", f)
+    [r] = core.command("g", "u1", "board")
+    assert r.image != render_board_image(f.enc, f.names)          # not the public view
+    [t] = core.command("g", "u1", "board", view="text")
+    assert t.ephemeral and t.text.startswith("```") and "(hidden)" in t.text
+
+
+def test_board_text_and_outside_a_fight(core):
+    _party(core)
+    [r] = core.command("g", "u1", "board")
+    assert r.text == "You're not in a fight." and r.ephemeral
+
+
+def _next_to_goblin(core):
+    from isekai_dm.bot.fights import load_fight, save_fight
+    _fight(core)
+    f = load_fight(core.store, "g", "Lanterns")
+    f.enc.board.positions["Kaito"] = f.enc.board.square("C4")       # next to the goblin at D4
+    save_fight(core.store, "g", f)
+
+
+def test_a_warning_carries_move_anyway_and_disengage_first(core):
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    assert "⚠️" in r.text
+    labels = [b.label for b in r.buttons]
+    assert labels == ["Move anyway", "Disengage first"]
+    assert r.buttons[0].custom_id.startswith("isekai:fight:g:Lanterns:anyway:u1:1:")
+    [plain] = core.command("g", "u2", "move", square="A6")
+    assert "⚠️" not in plain.text and plain.buttons == ()
+
+
+def test_move_anyway_keeps_the_plan(core):
+    from isekai_dm.bot.fights import load_fight
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    [out] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert out.edit and out.text.endswith("👍 Kaito moves anyway.") and out.buttons == ()
+    assert load_fight(core.store, "g", "Lanterns").plans["Kaito"] == [{"kind": "move", "square": "A4"}]
+
+
+def test_disengage_first_puts_it_before_the_move(core):
+    from isekai_dm.bot.fights import load_fight
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    [out] = core.button("g", "u1", r.buttons[1].custom_id)
+    assert out.edit and out.text == "📝 Kaito: disengage, then move to A4." and out.buttons == ()
+    assert load_fight(core.store, "g", "Lanterns").plans["Kaito"][0] == {"kind": "disengage"}
+    [again] = core.button("g", "u1", r.buttons[1].custom_id)
+    assert again.ephemeral and again.text == "That plan has changed; post again."
+
+
+def test_warning_buttons_refuse_others_and_stale_plans(core):
+    _next_to_goblin(core)
+    [r] = core.command("g", "u1", "move", square="A4")
+    [other] = core.button("g", "u2", r.buttons[0].custom_id)
+    assert other.ephemeral and other.text == "That's someone else's plan."
+    core.command("g", "u1", "move", square="A3")
+    [stale] = core.button("g", "u1", r.buttons[0].custom_id)
+    assert stale.text == "That plan has changed; post again."
+    [bad] = core.button("g", "u1", "isekai:fight:g:Lanterns:dance")
+    assert bad.text == "That button isn't one of mine."

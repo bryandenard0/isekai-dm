@@ -13,8 +13,8 @@ authors = [{ name = "Denard Bryan" }]
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
-bot = ["discord.py>=2.4", "psycopg[binary]>=3.2"]
+dev = ["pytest>=8", "ruff>=0.6", "pillow>=10.4"]
+bot = ["discord.py>=2.4", "psycopg[binary]>=3.2", "pillow>=10.4"]
 ai = ["anthropic>=2.23"]
 
 [project.scripts]

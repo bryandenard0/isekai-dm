@@ -52,8 +52,10 @@ from isekai_dm.bot.fights import (
     UNREADABLE,
     FightError,
     add_step,
+    board_image,
     board_text,
     check_steps,
+    disengage_first,
     echo,
     end_fight,
     extend,
@@ -61,11 +63,13 @@ from isekai_dm.bot.fights import (
     hidden,
     load_fight,
     next_round,
+    plan_digest,
     resolve_round,
     round_due,
     round_prompt,
     save_fight,
     set_plan,
+    warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
 from isekai_dm.bot.lessons import CORE, fight_lessons, lessons_for
@@ -152,6 +156,8 @@ class Reply:
     private_thread: str | None = None  # create a private thread with this name for `for_player`, then call
     for_player: str | None = None      # BotCore.void_thread_created
     archive: bool = False        # with channel: archive the thread after posting
+    image: bytes | None = None   # a PNG to attach (the battle board)
+    image_name: str = "board.png"
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -772,8 +778,8 @@ class BotCore:
         set_plan(self.store, turn.server, fight, turn.plan, steps)
         if hidden(fight, turn.plan):                  # a hidden fighter's plan names squares: only they see it
             return [Reply(f"📝 {me.name} has a plan.", channel=turn.thread),
-                    Reply(echo(fight, self.srd, turn.plan, steps), dm=turn.plan)]
-        return _replies(echo(fight, self.srd, turn.plan, steps), channel=turn.thread)
+                    self._echo(turn.server, fight, turn.plan, steps, dm=turn.plan)]
+        return [self._echo(turn.server, fight, turn.plan, steps, channel=turn.thread)]
 
     def _round_turn(self, turn: Turn) -> list[Reply]:
         """Play out the round: the engine's lines, the DM's narration, then the board and the next prompt. Hidden
@@ -796,11 +802,10 @@ class BotCore:
         story = self.dm.narrate_round(server, party, fighters, lines)
         if story:
             out += _replies(story, channel=turn.thread)
-        out += [Reply(view, dm=p) for p, view in result.private.items()]
+        out += [self._board_reply(fight, name, dm=p) for p, name in result.private.items()]
         if result.over is not None:
             return out + self._fight_over(server, fight, result.over)
         next_round(self.store, server, fight, now)
-        out.append(Reply(board_text(fight), channel=turn.thread))
         return out + self._round_prompt(server, party, turn.thread)
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
@@ -825,18 +830,42 @@ class BotCore:
         return _replies("\n".join([end, *learned]), channel=fight.thread)
 
     def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
-        try:
-            _p, _k, target_server, party, action = custom_id.split(":", 4)
-        except ValueError:
+        target_server, _, rest = custom_id.removeprefix("isekai:fight:").partition(":")
+        parts = rest.rsplit(":", 4)
+        if len(parts) == 5 and parts[1] in ("anyway", "disengage"):
+            party, action, owner, round_no, digest = parts
+        else:
+            party, _, action = rest.rpartition(":")
+            owner = round_no = digest = ""
+        if not party or action not in ("more", "anyway", "disengage"):
             return [Reply("That button isn't one of mine.", ephemeral=True)]
         fight = load_fight(self.store, server, party, self.clock()) if target_server == server else None
-        if fight is None or action != "more":
+        if fight is None:
             return [Reply("That fight is over.", ephemeral=True)]
+        if action != "more":
+            return self._warning_press(server, fight, player, action, owner, round_no, digest)
         try:
             text = extend(self.store, server, fight, player)
         except FightError as e:
             return [Reply(str(e), ephemeral=True)]
         return [Reply(text, channel=fight.thread)]
+
+    def _warning_press(self, server, fight, player, action, owner, round_no, digest) -> list[Reply]:
+        """Move anyway or Disengage first, on a plan's opportunity-attack warning: only its own player, once."""
+        if player != owner:
+            return [Reply("That's someone else's plan.", ephemeral=True)]
+        name = fight.fighters.get(player)
+        steps = fight.plans.get(name) if name else None
+        if str(fight.round) != round_no or not steps or plan_digest(steps) != digest:
+            return [Reply("That plan has changed; post again.", ephemeral=True)]
+        if action == "anyway":
+            return [Reply(f"{echo(fight, self.srd, player, steps)}\n👍 {name} moves anyway.", edit=True)]
+        try:
+            steps = check_steps(fight, player, disengage_first(steps))
+        except FightError as e:
+            return [Reply(str(e), ephemeral=True)]
+        set_plan(self.store, server, fight, player, steps)
+        return [Reply(echo(fight, self.srd, player, steps), edit=True)]
 
     def _round_prompt(self, server: str, party: str, thread: str) -> list[Reply]:
         """The round's prompt and its button, once per round."""
@@ -846,7 +875,14 @@ class BotCore:
         fight.announced = True
         save_fight(self.store, server, fight)
         more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
-        return [Reply(round_prompt(fight), channel=thread or fight.thread, buttons=(more,))]
+        image = board_image(fight)
+        text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
+        return [Reply(text, channel=thread or fight.thread, buttons=(more,), image=image)]
+
+    def _board_reply(self, fight, viewer: str, *, overlay=None, glow: bool = False, **kw) -> Reply:
+        """A viewer's own board: the image, or the text board without Pillow."""
+        image = board_image(fight, viewer, glow=glow, overlay=overlay)
+        return Reply("" if image else board_text(fight, viewer), image=image, **kw)
 
     def _my_fight(self, server: str, player: str):
         party = party_of(self.store, server, player)
@@ -860,8 +896,17 @@ class BotCore:
         steps = add_step(self.store, server, fight, player, step)
         if hidden(fight, player):
             return [Reply(f"📝 {fight.fighters[player]} has a plan.", channel=fight.thread),
-                    Reply(echo(fight, self.srd, player, steps), ephemeral=True)]
-        return [Reply(echo(fight, self.srd, player, steps), channel=fight.thread)]
+                    self._echo(server, fight, player, steps, ephemeral=True)]
+        return [self._echo(server, fight, player, steps, channel=fight.thread)]
+
+    def _echo(self, server: str, fight, player: str, steps: list[dict], **kw) -> Reply:
+        """The plan's echo; with the opportunity-attack warning it carries Move anyway and Disengage first."""
+        text = echo(fight, self.srd, player, steps)
+        buttons = ()
+        if warning(fight, self.srd, player, steps):
+            base = f"isekai:fight:{server}:{fight.party}:{{}}:{player}:{fight.round}:{plan_digest(steps)}"
+            buttons = (Button("Move anyway", base.format("anyway")), Button("Disengage first", base.format("disengage")))
+        return Reply(text, buttons=buttons, **kw)
 
     def _cmd_move(self, server, player, square: str):
         return self._add_step(server, player, {"kind": "move", "square": square})
@@ -875,6 +920,14 @@ class BotCore:
     def _cmd_do(self, server, player, action: str, target: str | None = None):
         return self._add_step(server, player, {"kind": action, "target": target})
 
-    def _cmd_board(self, server, player):
+    def _cmd_board(self, server, player, view: str | None = None):
+        """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""
         fight = self._my_fight(server, player)
-        return [Reply(board_text(fight, fight.fighters[player]), ephemeral=True)]
+        name = fight.fighters[player]
+        if view == "text":
+            return [Reply(board_text(fight, name), ephemeral=True)]
+        overlay = None
+        if fight.enc.combatants[name].conscious:
+            from isekai_dm.present.board_overlay import overlay_for
+            overlay = overlay_for(fight.enc, self.srd, name, fight.plans.get(name))
+        return [self._board_reply(fight, name, overlay=overlay, glow=True, ephemeral=True)]

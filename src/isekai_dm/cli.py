@@ -598,6 +598,8 @@ def main(argv: list[str] | None = None) -> int:
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
                           "story memory across two sessions, teaching, the White Void, or a fight.")
+    bot.add_argument("--boards", default=None, metavar="DIR",
+                     help="With --dry-run fight: save every board image the fight posts into this folder.")
     bot.add_argument("--live-check", action="store_true",
                      help="Make two real DM calls (needs ANTHROPIC_API_KEY; costs a few cents) and show tokens and cost.")
     args = parser.parse_args(argv)
@@ -631,7 +633,7 @@ def main(argv: list[str] | None = None) -> int:
         return live_check()
     elif args.command == "bot" and args.dry_run and args.scene == "fight":
         from isekai_dm.cli_bot import fight_dry_run
-        fight_dry_run()
+        fight_dry_run(boards=args.boards)
     elif args.command == "bot" and args.dry_run and args.scene == "void":
         from isekai_dm.cli_bot import void_dry_run
         void_dry_run()

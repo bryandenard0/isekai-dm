@@ -88,14 +88,16 @@ Every character the White Void makes is built and checked by the rules engine; t
 
 When combat breaks out, the DM describes the battlefield (SRD monsters, walls and terrain, starting squares, the light) and the rules engine checks it, rolls initiative and posts the board. From then on the engine runs the fight.
 
-- **Post freely, resolve in order:** each round, players post what they do in their own words ("I run into the smoke and hide") or with **`/move`**, **`/attack`**, **`/cast`** and **`/do`** (dodge, dash, disengage, hide, search, help). The bot echoes each plan, with a warning when a move would provoke an opportunity attack. A newer message replaces the plan; a message that starts with `(` is table talk.
+- **The board is an image:** each round's prompt carries the battle board, drawn by code from the engine's own data (no AI, no cost): a lettered grid, walls, rubble, water, fog and darkness, gold rings for the party and red for enemies, an HP bar under each token (enemies' bars show no numbers), and a glow on every fighter who still has to post a plan. Tokens show initials until portraits exist.
+- **Post freely, resolve in order:** each round, players post what they do in their own words ("I run into the smoke and hide") or with **`/move`**, **`/attack`**, **`/cast`** and **`/do`** (dodge, dash, disengage, hide, search, help). The bot echoes each plan. When a move would provoke an opportunity attack, the echo warns and offers **Move anyway** and **Disengage first**. A newer message replaces the plan; a message that starts with `(` is table talk.
 - **The clock:** the round plays out when every fighter has a plan, or after 2 minutes. Anyone in the fight can press **Need more time** once per round for 2 more minutes. A fighter with no plan takes the Dodge action.
 - **The engine plays the enemies:** they go for the nearest fighter they can see, close in and attack, by the same rules as everyone else.
 - **Every number is the engine's:** Haiku only turns a player's words into steps, and the DM narrates each round after the engine has played it.
-- **Hidden means hidden:** the thread's board shows `?` where a hidden character was last seen; that player gets their true square by direct message. **`/board`** shows the board as you see it.
+- **Hidden means hidden:** the thread's board shows a faded `?` where a hidden character was last seen or heard; that player gets their own board, with their true square, by direct message.
+- **Your own board:** **`/board`** sends you, privately, the board with the teaching overlays: the squares you can reach this round in blue, enemy reach striped red, your planned move as a dashed arrow with its distance, and whether you can hide where you stand. **`/board view:text`** is the text grid, for screen readers and slow connections.
 - **Tutorial fights don't kill:** a character at 0 HP is knocked out, wakes at 1 HP when the fight ends, and the DM writes what it cost them. Fights teach the initiative, attack and damage lessons.
 
-A fight survives a bot restart and a session ending; it resumes at the next session. `isekai-dm bot --dry-run fight` shows a whole fight offline.
+A fight survives a bot restart and a session ending; it resumes at the next session. `isekai-dm bot --dry-run fight` shows a whole fight offline; add `--boards DIR` to save every board image it posts. The images need Pillow, which comes with the `bot` extra; without it, every post uses the text board.
 
 ## Attribution
 
