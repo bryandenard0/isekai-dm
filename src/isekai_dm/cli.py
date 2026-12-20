@@ -592,6 +592,7 @@ def main(argv: list[str] | None = None) -> int:
                        help="demo (default): offers, Status screen and a fight. build: regenerate the library.")
     gifts.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable demo.")
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
+    sub.add_parser("health", help="Exit 0 if the running bot's heartbeat is fresh (Docker's healthcheck).")
     bot = sub.add_parser("bot", help="Run the Discord bot (needs DISCORD_TOKEN), or --dry-run a scripted session.")
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
     bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
@@ -630,6 +631,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "gifts":
         from isekai_dm.cli_gifts import GIFTS_SEED, gifts_demo
         gifts_demo(GIFTS_SEED if args.seed is None else args.seed)
+    elif args.command == "health":
+        from isekai_dm.cli_bot import health
+        return health()
     elif args.command == "bot" and args.live_check:
         from isekai_dm.cli_bot import live_check
         return live_check()

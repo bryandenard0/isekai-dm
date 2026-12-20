@@ -1,4 +1,4 @@
-"""Bot settings, read from the environment (a local .env file; SSM Parameter Store comes in Plan 9)."""
+"""Bot settings, read from the environment, a local .env file, or SSM Parameter Store."""
 from __future__ import annotations
 
 import os
@@ -12,7 +12,7 @@ class MissingToken(RuntimeError):
 
 @dataclass(frozen=True)
 class Settings:
-    discord_token: str = ""
+    discord_token: str = field(default="", repr=False)
     database_url: str = "sqlite:///isekai.db"
     adventures_channel: str = "adventures"
     batch_seconds: float = 4
@@ -31,6 +31,8 @@ class Settings:
     session_token_budget: int = 400_000
     dm_log_lines: int = 40
     bible_max_chars: int = 12_000
+    log_level: str = "INFO"
+    heartbeat_file: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -56,6 +58,8 @@ class Settings:
             session_token_budget=int(env.get("SESSION_TOKEN_BUDGET") or d.session_token_budget),
             dm_log_lines=int(env.get("DM_LOG_LINES") or d.dm_log_lines),
             bible_max_chars=int(env.get("BIBLE_MAX_CHARS") or d.bible_max_chars),
+            log_level=env.get("LOG_LEVEL", "").strip().upper() or d.log_level,
+            heartbeat_file=env.get("HEARTBEAT_FILE", "").strip(),
         )
 
     def require_token(self) -> str:

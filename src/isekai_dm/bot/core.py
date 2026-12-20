@@ -76,6 +76,7 @@ from isekai_dm.bot.fights import (
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
 from isekai_dm.bot.lessons import CORE, fight_lessons, lessons_for
+from isekai_dm.bot.logs import HEARTBEAT_EVERY, Heartbeat
 from isekai_dm.bot.parties import (
     create_party,
     invite,
@@ -238,10 +239,23 @@ class BotCore:
         self._openings: list[Turn] = []                  # sessions started since the last tick
         self._plans: list[Turn] = []                     # fighters' messages waiting to be read into plans
         self._rounds: set[tuple[str, str]] = set()       # fights whose round is queued or running
+        self.heartbeat = Heartbeat(settings.heartbeat_file) if settings.heartbeat_file else None
+        self._last_beat_log: float | None = None
         check_model(settings.dm_model)                   # an unpriced model is a startup error
         self.dm = DM(client=client or make_client(settings), srd=srd, store=store, settings=settings,
                      rules=dm_rules(), primer=primer if primer is not None else load_primer(settings.world_primer),
                      clock=clock, rng=self.rng)
+
+    def _beat(self, now: float) -> None:
+        """Touch the heartbeat file on every tick, and log `heartbeat` every few minutes for the CloudWatch alarm."""
+        if self.heartbeat is not None:
+            try:
+                self.heartbeat.beat(now)
+            except OSError as e:
+                log.warning("Couldn't write the heartbeat file: %s", e)
+        if self._last_beat_log is None or now - self._last_beat_log >= HEARTBEAT_EVERY:
+            self._last_beat_log = now
+            log.info("heartbeat")
 
     # --- slash commands ------------------------------------------------------------------
     def command(self, server: str, player: str, command: str, /, *, is_admin: bool = False, **args) -> list[Reply]:
@@ -700,6 +714,7 @@ class BotCore:
     def due(self, servers: Iterable[str]) -> tuple[list[Turn], list[Reply]]:
         """The pause notices and the DM turns that are due (wrap-ups, openings, then batches). Quick: no model calls."""
         now = self.clock()
+        self._beat(now)
         out: list[Reply] = []
         for server in servers:
             for party, text in check_pauses(self.store, server, now, self.settings.pause_minutes):

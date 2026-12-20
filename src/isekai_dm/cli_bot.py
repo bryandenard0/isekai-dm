@@ -128,8 +128,30 @@ def dry_run(seed: int = BOT_SEED) -> None:
         print(f"[{_clock_text(e.at)}] {e.kind:<7} {who}: {e.text}")
 
 
+def health() -> int:
+    """Docker's healthcheck: is the running bot's scheduler still ticking?"""
+    import time
+
+    from isekai_dm.bot.logs import HEARTBEAT_MAX_AGE, Heartbeat
+    path = Settings.from_env({**load_dotenv(), **os.environ}).heartbeat_file
+    if not path:
+        print("No heartbeat file is set (HEARTBEAT_FILE).")
+        return 1
+    age = Heartbeat(path).age(time.time())
+    if age is None:
+        print(f"No heartbeat at {path} yet.")
+        return 1
+    if age > HEARTBEAT_MAX_AGE:
+        print(f"The heartbeat is stale: {age:.0f} seconds old.")
+        return 1
+    print(f"Healthy: the last tick was {age:.0f} seconds ago.")
+    return 0
+
+
 def run_bot() -> int:
     settings = Settings.from_env({**load_dotenv(), **os.environ})
+    from isekai_dm.bot.logs import setup_logging
+    setup_logging(settings.log_level)
     try:
         token = settings.require_token()
     except MissingToken as e:
