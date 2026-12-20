@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from isekai_dm.combat import ActionError
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import add_condition, remove_condition
 from isekai_dm.rules.dice import Rng
@@ -175,6 +176,22 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
         c.stable = True
         c.death_successes = c.death_failures = 0
     return DeathSaveResult(roll, roll >= 10, successes, failures, c.stable, c.dead, regained)
+
+
+REVIVIFY_ROUNDS = 10   # one minute
+
+
+def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
+    """Revivify (SRD 5.2.1): a creature that died within the last minute returns with 1 Hit Point. The diamond
+    (300+ GP) is consumed; the caller spends it."""
+    if not c.dead:
+        raise ActionError(f"{c.name} isn't dead.")
+    if c.died_round is None or now_round - c.died_round > REVIVIFY_ROUNDS:
+        raise ActionError("Too late: Revivify works within a minute of death.")
+    if not diamond:
+        raise ActionError("Revivify needs a diamond worth 300 gp, and it's used up.")
+    c.dead, c.died_round, c.hp = False, None, 1
+    _wake(c)
 
 
 def stabilize(c: Combatant) -> None:

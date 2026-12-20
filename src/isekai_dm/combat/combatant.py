@@ -38,6 +38,7 @@ class Combatant:
     stable: bool = False
     knocked_out: bool = False
     dead: bool = False
+    died_round: int | None = None   # the encounter round of death (Revivify works within 10)
     protected: bool = False
     character: Character | None = None
     monster_index: str | None = None

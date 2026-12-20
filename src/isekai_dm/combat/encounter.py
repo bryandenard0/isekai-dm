@@ -105,6 +105,12 @@ def _wants_distant(metamagic) -> bool:
             continue
     return False
 
+
+def knows_spare_the_dying(c: Combatant) -> bool:
+    ch = c.character
+    return ch is not None and any(n.strip().lower() in ("spare the dying", "spare-the-dying") for n in ch.cantrips)
+
+
 class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
                 GiftFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
@@ -214,9 +220,59 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             r = death_save(c, self.rng)
             outcome = "success" if r.success else "failure"
             notes.append(f"{c.name} makes a death saving throw: {r.roll} ({outcome}).")
+        self._record_deaths()
+        return notes
+
+    def _record_deaths(self) -> None:
+        """Stamp the round on anyone who died since the last look (Revivify counts from it)."""
+        for c in self.combatants.values():
+            if c.dead and getattr(c, "died_round", None) is None:
+                c.died_round = self.round
+
+    @staticmethod
+    def dying(c: Combatant) -> bool:
+        return c.kind == "character" and c.hp == 0 and not (c.dead or c.stable or c.protected)
+
+    def medicine_check(self, tender: Combatant, patient: Combatant) -> tuple[CheckResult, str]:
+        """The Help action on a creature at 0 HP: DC 10 Wisdom (Medicine); success makes it stable."""
+        from isekai_dm.combat.hp import stabilize
+        result = ability_check(load_srd(), tender.character, "wis", skill="medicine", dc=10, rng=self.rng)
+        if result.success:
+            stabilize(patient)
+            return result, (f"{tender.name} tends {patient.name}: Medicine {result.total} against DC 10, a success. "
+                            f"{patient.name} is stable.")
+        return result, f"{tender.name} tends {patient.name}: Medicine {result.total} against DC 10, not enough."
+
+    def finish_dying(self, tender_id: str | None = None) -> list[str]:
+        """The fight is over and someone is dying: roll on, round by round, until each is stable or dead. A standing
+        tender (the party won) helps after each save: Spare the Dying if they know it, else the Medicine check."""
+        from isekai_dm.combat.hp import stabilize
+        tender = self.combatants.get(tender_id) if tender_id else None
+        notes: list[str] = []
+        while True:
+            patients = [c for c in self.combatants.values() if self.dying(c)]
+            if not patients:
+                break
+            for c in patients:
+                r = death_save(c, self.rng)
+                notes.append(f"{c.name} makes a death saving throw: {r.roll} ({'success' if r.success else 'failure'}).")
+                if c.dead:
+                    notes.append(f"{c.name} has died.")
+                    continue
+                if c.stable or c.hp > 0:
+                    notes.append(f"{c.name} is stable." if c.stable else f"{c.name} regains 1 hit point.")
+                    continue
+                if tender is not None and tender.conscious and tender.character is not None:
+                    if knows_spare_the_dying(tender):
+                        stabilize(c)
+                        notes.append(f"{tender.name} casts Spare the Dying: {c.name} is stable.")
+                    else:
+                        notes.append(self.medicine_check(tender, c)[1])
+        self._record_deaths()
         return notes
 
     def end_turn(self) -> str:
+        self._record_deaths()
         self.offers.clear()
         self.offer_squares.clear()
         self.combatants[self.current].effects.discard("steady-aim")
