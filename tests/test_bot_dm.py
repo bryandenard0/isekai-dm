@@ -416,7 +416,7 @@ def test_the_dm_starts_a_fight(srd, world):
                              text_result("Steel flashes in the reeds.", WARM)])
     posts = _turn(_dm(srd, world, client))
     assert posts[0].startswith("⚔️ A fight! A goblin leaps from the reeds.\nInitiative:\n1. ")
-    assert "```" in posts[0] and posts[-1] == "Steel flashes in the reeds."
+    assert "```" not in posts[0] and posts[-1] == "Steel flashes in the reeds."
     fight = world.load_fight("g", "Lanterns")
     assert set(fight["fighters"]) == {"u1", "u2"}         # the session's players, not Goro
     tools = [t["name"] for t in client.requests[0].tools]

@@ -694,7 +694,11 @@ def fight_dry_run(seed: int = DM_SEED) -> None:
         for r in replies:
             head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
                     else "   [#Lanterns thread] " if r.channel else "   ")
-            for i, line in enumerate(r.text.split("\n")):
+            lines = r.text.split("\n") if r.text else []
+            if r.image:
+                whose = f"{who[r.dm]}'s own board" if r.dm else "the board"
+                lines.append(f"🖼️ [{whose}, as an image]")
+            for i, line in enumerate(lines):
                 print(f"{head if i == 0 else '   '}{line}")
             if r.buttons:
                 print("   " + " · ".join(f"[{b.label}]" for b in r.buttons))

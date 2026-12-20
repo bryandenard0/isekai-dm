@@ -189,9 +189,24 @@ def board_text(fight: Fight, viewer: str | None = None) -> str:
     return "```\n" + render_board_text(fight.enc, fight.names, viewer) + "\n```"
 
 
+def waiting(fight: Fight) -> list[str]:
+    """Conscious fighters without a plan this round: they glow on the board."""
+    return [n for n in conscious_fighters(fight) if n not in fight.plans]
+
+
+def board_image(fight: Fight, viewer: str | None = None, *, glow: bool = True, overlay=None) -> bytes | None:
+    """The board as a PNG, or None when Pillow isn't installed (the posts then use the text board)."""
+    try:
+        from isekai_dm.present.board_image import render_board_image
+    except ImportError:
+        return None
+    return render_board_image(fight.enc, fight.names, viewer=viewer, waiting=waiting(fight) if glow else (),
+                              overlay=overlay)
+
+
 def opening_text(fight: Fight) -> str:
-    return (f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}\n"
-            f"{board_text(fight)}")
+    """The fight's first post: the board comes with the round's prompt."""
+    return f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}"
 
 
 def round_prompt(fight: Fight) -> str:
@@ -399,7 +414,7 @@ def fill_timeouts(fight: Fight) -> list[str]:
 @dataclass
 class RoundResult:
     lines: list[str]
-    private: dict[str, str]          # player -> their own board, while hidden
+    private: dict[str, str]          # player -> their fighter, still hidden: they get their own board
     over: str | None                 # "party" | "enemy" when a side has won
 
 
@@ -487,7 +502,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
             fight.attacked.add(name)
         if enc.combatants[name].hp < hp[name] or enc.combatants[name].knocked_out:
             fight.hurt.add(name)
-    private = {p: board_text(fight, n) for p, n in fight.fighters.items() if n in enc.hide_totals}
+    private = {p: n for p, n in fight.fighters.items() if n in enc.hide_totals}
     return RoundResult(lines, private, enc.is_over())
 
 

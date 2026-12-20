@@ -784,8 +784,9 @@ def test_a_round_posts_the_engine_the_narration_the_board_and_the_next_prompt(co
     engine = texts[0]
     assert "🛡️ Kaito takes the Dodge action." in engine and "🛡️ Mira takes the Dodge action." in engine
     assert texts[1] == "Blades ring in the reeds."
-    assert texts[2].startswith("```") and texts[3].startswith("Round 2. Post what you do")
-    assert out[3].buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    assert len(out) == 3 and texts[2].startswith("Round 2. Post what you do")
+    assert out[2].buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    assert out[2].image.startswith(b"\x89PNG")
     request = core.dm.client.requests[-1]
     assert "never change who hit" in request.system[-1]["text"]
     assert "🛡️ Kaito takes the Dodge action." in request.messages[0]["content"]
@@ -799,8 +800,8 @@ def test_offline_the_engine_lines_stand_alone(core):
     core.dm.client = OfflineClient()
     core.command("g", "u1", "do", action="dodge")
     core.command("g", "u2", "do", action="dodge")
-    texts = [r.text for r in core.tick(["g"])]
-    assert len(texts) == 3 and texts[1].startswith("```") and texts[2].startswith("Round 2.")
+    out = core.tick(["g"])
+    assert len(out) == 2 and out[1].text.startswith("Round 2.") and out[1].image is not None
 
 
 def test_a_hidden_fighter_gets_the_board_privately(core):
@@ -816,7 +817,7 @@ def test_a_hidden_fighter_gets_the_board_privately(core):
     core.command("g", "u2", "do", action="dodge")
     out = core.tick(["g"])
     private = [r for r in out if r.dm]
-    assert [r.dm for r in private] == ["u1"] and private[0].text.startswith("```")
+    assert [r.dm for r in private] == ["u1"] and private[0].image.startswith(b"\x89PNG")
 
 
 def _last_round(core, hp_goblin=None, knock=None):
@@ -914,3 +915,20 @@ def test_a_hidden_fighters_plan_and_moves_stay_private(core):
     out = core.tick(["g"])
     thread = "\n".join(r.text for r in out if r.channel)
     assert "🏃 Kaito moves, unseen." in thread and "A7" not in thread
+
+
+
+def test_the_prompt_carries_the_board_image_with_everyone_glowing(core):
+    replies = _fight(core)
+    assert "```" not in replies[0].text and "Initiative:" in replies[0].text
+    prompt = replies[-1]
+    assert prompt.image.startswith(b"\x89PNG") and prompt.image_name == "board.png"
+    from isekai_dm.bot.fights import load_fight, waiting
+    assert waiting(load_fight(core.store, "g", "Lanterns")) == ["Kaito", "Mira"]
+
+
+def test_without_pillow_the_prompt_carries_the_text_board(core, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "isekai_dm.present.board_image", None)
+    prompt = _fight(core)[-1]
+    assert prompt.image is None and prompt.text.startswith("```") and "Round 1. Post what you do" in prompt.text

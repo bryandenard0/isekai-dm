@@ -138,5 +138,5 @@ def test_a_hidden_fighter_gets_a_private_board():
     f.plans = {"Kaito": [{"kind": "hide"}], "Mira": [{"kind": "dodge"}]}
     r = resolve_round(f, SRD)
     assert "🫥 Kaito hides (Stealth 24)." in r.lines
-    assert set(r.private) == {"u1"} and r.private["u1"] == board_text(f, "Kaito")
-    assert board_text(f) != r.private["u1"]                   # the public board doesn't show his square
+    assert r.private == {"u1": "Kaito"}
+    assert board_text(f) != board_text(f, "Kaito")             # the public board doesn't show his square

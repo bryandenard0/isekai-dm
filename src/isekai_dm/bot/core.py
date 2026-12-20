@@ -52,6 +52,7 @@ from isekai_dm.bot.fights import (
     UNREADABLE,
     FightError,
     add_step,
+    board_image,
     board_text,
     check_steps,
     echo,
@@ -152,6 +153,8 @@ class Reply:
     private_thread: str | None = None  # create a private thread with this name for `for_player`, then call
     for_player: str | None = None      # BotCore.void_thread_created
     archive: bool = False        # with channel: archive the thread after posting
+    image: bytes | None = None   # a PNG to attach (the battle board)
+    image_name: str = "board.png"
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -796,11 +799,10 @@ class BotCore:
         story = self.dm.narrate_round(server, party, fighters, lines)
         if story:
             out += _replies(story, channel=turn.thread)
-        out += [Reply(view, dm=p) for p, view in result.private.items()]
+        out += [self._board_reply(fight, name, dm=p) for p, name in result.private.items()]
         if result.over is not None:
             return out + self._fight_over(server, fight, result.over)
         next_round(self.store, server, fight, now)
-        out.append(Reply(board_text(fight), channel=turn.thread))
         return out + self._round_prompt(server, party, turn.thread)
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
@@ -846,7 +848,14 @@ class BotCore:
         fight.announced = True
         save_fight(self.store, server, fight)
         more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
-        return [Reply(round_prompt(fight), channel=thread or fight.thread, buttons=(more,))]
+        image = board_image(fight)
+        text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
+        return [Reply(text, channel=thread or fight.thread, buttons=(more,), image=image)]
+
+    def _board_reply(self, fight, viewer: str, *, overlay=None, glow: bool = False, **kw) -> Reply:
+        """A viewer's own board: the image, or the text board without Pillow."""
+        image = board_image(fight, viewer, glow=glow, overlay=overlay)
+        return Reply("" if image else board_text(fight, viewer), image=image, **kw)
 
     def _my_fight(self, server: str, player: str):
         party = party_of(self.store, server, player)
