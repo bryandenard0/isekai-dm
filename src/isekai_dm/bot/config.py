@@ -37,6 +37,7 @@ class Settings:
     bible_max_chars: int = 12_000
     log_level: str = "INFO"
     heartbeat_file: str = ""
+    backup_url: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -64,6 +65,7 @@ class Settings:
             bible_max_chars=int(env.get("BIBLE_MAX_CHARS") or d.bible_max_chars),
             log_level=env.get("LOG_LEVEL", "").strip().upper() or d.log_level,
             heartbeat_file=env.get("HEARTBEAT_FILE", "").strip(),
+            backup_url=env.get("BACKUP_URL", "").strip(),
         )
 
     def require_token(self) -> str:

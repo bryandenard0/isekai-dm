@@ -593,6 +593,11 @@ def main(argv: list[str] | None = None) -> int:
     gifts.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable demo.")
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
     sub.add_parser("health", help="Exit 0 if the running bot's heartbeat is fresh (Docker's healthcheck).")
+    backup = sub.add_parser("backup", help="Write every table to a gzipped JSON file in a folder or on S3.")
+    backup.add_argument("--to", default=None, metavar="URL", help="A folder or s3://bucket/prefix/ (default BACKUP_URL).")
+    restore = sub.add_parser("restore", help="Load a backup file (a path or an s3:// key) into the database.")
+    restore.add_argument("source", metavar="URL", help="The backup file: a path or s3://bucket/key.")
+    restore.add_argument("--replace", action="store_true", help="Empty a database that has data first.")
     bot = sub.add_parser("bot", help="Run the Discord bot (needs DISCORD_TOKEN), or --dry-run a scripted session.")
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
     bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
@@ -631,6 +636,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "gifts":
         from isekai_dm.cli_gifts import GIFTS_SEED, gifts_demo
         gifts_demo(GIFTS_SEED if args.seed is None else args.seed)
+    elif args.command == "backup":
+        from isekai_dm.cli_bot import backup_command
+        return backup_command(args.to)
+    elif args.command == "restore":
+        from isekai_dm.cli_bot import restore_command
+        return restore_command(args.source, args.replace)
     elif args.command == "health":
         from isekai_dm.cli_bot import health
         return health()

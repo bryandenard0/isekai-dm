@@ -148,6 +148,51 @@ def health() -> int:
     return 0
 
 
+def _s3_for(url: str):
+    if not url.startswith("s3://"):
+        return None
+    import boto3  # the `aws` extra
+    return boto3.client("s3")
+
+
+def backup_command(to: str | None) -> int:
+    """`isekai-dm backup`: the nightly backup (logs `backup failed` for the CloudWatch alarm when it fails)."""
+    import logging
+    import time
+
+    from isekai_dm.bot.backup import BackupError, backup_to
+    from isekai_dm.bot.logs import setup_logging
+    log = logging.getLogger("isekai_dm.backup")
+    try:
+        settings = load_settings()
+        setup_logging(settings.log_level)
+        url = to or settings.backup_url
+        if not url:
+            print("Say where: --to DIR or s3://bucket/prefix/, or set BACKUP_URL.", file=sys.stderr)
+            return 2
+        where = backup_to(open_store(settings.database_url), url, time.time(), s3=_s3_for(url))
+    except (SettingsError, BackupError, OSError, ImportError) as e:
+        log.error("backup failed: %s", e)
+        return 1
+    except Exception as e:  # noqa: BLE001 -- boto3's and the database's errors: report and fail
+        log.error("backup failed: %s", type(e).__name__)
+        return 1
+    log.info("backup written to %s", where)
+    return 0
+
+
+def restore_command(source: str, replace: bool) -> int:
+    from isekai_dm.bot.backup import BackupError, restore_from
+    try:
+        settings = load_settings()
+        rows = restore_from(open_store(settings.database_url), source, s3=_s3_for(source), replace=replace)
+    except (SettingsError, BackupError, OSError) as e:
+        print(f"Restore failed: {e}", file=sys.stderr)
+        return 1
+    print(f"Restored {rows} rows from {source}.")
+    return 0
+
+
 def run_bot() -> int:
     try:
         settings = load_settings()
