@@ -18,7 +18,7 @@ from isekai_dm.ai.client import (
 )
 from isekai_dm.ai.pricing import price_cents
 from isekai_dm.bot.admin import record_spend
-from isekai_dm.bot.config import MissingToken, Settings, load_dotenv
+from isekai_dm.bot.config import MissingToken, Settings, SettingsError, load_dotenv, load_settings
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.store import SqliteStore, open_store
 from isekai_dm.srd import load_srd
@@ -128,8 +128,79 @@ def dry_run(seed: int = BOT_SEED) -> None:
         print(f"[{_clock_text(e.at)}] {e.kind:<7} {who}: {e.text}")
 
 
+def health() -> int:
+    """Docker's healthcheck: is the running bot's scheduler still ticking?"""
+    import time
+
+    from isekai_dm.bot.logs import HEARTBEAT_MAX_AGE, Heartbeat
+    path = os.environ.get("HEARTBEAT_FILE") or load_dotenv().get("HEARTBEAT_FILE", "")
+    if not path:
+        print("No heartbeat file is set (HEARTBEAT_FILE).")
+        return 1
+    age = Heartbeat(path).age(time.time())
+    if age is None:
+        print(f"No heartbeat at {path} yet.")
+        return 1
+    if age > HEARTBEAT_MAX_AGE:
+        print(f"The heartbeat is stale: {age:.0f} seconds old.")
+        return 1
+    print(f"Healthy: the last tick was {age:.0f} seconds ago.")
+    return 0
+
+
+def _s3_for(url: str):
+    if not url.startswith("s3://"):
+        return None
+    import boto3  # the `aws` extra
+    return boto3.client("s3")
+
+
+def backup_command(to: str | None) -> int:
+    """`isekai-dm backup`: the nightly backup (logs `backup failed` for the CloudWatch alarm when it fails)."""
+    import logging
+    import time
+
+    from isekai_dm.bot.backup import BackupError, backup_to
+    from isekai_dm.bot.logs import setup_logging
+    log = logging.getLogger("isekai_dm.backup")
+    try:
+        settings = load_settings()
+        setup_logging(settings.log_level)
+        url = to or settings.backup_url
+        if not url:
+            print("Say where: --to DIR or s3://bucket/prefix/, or set BACKUP_URL.", file=sys.stderr)
+            return 2
+        where = backup_to(open_store(settings.database_url), url, time.time(), s3=_s3_for(url))
+    except (SettingsError, BackupError, OSError, ImportError) as e:
+        log.error("backup failed: %s", e)
+        return 1
+    except Exception as e:  # noqa: BLE001 -- boto3's and the database's errors: report and fail
+        log.error("backup failed: %s", type(e).__name__)
+        return 1
+    log.info("backup written to %s", where)
+    return 0
+
+
+def restore_command(source: str, replace: bool) -> int:
+    from isekai_dm.bot.backup import BackupError, restore_from
+    try:
+        settings = load_settings()
+        rows = restore_from(open_store(settings.database_url), source, s3=_s3_for(source), replace=replace)
+    except (SettingsError, BackupError, OSError) as e:
+        print(f"Restore failed: {e}", file=sys.stderr)
+        return 1
+    print(f"Restored {rows} rows from {source}.")
+    return 0
+
+
 def run_bot() -> int:
-    settings = Settings.from_env({**load_dotenv(), **os.environ})
+    try:
+        settings = load_settings()
+    except SettingsError as e:
+        print(e, file=sys.stderr)
+        return 2
+    from isekai_dm.bot.logs import setup_logging
+    setup_logging(settings.log_level)
     try:
         token = settings.require_token()
     except MissingToken as e:
@@ -978,7 +1049,11 @@ def live_check() -> int:
     """One real opening scene for a two-character party, twice, then one real wrap-up, one real question to the
     goddess, one real backstory draft, and one real fight (the DM's layout and one round's narration), printing tokens,
     cache reads and the cost. Opt-in only: it spends real money (about 8 cents)."""
-    settings = Settings.from_env({**load_dotenv(), **os.environ})
+    try:
+        settings = load_settings()
+    except SettingsError as e:
+        print(e, file=sys.stderr)
+        return 2
     if not settings.anthropic_api_key:
         print("Set ANTHROPIC_API_KEY (see .env.example).", file=sys.stderr)
         return 2

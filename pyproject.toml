@@ -16,17 +16,13 @@ dependencies = []
 dev = ["pytest>=8", "ruff>=0.6", "pillow>=10.4"]
 bot = ["discord.py>=2.4", "psycopg[binary]>=3.2", "pillow>=10.4"]
 ai = ["anthropic>=2.23"]
+aws = ["boto3>=1.35"]
 
 [project.scripts]
 isekai-dm = "isekai_dm.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/isekai_dm"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"src/isekai_dm/srd/data" = "isekai_dm/srd/data"
-"src/isekai_dm/gifts/data" = "isekai_dm/gifts/data"
-"src/isekai_dm/ai/prompts" = "isekai_dm/ai/prompts"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

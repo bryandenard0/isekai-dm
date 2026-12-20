@@ -100,6 +100,44 @@ class SqlStore:
     def close(self) -> None:
         self._conn.close()
 
+    # --- backups (Plan 9) ---------------------------------------------------------------------
+    def all_rows(self, table: str) -> tuple[list[str], list[list]]:
+        """Every row of one of TABLES, with its column names, in a stable order."""
+        if table not in TABLES:
+            raise ValueError(f"Unknown table {table}")
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(f"SELECT * FROM {table}")
+            columns = [d[0] for d in cur.description]
+            rows = [list(r) for r in cur.fetchall()]
+            self._conn.commit()
+        rows.sort(key=lambda r: [str(v) for v in r])
+        return columns, rows
+
+    def put_rows(self, table: str, columns: list[str], rows: list[list]) -> None:
+        """Insert rows as they are (ids included), in one transaction."""
+        if table not in TABLES:
+            raise ValueError(f"Unknown table {table}")
+        if not rows:
+            return
+        sql = self._sql(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})")
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                for row in rows:
+                    cur.execute(sql, tuple(row))
+                self._after_import(cur, table, columns)
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def _after_import(self, cur, table: str, columns: list[str]) -> None:
+        """SQLite's AUTOINCREMENT follows explicit ids by itself; Postgres needs its sequence moved."""
+
+    def is_empty(self) -> bool:
+        return all(not self._exec(f"SELECT 1 FROM {t} LIMIT 1") for t in TABLES)
+
     def wipe(self) -> None:
         """Empty every table (test databases only)."""
         for table in TABLES:
@@ -322,6 +360,11 @@ class SqliteStore(SqlStore):
 class PostgresStore(SqlStore):
     _ph = "%s"
     _serial = "BIGSERIAL PRIMARY KEY"
+
+    def _after_import(self, cur, table: str, columns: list[str]) -> None:
+        if "id" in columns:
+            cur.execute(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                        f"COALESCE((SELECT MAX(id) FROM {table}), 1))")
 
     def __init__(self, url: str) -> None:
         import psycopg  # the bot extra; imported only here

@@ -1,0 +1,124 @@
+name: Deploy
+
+# Every push to main: run CI, build the ARM image, push it to ECR, and tell the server to start it.
+# Run it by hand with a tag to roll back to an image that is already in ECR.
+# It signs in to AWS with OIDC (no AWS keys in GitHub). Until the repository variable AWS_DEPLOY_ROLE is set
+# (see docs/runbook.md), it only runs CI and says so.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An image tag already in ECR (a rollback). Leave empty to build and deploy this commit."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  ready:
+    name: Is AWS set up?
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE }}
+        run: |
+          if [ -n "$ROLE" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::AWS_DEPLOY_ROLE isn't set, so nothing was deployed. See docs/runbook.md."
+          fi
+
+  deploy:
+    name: Build and deploy
+    needs: [ci, ready]
+    if: needs.ready.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      REPOSITORY: isekai-dm
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - id: tag
+        name: Choose the image tag
+        env:
+          ROLLBACK: ${{ inputs.tag }}
+        run: |
+          TAG="${ROLLBACK:-${GITHUB_SHA::12}}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" > /dev/null 2>&1; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "$TAG is already in ECR: deploying it as it is."
+          elif [ -n "$ROLLBACK" ]; then
+            echo "::error::There's no image tagged $ROLLBACK in ECR."
+            exit 1
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.tag.outputs.build == 'true'
+        uses: docker/setup-qemu-action@v3
+
+      - if: steps.tag.outputs.build == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - if: steps.tag.outputs.build == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ steps.tag.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start it on the server
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          COMMAND_ID="$(aws ssm send-command \
+            --document-name AWS-RunShellScript \
+            --targets Key=tag:App,Values=isekai-dm \
+            --comment "deploy $TAG" \
+            --timeout-seconds 600 \
+            --parameters "commands=[\"/usr/local/bin/isekai-deploy $TAG\"]" \
+            --query Command.CommandId --output text)"
+          echo "SSM command $COMMAND_ID"
+          for _ in $(seq 1 120); do
+            sleep 5
+            STATUS="$(aws ssm list-command-invocations --command-id "$COMMAND_ID" \
+              --query 'CommandInvocations[0].Status' --output text)"
+            case "$STATUS" in
+              Pending|InProgress|Delayed|None|"") continue ;;
+              *) break ;;
+            esac
+          done
+          aws ssm list-command-invocations --command-id "$COMMAND_ID" --details \
+            --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text
+          echo "Deploy of $TAG: $STATUS"
+          [ "$STATUS" = "Success" ]
