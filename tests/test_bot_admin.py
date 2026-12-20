@@ -194,7 +194,7 @@ def test_approve_builds_the_sibling(core):
     assert "🩸 Family quest, shared with Kaito:" in dm.text           # Spark Bloom is Rank S
     assert core.store.load_request("g", "claim-1")["status"] == "approved"
     [r] = core.command("g", "u2", "status")
-    assert "STATUS ─ Mei" in r.text and "Spark Bloom" in r.text
+    assert "STATUS · Mei" in r.text and "Spark Bloom" in r.text
 
 
 def test_no_family_quest_below_rank_a(core):

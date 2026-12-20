@@ -117,7 +117,7 @@ def test_party_create_asks_for_a_thread(core):
 def test_status_is_private_and_fenced(core):
     core.command("g", "u1", "pregen", name="Kaito")
     [r] = core.command("g", "u1", "status")
-    assert r.ephemeral and r.code and "STATUS ─ Kaito" in r.text and "🌀" in r.text
+    assert r.ephemeral and r.code and "STATUS · Kaito" in r.text and "🌀" in r.text
     [r] = core.command("g", "u7", "status")
     assert r.ephemeral and "/character pregen" in r.text
 
@@ -574,7 +574,7 @@ def test_keep_arrives_in_aetheris(core):
     texts = [r.text for r in out]
     assert texts[1] == "Then it's yours."
     status = next(r for r in out if r.code)
-    assert "STATUS ─ Haru" in status.text and status.channel == "v1"
+    assert "STATUS · Haru" in status.text and status.channel == "v1"
     assert any(t.startswith("The top line is your name, level and class.") for t in texts)
     assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
                          "an invite.") and out[-1].archive
