@@ -155,9 +155,11 @@ def test_only_main_of_this_repository_can_deploy():
     gh = tf("github_oidc.tf")
     trust = block(gh, "aws_iam_policy_document", "github_trust")
     assert '"repo:${var.github_repo}:ref:refs/heads/main"' in trust
+    assert '"repo:${var.github_repo_immutable}:ref:refs/heads/main"' in trust     # immutable subject claims
     assert 'values   = ["sts.amazonaws.com"]' in trust
     assert "StringLike" not in trust and "*" not in trust.split("sub")[1]      # no wildcard owner or branch
     assert 'default     = "bryandenard0/isekai-dm"' in tf("variables.tf")
+    assert 'default     = "bryandenard0@262887123/isekai-dm@1493254180"' in tf("variables.tf")
 
 
 def test_the_deploy_role_is_narrow():

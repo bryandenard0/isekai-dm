@@ -8,7 +8,7 @@ def test_demo_is_reproducible(capsys):
     first = capsys.readouterr().out
     main(["demo", "--seed", "7"])
     assert capsys.readouterr().out == first
-    assert "STATUS ─ Kaito · Lv 1 Rogue" in first
+    assert "STATUS · Kaito · Lv 1 Rogue" in first
     assert "📘 Your Dex save is +5" in first
     assert "Kunai (Dagger rules)" in first
 
@@ -136,7 +136,7 @@ def test_gifts_demo_is_reproducible(capsys):
     main(["gifts"])
     assert capsys.readouterr().out == first
     for needle in ("Kept: C 500 · B 300 · A 150 · S 50", "Rejected as over budget", "🌀 Offer 1 · ", "🌀 Offer 2 · ",
-                   "🌀 Offer 3 · ", "STATUS ─ Hana", "🌀 Gift:", "Drawback:", "💡 Gifts are this world's house rules",
+                   "🌀 Offer 3 · ", "STATUS · Hana", "🌀 Gift:", "Drawback:", "💡 Gifts are this world's house rules",
                    "return to the pool"):
         assert needle in first, needle
     assert first.count(" · Rank ") >= 3
@@ -151,7 +151,7 @@ def test_bot_dry_run_is_reproducible(capsys):
     main(["bot", "--dry-run"])
     assert capsys.readouterr().out == first
     for needle in ("Party Lanterns created", "2 of 4 here; a session needs 3", "🎲 The DM is not connected yet",
-                   "Session ended", "paused after 30 minutes", "STATUS ─ Kaito", "only Kaito sees this"):
+                   "Session ended", "paused after 30 minutes", "STATUS · Kaito", "only Kaito sees this"):
         assert needle in first, needle
     shown = first.split("=== The party log")[0]
     # with no API key the DM is offline: two opening scenes and three bursts, one reply each
@@ -171,7 +171,7 @@ def test_admin_dry_run_is_reproducible(capsys):
     main(["bot", "--dry-run", "admin"])
     assert capsys.readouterr().out == first
     for needle in ("The goddess considers the claim.", "🩸 Sibling claim", "[Approve] [Deny]",
-                   "Only members with the isekai-admin role", "✅ Approved", "STATUS ─ Mei", "switched off",
+                   "Only members with the isekai-admin role", "✅ Approved", "STATUS · Mei", "switched off",
                    "🤖 AI: $0.00 of $20.00", "📨 DM to"):
         assert needle in first, needle
     assert "<@" not in first                                 # mentions are shown as names
@@ -244,7 +244,7 @@ def test_void_dry_run_is_reproducible(capsys):
              "Kept. When portraits arrive", "Who were you in your old life?", "How did you die?",
              "What do you miss, or still want?", "[Keep it] · [Redraft (once)] · [I'll write my own]",
              "Goal: Keep the promises you make here, every one.", "[Keep it] · [I'll write my own]",
-             "STATUS ─ Haru Sato · Lv 1 Rogue", ("Saves: the ★ marks the two you're trained in, Dexterity and "
+             "STATUS · Haru Sato · Lv 1 Rogue", ("Saves: the ★ marks the two you're trained in, Dexterity and "
              "Intelligence"), "Haru Sato opens their eyes in Aetheris."]
     at = 0
     for step in steps:

@@ -19,6 +19,8 @@ class Settings:
     discord_token: str = field(default="", repr=False)
     database_url: str = field(default="sqlite:///isekai.db", repr=False)
     adventures_channel: str = "adventures"
+    void_channel: str = ""           # where White Void threads open; empty means the adventures channel
+    party_finder_channel: str = "party-finder"
     batch_seconds: float = 4
     batch_max_seconds: float = 12
     pause_minutes: float = 30
@@ -39,6 +41,11 @@ class Settings:
     heartbeat_file: str = ""
     backup_url: str = ""
 
+    @property
+    def void_home(self) -> str:
+        """The channel the White Void's private threads open in."""
+        return self.void_channel or self.adventures_channel
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
         env = os.environ if env is None else env
@@ -47,6 +54,8 @@ class Settings:
             discord_token=env.get("DISCORD_TOKEN", "").strip(),
             database_url=env.get("DATABASE_URL", "").strip() or d.database_url,
             adventures_channel=env.get("ADVENTURES_CHANNEL", "").strip() or d.adventures_channel,
+            void_channel=env.get("VOID_CHANNEL", "").strip(),
+            party_finder_channel=env.get("PARTY_FINDER_CHANNEL", "").strip() or d.party_finder_channel,
             batch_seconds=float(env.get("BATCH_SECONDS") or d.batch_seconds),
             batch_max_seconds=float(env.get("BATCH_MAX_SECONDS") or d.batch_max_seconds),
             pause_minutes=float(env.get("PAUSE_MINUTES") or d.pause_minutes),
@@ -105,9 +114,16 @@ def ssm_values(prefix: str, client) -> dict[str, str]:
         args["NextToken"] = page["NextToken"]
 
 
+def aws_region(env: Mapping[str, str] | None = None) -> str | None:
+    """The AWS region from AWS_REGION (what the server sets) or AWS_DEFAULT_REGION. boto3 reads only the second, so
+    every client is given this explicitly."""
+    env = os.environ if env is None else env
+    return env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or None
+
+
 def _boto3_ssm():
     import boto3  # the `aws` extra; only needed when SSM_PREFIX is set
-    return boto3.client("ssm")
+    return boto3.client("ssm", region_name=aws_region())
 
 
 def load_settings(env: Mapping[str, str] | None = None, dotenv: Mapping[str, str] | None = None,

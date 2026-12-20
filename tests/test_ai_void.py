@@ -43,5 +43,8 @@ def test_validate_draft_trims_to_the_limits():
     assert len(d["unfinished"].split()) <= 25 and d["goal"] == "Find him."
     with pytest.raises(DraftError):
         validate_draft({"backstory": "x", "goal": ""})
+    # Each answer keeps its own place: old life and death make the backstory, the longing is the goal.
     assert offline_draft(["A clerk.", "A truck.", "My brother."]) == {
-        "backstory": "A clerk. A truck. My brother.", "goal": "", "unfinished": ""}
+        "backstory": "A clerk. Death: A truck.", "goal": "My brother.", "unfinished": ""}
+    assert offline_draft(["Graphic Designer", "Car Accident", "To find love"]) == {
+        "backstory": "Graphic Designer. Death: Car Accident.", "goal": "To find love", "unfinished": ""}

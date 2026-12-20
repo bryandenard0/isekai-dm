@@ -152,7 +152,9 @@ def _s3_for(url: str):
     if not url.startswith("s3://"):
         return None
     import boto3  # the `aws` extra
-    return boto3.client("s3")
+
+    from isekai_dm.bot.config import aws_region
+    return boto3.client("s3", region_name=aws_region())
 
 
 def backup_command(to: str | None) -> int:

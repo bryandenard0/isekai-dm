@@ -8,10 +8,12 @@ from isekai_dm.rules.resolve import saving_throw, weapon_attack
 
 def test_status_lines(srd, kaito):
     assert status_lines(srd, kaito) == [
-        "STR 10 (+0)    DEX 16 (+3) ★  CON 15 (+2)",
-        "INT 13 (+1) ★  WIS 13 (+1)    CHA  8 (-1)",
-        "HP 10/10   AC 14   Prof +2   Speed 30 ft",
-        "Saves: DEX +5 ★  INT +3 ★",
+        "STR 10 (+0)     INT 13 (+1) ★",
+        "DEX 16 (+3) ★   WIS 13 (+1)",
+        "CON 15 (+2)     CHA  8 (-1)",
+        "",
+        "HP 10/10   AC 14   Speed 30 ft",
+        "Prof +2    Saves: DEX +5, INT +3",
         "Weapons: Katana (Longsword rules), Kunai (Dagger rules)",
     ]
 
@@ -20,13 +22,17 @@ def test_status_without_weapons_has_no_weapons_line(srd, kaito):
     assert not any(line.startswith("Weapons:") for line in status_lines(srd, replace(kaito, weapons=())))
 
 
-def test_render_status_box(srd, kaito):
+def test_render_status_fits_a_phone(srd, kaito):
+    # No right-hand border to break when Discord wraps, and every line fits a phone's code block.
+    from isekai_dm.present.status import WIDTH, _width
     text = render_status(srd, kaito)
     lines = text.splitlines()
-    assert lines[0].startswith("┌─ STATUS ─ Kaito · Lv 1 Rogue ") and lines[0].endswith("┐")
-    assert lines[1] == "│ STR 10 (+0)    DEX 16 (+3) ★  CON 15 (+2)               │"
-    assert lines[-1].startswith("└") and lines[-1].endswith("┘")
-    assert len({len(line) for line in lines}) == 1
+    assert lines[0] == "STATUS · Kaito · Lv 1 Rogue"
+    assert lines[1] == "═" * WIDTH
+    assert lines[2] == "STR 10 (+0)     INT 13 (+1) ★"
+    assert "Weapons: Katana (Longsword rules)," in lines and "   Kunai (Dagger rules)" in lines
+    assert all(_width(line) <= WIDTH for line in lines) and WIDTH <= 36
+    assert not any(line.endswith(("│", "┐", "┘")) for line in lines)
     assert len(text) < 2000
 
 

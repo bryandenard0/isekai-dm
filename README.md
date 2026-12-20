@@ -17,8 +17,15 @@ Try it offline first: `isekai-dm bot --dry-run` plays a scripted session (a part
 To run it on your own test server:
 
 1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
-2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads and Read Message History.
-3. Make a text channel named `adventures` (party threads go there).
+2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History and Attach Files (the battle board is posted as an image).
+3. Channels: once the bot is running (step 5), the server owner runs `/admin setup`. It needs **Manage Channels** and **Manage Roles** for that one run (add them to the bot's role, then take them away again). It creates what is missing, in an **Isekai** category:
+   - `#adventures`: party threads, where sessions are played.
+   - `#white-void`: private character-creation threads. Only made when `VOID_CHANNEL` is set (for example `white-void`); otherwise those threads open in `#adventures`.
+   - `#party-finder` (`PARTY_FINDER_CHANNEL`): players looking for a party post here.
+   - `#isekai-admin`: hidden from everyone but admins, for sibling claims.
+   - The `isekai-admin` role, given to whoever ran setup.
+
+   Channels that already exist by name are left alone, so it is safe to run again. You can also make them by hand.
 4. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`. Leave `DATABASE_URL` empty to use a local SQLite file, or set a `postgresql://` address.
 5. Install the bot extra and run it:
 
