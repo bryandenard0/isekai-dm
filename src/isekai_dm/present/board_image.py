@@ -38,6 +38,10 @@ FADED = (255, 255, 255, 150)
 BAR_BACK = (60, 56, 60)
 BAR_GREEN, BAR_AMBER, BAR_RED = (70, 170, 80), (230, 160, 40), (200, 50, 50)
 RADIUS, RING = 22, 4
+REACH_TINT = (80, 140, 235, 70)
+REACH_EDGE = (60, 130, 255)
+THREAT = (200, 40, 40, 150)
+ARROW = (30, 60, 160)
 TERRAIN_KEY = {"wall": "wall", "rubble": "rubble (costs double)", "water": "water (costs double)",
                "darkness": "darkness", "fog": "fog"}
 
@@ -188,6 +192,69 @@ def _draw_tokens(img: Image.Image, enc, viewer, waiting) -> bool:
     return marked
 
 
+def _draw_overlay(img: Image.Image, enc, viewer: str, overlay) -> None:
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    for sq in sorted(overlay.reach):
+        x0, y0, x1, y1 = cell_box(sq)
+        draw.rectangle((x0 + 1, y0 + 1, x1 - 1, y1 - 1), fill=REACH_TINT)
+        draw.rectangle((x0 + 3, y0 + 3, x1 - 3, y1 - 3), outline=(*REACH_EDGE, 255), width=2)
+    for sq in sorted(overlay.threat):
+        x0, y0, x1, y1 = cell_box(sq)
+        for k in range(-CELL, CELL, 12):              # diagonal stripes, clipped to the square
+            a = (x0 + max(0, k), y0 + max(0, -k))
+            b = (x0 + min(CELL, CELL + k), y0 + min(CELL, CELL - k))
+            draw.line((a, b), fill=THREAT, width=3)
+    img.alpha_composite(layer)
+    if overlay.path:
+        draw = ImageDraw.Draw(img)
+        points = [center(enc.board.positions[viewer])] + [center(sq) for sq in overlay.path]
+        base = _arrowhead(draw, points[-2], points[-1])
+        for a, b in zip(points[:-1], [*points[1:-1], base], strict=True):
+            _dashed_line(draw, a, b)
+        bx, by = points[-1]
+        label = f"{overlay.cost} ft"
+        font = _font(14)
+        width = draw.textlength(label, font=font)
+        draw.rectangle((bx - width / 2 - 3, by + 12, bx + width / 2 + 3, by + 29), fill=PAPER)
+        draw.text((bx, by + 20), label, fill=ARROW, font=font, anchor="mm")
+
+
+def _dashed_line(draw, a, b, dash=8, gap=6):
+    (ax, ay), (bx, by) = a, b
+    length = max(1.0, ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5)
+    t = 0.0
+    while t < length:
+        t1 = min(length, t + dash)
+        draw.line((ax + (bx - ax) * t / length, ay + (by - ay) * t / length,
+                   ax + (bx - ax) * t1 / length, ay + (by - ay) * t1 / length), fill=ARROW, width=4)
+        t = t1 + gap
+
+
+def _arrowhead(draw, a, b, size=16):
+    """A solid head whose tip is at `b`, pointing from `a`. Returns where the shaft should stop."""
+    (ax, ay), (bx, by) = a, b
+    length = max(1.0, ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    base = (bx - ux * size, by - uy * size)
+    px, py = -uy * size * 0.55, ux * size * 0.55
+    draw.polygon([(bx, by), (base[0] + px, base[1] + py), (base[0] - px, base[1] - py)], fill=ARROW)
+    return base
+
+
+def _wrap(draw, text: str, width: int, font) -> list[str]:
+    """Split a ' · ' list over lines that fit `width` pixels."""
+    lines, current = [], ""
+    for part in text.split(" · "):
+        candidate = f"{current} · {part}" if current else part
+        if current and draw.textlength(candidate, font=font) > width:
+            lines.append(current)
+            current = part
+        else:
+            current = candidate
+    return [*lines, current] if current else lines
+
+
 def legend_lines(enc, names: dict[str, str], viewer: str | None) -> list[str]:
     """The text board's lines under the grid for the same viewer, without its key and turn lines."""
     text = render_board_text(enc, names, viewer)
@@ -195,9 +262,9 @@ def legend_lines(enc, names: dict[str, str], viewer: str | None) -> list[str]:
     return [line for line in tail if line and not line.startswith(("Key: ", "Turn: "))]
 
 
-def render_board_image(enc, names: dict[str, str], *, viewer: str | None = None, waiting=()) -> bytes:
+def render_board_image(enc, names: dict[str, str], *, viewer: str | None = None, waiting=(), overlay=None) -> bytes:
     """The public board, or with `viewer` that creature's own (its true square while hidden). `waiting`: fighters
-    who still have to post a plan; they glow."""
+    who still have to post a plan; they glow. `overlay` (with `viewer`): the teaching overlays."""
     board = enc.board
     extra = []
     if _hidden_spots(enc, viewer) and any(v is not None for v in _hidden_spots(enc, viewer).values()):
@@ -205,12 +272,19 @@ def render_board_image(enc, names: dict[str, str], *, viewer: str | None = None,
     if any(enc.combatants[c].conscious for c in waiting if c in enc.combatants):
         extra.append("glow: still to post a plan")
     legend = legend_lines(enc, names, viewer)
+    if overlay is not None:
+        extra += ["blue: you can reach", "red stripes: enemy reach"]
+    grid_w, grid_h = MARGIN + board.width * CELL + PAD, MARGIN + board.height * CELL
     key = _key_line(_kinds(enc), extra)
     if key:
-        legend.append(key)
-    grid_w, grid_h = MARGIN + board.width * CELL + PAD, MARGIN + board.height * CELL
+        probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        legend += _wrap(probe, key, max(grid_w, MIN_WIDTH) - MARGIN - PAD, _font(14))
+    if overlay is not None and overlay.hide_line:
+        legend.append(overlay.hide_line)
     img = Image.new("RGBA", (max(grid_w, MIN_WIDTH), grid_h + PAD + LINE * len(legend) + PAD), PAPER)
     _draw_terrain(img, enc)
+    if overlay is not None and viewer is not None:
+        _draw_overlay(img, enc, viewer, overlay)
     _draw_tokens(img, enc, viewer, waiting)
     draw = ImageDraw.Draw(img)
     font = _font(14)
