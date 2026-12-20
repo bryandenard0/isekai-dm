@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import pickle
 import random
+import re
 from dataclasses import dataclass, field, replace
 
 from isekai_dm.bot import BotError
@@ -137,6 +138,10 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
         raise FightError("No one in the party is here to fight.")
     characters = {p: store.character_of(server, p) for p in fighters}
     level = min(3, max(ch.level for ch in characters.values()))
+    from isekai_dm.bot.profiles import load_profile
+    graduated = {p: bool(load_profile(store, server, characters[p].name).get("graduated")) for p in fighters}
+    if kind == "tutorial" and any(graduated.values()):
+        kind = "adventure"
 
     enemies, positions, xp = [], {}, 0
     for group in spec.get("enemies") or []:
@@ -149,7 +154,7 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
             raise FightError(f"Between 1 and {MAX_PER_MONSTER} of each monster, not {count}.")
         if len(squares) != count:
             raise FightError(f"{count} {m['name']} need {count} squares; the layout gives {len(squares)}.")
-        if kind == "tutorial" and _cr(m["challenge_rating"]) > cr_cap(level):   # code builds tournament matches
+        if kind in ("tutorial", "adventure") and _cr(m["challenge_rating"]) > cr_cap(level):   # code builds tournament matches
             raise FightError(f"A {m['name']} (CR {m['challenge_rating']}) is too strong for level {level}; "
                              f"the most is CR {cr_cap(level):g}.")
         taken = sum(1 for c in enemies if c.monster_index == m["index"])
@@ -167,7 +172,8 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     light = LIGHT.get(spec.get("light", "bright"))
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
-    party_side = [from_character(srd, characters[p], protected=True) for p in fighters]
+    # Protection belongs to the character: only graduates can be dying, or die (Plan 10)
+    party_side = [from_character(srd, characters[p], protected=kind == "tournament" or not graduated[p]) for p in fighters]
     combatants = [*party_side, *enemies]
     layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
               "party_start": list(spec.get("party_start") or [])}
@@ -179,7 +185,8 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     surprised = ({c.id for c in party_side} if surprise == "party"
                  else {c.id for c in enemies} if surprise == "enemies" else set())
     # Tutorial fights: the characters are protected (they fall, stable, and wake after the fight); monsters die.
-    # Tournament matches knock everyone out.
+    # Adventure fights (any graduate): graduates are dying at 0 HP; newcomers stay protected. Tournament matches
+    # knock everyone out.
     enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board,
                     nonlethal=kind == "tournament")
     fight = Fight(party_name, party.get("thread") or "", enc, fighters, str(spec.get("reason", "")),
@@ -225,6 +232,9 @@ def end_fight(store, server: str, fight: Fight) -> list[str]:
     for player, name in fight.fighters.items():
         c = fight.enc.combatants[name]
         ch = sync_to_character(c)
+        if c.dead:
+            store.save_character(server, player, ch)      # the core then records the death (bot/death.py)
+            continue
         if c.hp <= 0 or c.knocked_out or "unconscious" in c.conditions:
             knocked.append(name)
             ch = replace(ch, current_hp=max(1, ch.current_hp))
@@ -433,6 +443,7 @@ class RoundResult:
     lines: list[str]
     private: dict[str, str]          # player -> their fighter, still hidden: they get their own board
     over: str | None                 # "party" | "enemy" when a side has won
+    dying: list[str] = field(default_factory=list)   # graduates at 0 HP and rolling death saves
 
 
 def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
@@ -483,6 +494,9 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
         found = "and finds them" if r.success else "but finds no one"
         return [*r.notes, f"🔎 {me.name} searches for {names[s['target']]} (Perception {r.total}) {found}."]
     if k == "help":
+        if enc.combatants[s["target"]].side == me.side:      # a dying ally: the Help action with Medicine
+            _result, note = enc.stabilize_ally(s["target"])
+            return [f"🩹 {note}"]
         enc.help_attack(s["target"])
         return [f"🤝 {me.name} helps against {names[s['target']]}."]
     raise ActionError(f"{k} isn't an action.")
@@ -506,21 +520,93 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     enc = fight.enc
     lines = fill_timeouts(fight)
     hp = {n: enc.combatants[n].hp for n in fight.fighters.values()}
+    dead = {n for n in fight.fighters.values() if enc.combatants[n].dead}
     start = enc.round
     while enc.round == start and enc.is_over() is None:
         me = enc.actor
-        lines += [n for n in enc.start_turn() if n]
+        for n in enc.start_turn():
+            if n:
+                lines += _death_lines(me, n) if n.startswith(f"{me.name} makes a death saving throw:") else [n]
+        dead |= {me.name} if me.dead else set()
         if me.conscious:
             lines += enemy_turn(enc, srd) if me.side == "enemy" else _fighter_turn(fight, srd, me)
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
+        for n in fight.fighters.values():                  # killed outright, or by a hit while dying
+            if enc.combatants[n].dead and n not in dead:
+                dead.add(n)
+                lines.append(f"✝ {n} has died.")
     for name in fight.fighters.values():   # who was swung at (hit or miss) and who took damage this round
         if any(f" attacks {name} with " in line for line in lines):
             fight.attacked.add(name)
         if enc.combatants[name].hp < hp[name] or enc.combatants[name].knocked_out:
             fight.hurt.add(name)
     private = {p: n for p, n in fight.fighters.items() if n in enc.hide_totals}
-    return RoundResult(lines, private, enc.is_over())
+    dying = [n for n in fight.fighters.values() if enc.dying(enc.combatants[n])]
+    if enc.is_over() is not None and dying:
+        lines += settle_dying(fight)
+    return RoundResult(lines, private, enc.is_over(), dying)
+
+
+def _tender(fight: Fight) -> Combatant | None:
+    """After a win, the standing fighter best at saving the dying: one who knows Spare the Dying, else the best
+    Medicine bonus (ties go to the earlier fighter)."""
+    from isekai_dm.combat.encounter import knows_spare_the_dying
+    from isekai_dm.rules.derived import skill_bonus
+    from isekai_dm.srd import load_srd
+    standing = [fight.enc.combatants[n] for n in fight.fighters.values() if fight.enc.combatants[n].conscious]
+    if not standing:
+        return None
+    srd = load_srd()
+    return max(standing, key=lambda c: (knows_spare_the_dying(c), skill_bonus(srd, c.character, "medicine")))
+
+
+def settle_dying(fight: Fight) -> list[str]:
+    """The fight is over and someone is dying: the engine rolls on until each is stable or dead, with the best
+    tender helping when the party won. Nobody is left in limbo."""
+    enc = fight.enc
+    tender = _tender(fight) if enc.is_over() == "party" else None
+    counts = {c.name: [c.death_successes, c.death_failures] for c in enc.combatants.values() if enc.dying(c)}
+    notes = enc.finish_dying(tender_id=tender.id if tender else None)
+    out: list[str] = []
+    for i, note in enumerate(notes):
+        name, sep, _ = note.partition(" makes a death saving throw:")
+        if sep and name in counts:
+            m = re.search(r": (\d+) \((success|failure)\)", note)
+            roll, outcome = int(m.group(1)), m.group(2)
+            tally = counts[name]
+            if outcome == "success":
+                tally[0] += 1
+            else:
+                tally[1] += 2 if roll == 1 else 1
+            nxt = notes[i + 1] if i + 1 < len(notes) else ""
+            ends = nxt.startswith(name) and nxt.endswith(("is stable.", "has died.", "regains 1 hit point."))
+            sc, fl = tally
+            tail = "." if ends else (f" ({sc} success{'es' if sc != 1 else ''}, "
+                                     f"{fl} failure{'s' if fl != 1 else ''}).")
+            out.append(f"💀 {name}'s death saving throw: {roll}, a {outcome}{tail}")
+        elif note.endswith(" has died."):
+            out.append(f"✝ {note}")
+        elif tender is not None and note.startswith(tender.name):
+            out.append(f"🩹 {note}")
+        else:
+            out.append(note)
+    return out
+
+
+def _death_lines(c: Combatant, engine_line: str) -> list[str]:
+    """The engine's death save, as the thread sees it: the roll and the running count, then the outcome."""
+    m = re.search(r": (\d+) \((success|failure)\)", engine_line)
+    roll, outcome = (m.group(1), m.group(2)) if m else ("?", "failure")
+    head = f"💀 {c.name}'s death saving throw: {roll}, a {outcome}"
+    if c.dead:
+        return [head + ".", f"✝ {c.name} has died."]
+    if c.hp > 0:
+        return [head + f"! {c.name} regains 1 hit point and wakes."]
+    if c.stable:
+        return [head + f". {c.name} is stable."]
+    s, f = c.death_successes, c.death_failures
+    return [head + f" ({s} success{'es' if s != 1 else ''}, {f} failure{'s' if f != 1 else ''})."]
 
 
 def next_round(store, server: str, fight: Fight, now: float) -> None:

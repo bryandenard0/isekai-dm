@@ -1018,6 +1018,152 @@ def tournament_dry_run(seed: int = DM_SEED) -> None:
     cmd("u1", "bracket", "bracket")
 
 
+DEATH_SEED = 3
+DEATH_SPEC = {
+    "enemies": [{"monster": "Hobgoblin Warrior", "count": 1, "squares": ["K4"]}], "size": [12, 8],
+    "terrain": [{"kind": "wall", "squares": [f"H{row}" for row in range(1, 9)]}],
+    "party_start": ["A4", "A5", "B4"], "light": "dim", "surprise": "none",
+    "reason": "A hobgoblin holds the ruined bridge-tower and shoots from behind the broken wall."}
+
+
+class DeathClient:
+    """The death demo's scripted AI: the DM's turns from a list, and a narration for every round."""
+
+    def __init__(self) -> None:
+        self.requests: list[DMRequest] = []
+        self.dm = [
+            text_result("Rain on the old bridge-tower. Half its wall has fallen into the river; the other half "
+                        "hides someone patient, with a longbow.", COLD),
+            tool_result("", ("f1", DEATH_SPEC, "start_fight"), usage=WARM),
+            text_result("A hobgoblin rises behind the broken wall, an arrow already nocked.", WARM),
+            text_result("The hobgoblin slips away into the rain, satisfied. Mira wakes first, to the sound of the river. "
+                        "Kaito lies where he fell, one hand still reaching for the bridge he meant to cross: the way "
+                        "home he never stopped looking for. Rin closes his eyes, and neither of them speaks for a "
+                        "long time.", WARM),
+            text_result("They carry him down to the village, and the bell rings once for him.", WARM),
+        ]
+
+    def respond(self, request: DMRequest) -> DMResult:
+        from isekai_dm.ai.fight_ai import ROUND_RULES
+        self.requests.append(request)
+        if any(ROUND_RULES in block.get("text", "") for block in request.system):
+            return text_result("Arrows hiss off the wet flagstones, and the rain keeps falling.", HELPER,
+                               model="claude-sonnet-5-5")
+        return self.dm.pop(0)
+
+
+def death_dry_run(seed: int = DEATH_SEED) -> None:
+    """Death, for graduates: Kaito and Mira have graduated, Rin hasn't. Rin falls and is safe; Mira falls and Kaito
+    saves her with a Medicine check; Kaito falls, rolls his death saves alone, and dies. Then the aftermath, his
+    journal, and his player's next life in the White Void."""
+    from isekai_dm.bot.fights import load_fight, save_fight
+    from isekai_dm.bot.levelups import apply_level_up
+    from isekai_dm.bot.profiles import change_profile
+    from isekai_dm.combat.hp import apply_damage
+    clock = DemoClock()
+    clock.now = DM_START
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=DeathClient())
+    who = {"u1": "Kaito", "u2": "Mira", "u3": "Rin"}
+
+    def show(replies: list[Reply]) -> None:
+        for r in replies:
+            head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
+                    else "   [the White Void] " if r.channel == "void-u1"
+                    else "   [#Lanterns thread] " if r.channel else "   ")
+            lines = r.text.split("\n") if r.text else []
+            if r.image:
+                lines.append("🖼️ [the board, as an image]")
+            for i, line in enumerate(lines):
+                print(f"{head if i == 0 else '   '}{line}")
+            if r.buttons:
+                print("   " + " · ".join(f"[{b.label}]" for b in r.buttons))
+            if r.ephemeral and not r.dm:
+                print("   (only the player sees this)")
+
+    def cmd(player: str, command: str, label: str, **args) -> list[Reply]:
+        print(f"{who[player]}: /{label}")
+        out = core.command(SERVER, player, command, **args)
+        show(out)
+        return out
+
+    def say(player: str, text: str) -> None:
+        clock.now += 2
+        print(f"{who[player]} in #Lanterns thread: {text}")
+        show(core.message(SERVER, player, THREAD, text))
+
+    def wait(seconds: float = 5) -> None:
+        clock.now += seconds
+        show(core.tick([SERVER]))
+
+    def blow(name: str, what: str) -> None:
+        """Drop `name` to 0 HP: exactly their HP, so no one dies outright of massive damage."""
+        fight = load_fight(core.store, SERVER, "Lanterns")
+        damage = fight.enc.combatants[name].hp
+        apply_damage(fight.enc.combatants[name], damage, "piercing")
+        save_fight(core.store, SERVER, fight)
+        print(f"(Scripted for the demo: {what} {name} takes {damage} piercing damage.)")
+
+    def dying(name: str) -> bool:
+        fight = load_fight(core.store, SERVER, "Lanterns")
+        return fight is not None and fight.enc.dying(fight.enc.combatants[name])
+
+    print("=== Kaito and Mira graduated at level 3; Rin is still in the tutorial ===")
+    for player, name in who.items():
+        core.command(SERVER, player, "pregen", name=name)
+    for player in ("u1", "u2"):
+        ch = core.store.character_of(SERVER, player)
+        for _ in range(2):
+            ch, _picks = apply_level_up(core.srd, ch)
+        core.store.save_character(SERVER, player, ch)
+        change_profile(core.store, SERVER, ch.name, lambda p: p.update(graduated=True))
+    core.command(SERVER, "u1", "party_create", name="Lanterns")
+    core.thread_created(SERVER, "Lanterns", THREAD)
+    for player in ("u2", "u3"):
+        core.command(SERVER, "u1", "party_invite", invitee=player)
+        core.command(SERVER, player, "party_join", name="Lanterns")
+    print("(The Lanterns: Kaito, a level 3 Rogue; Mira, a level 3 Fighter; Rin, a level 1 Wizard.)")
+    print()
+    print("=== The bridge-tower ===")
+    for player in ("u2", "u3"):
+        core.command(SERVER, player, "here")
+    cmd("u1", "session_start", "session start")
+    wait(1)
+    say("u1", "We climb the stairs to the bridge-tower.")
+    wait()
+    print()
+    print("=== Rin falls, and is safe ===")
+    blow("Rin", "an arrow from over the wall:")
+    for player in ("u1", "u2"):
+        cmd(player, "do", "do dodge", action="dodge")
+    wait(1)
+    print()
+    print("=== Mira falls, and Kaito saves her ===")
+    blow("Mira", "a second arrow:")
+    for _ in range(6):
+        if not dying("Mira"):
+            break
+        cmd("u1", "do", "do help Mira", action="help", target="Mira")
+        wait(1)
+    print()
+    print("=== Kaito falls, with no one left to tend him ===")
+    blow("Kaito", "a third arrow:")
+    wait(1)
+    print()
+    print("=== The aftermath ===")
+    wait(60)
+    print("Mira: /journal Kaito")
+    show(core.command(SERVER, "u2", "journal", name="Kaito"))
+    print("Kaito's player: /status")
+    show(core.command(SERVER, "u1", "status"))
+    print("The admin: /admin lore list events")
+    show(core.command(SERVER, "u2", "admin_lore_list", kind="event", is_admin=True))
+    print()
+    print("=== Beginning again ===")
+    print("Kaito's player: /reincarnate")
+    show(core.command(SERVER, "u1", "reincarnate", display="Kaito's player"))
+    show(core.void_thread_created(SERVER, "u1", "void-u1"))
+
+
 def _next_to(fight, me, foe) -> str | None:
     """A free square next to `foe`, as close to `me` as the board allows, within this turn's walk."""
     from isekai_dm.combat.board import Square, shortest_path

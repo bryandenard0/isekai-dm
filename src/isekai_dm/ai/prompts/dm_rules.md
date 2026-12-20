@@ -67,3 +67,6 @@ Level 3 ends in a tournament (start_tournament). A loss there costs a nickname, 
 
 Plain prose for Discord. You may use *italics* for a voice or a sound. No headings, no lists, no rolls or numbers of
 your own.
+
+## Death
+Graduates can die; tutorial characters can't. The engine rolls death saves: narrate them, never decide them. A death is final: never undo it. Its aftermath honors what they were reaching for.

@@ -201,3 +201,22 @@ def test_tournaments(store):
     store.save_tournament("s1", "Lanterns", {"round": 0})
     store.save_tournament("s1", "Lanterns", {"round": 1})
     assert store.load_tournament("s1", "lanterns") == {"round": 1}
+
+
+def test_laid_to_rest_the_fallen_move_aside_and_free_their_name(store, kaito, mira):
+    store.save_character("g", "u1", kaito)
+    store.save_profile("g", "Kaito", {"graduated": True})
+    store.save_journal("g", "Kaito", {"text": "The shrine.", "sessions": 1})
+    assert store.lay_to_rest("g", "u1") == "Kaito (fallen)"
+    assert store.character_of("g", "u1") is None and store.character_named("g", "Kaito") is None
+    player, ch = store.fallen_named("g", "kaito")             # the plain name finds the fallen while it's free
+    assert player == "u1" and ch.name == "Kaito (fallen)"
+    assert store.load_profile("g", "Kaito (fallen)") == {"graduated": True} and store.load_profile("g", "Kaito") is None
+    assert store.load_journal("g", "Kaito (fallen)")["text"] == "The shrine."
+    store.save_character("g", "u2", kaito)                    # someone else may be Kaito now, from scratch
+    assert store.character_named("g", "Kaito")[0] == "u2"
+    assert store.fallen_named("g", "Kaito (fallen)")[0] == "u1"
+    assert store.lay_to_rest("g", "u2") == "Kaito (fallen 2)"
+    assert [c.name for c in store.fallen_of("g", "u1")] == ["Kaito (fallen)"]
+    store.save_character("g", "u1", mira)
+    assert store.lay_to_rest("g", "u3") is None              # no living character: nothing to do

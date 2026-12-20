@@ -105,6 +105,12 @@ def _wants_distant(metamagic) -> bool:
             continue
     return False
 
+
+def knows_spare_the_dying(c: Combatant) -> bool:
+    ch = c.character
+    return ch is not None and any(n.strip().lower() in ("spare the dying", "spare-the-dying") for n in ch.cantrips)
+
+
 class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
                 GiftFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
@@ -214,9 +220,59 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             r = death_save(c, self.rng)
             outcome = "success" if r.success else "failure"
             notes.append(f"{c.name} makes a death saving throw: {r.roll} ({outcome}).")
+        self._record_deaths()
+        return notes
+
+    def _record_deaths(self) -> None:
+        """Stamp the round on anyone who died since the last look (Revivify counts from it)."""
+        for c in self.combatants.values():
+            if c.dead and getattr(c, "died_round", None) is None:
+                c.died_round = self.round
+
+    @staticmethod
+    def dying(c: Combatant) -> bool:
+        return c.kind == "character" and c.hp == 0 and not (c.dead or c.stable or c.protected)
+
+    def medicine_check(self, tender: Combatant, patient: Combatant) -> tuple[CheckResult, str]:
+        """The Help action on a creature at 0 HP: DC 10 Wisdom (Medicine); success makes it stable."""
+        from isekai_dm.combat.hp import stabilize
+        result = ability_check(load_srd(), tender.character, "wis", skill="medicine", dc=10, rng=self.rng)
+        if result.success:
+            stabilize(patient)
+            return result, (f"{tender.name} tends {patient.name}: Medicine {result.total} against DC 10, a success. "
+                            f"{patient.name} is stable.")
+        return result, f"{tender.name} tends {patient.name}: Medicine {result.total} against DC 10, not enough."
+
+    def finish_dying(self, tender_id: str | None = None) -> list[str]:
+        """The fight is over and someone is dying: roll on, round by round, until each is stable or dead. A standing
+        tender (the party won) helps after each save: Spare the Dying if they know it, else the Medicine check."""
+        from isekai_dm.combat.hp import stabilize
+        tender = self.combatants.get(tender_id) if tender_id else None
+        notes: list[str] = []
+        while True:
+            patients = [c for c in self.combatants.values() if self.dying(c)]
+            if not patients:
+                break
+            for c in patients:
+                r = death_save(c, self.rng)
+                notes.append(f"{c.name} makes a death saving throw: {r.roll} ({'success' if r.success else 'failure'}).")
+                if c.dead:
+                    notes.append(f"{c.name} has died.")
+                    continue
+                if c.stable or c.hp > 0:
+                    notes.append(f"{c.name} is stable." if c.stable else f"{c.name} regains 1 hit point.")
+                    continue
+                if tender is not None and tender.conscious and tender.character is not None:
+                    if knows_spare_the_dying(tender):
+                        stabilize(c)
+                        notes.append(f"{tender.name} casts Spare the Dying: {c.name} is stable.")
+                    else:
+                        notes.append(self.medicine_check(tender, c)[1])
+        self._record_deaths()
         return notes
 
     def end_turn(self) -> str:
+        self._record_deaths()
         self.offers.clear()
         self.offer_squares.clear()
         self.combatants[self.current].effects.discard("steady-aim")
@@ -289,6 +345,23 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
     def dodge(self) -> None:
         self.use("action")
         self.turns[self.current].dodging = True
+
+    def stabilize_ally(self, target_id: str) -> tuple[CheckResult, str]:
+        """The Help action on a creature at 0 HP within 5 feet: DC 10 Wisdom (Medicine) makes it stable."""
+        me, t = self.actor, self._get(target_id)
+        if t.dead:
+            raise ActionError(f"{t.name} is dead; there's no one to stabilize.")
+        if t.hp > 0:
+            raise ActionError(f"{t.name} is still standing. Helping an ally works on someone at 0 HP; to help an "
+                              "attack, Help against an enemy.")
+        if t.stable:
+            raise ActionError(f"{t.name} is already stable.")
+        if me.character is None:
+            raise ActionError(f"{me.name} can't tend the wounded.")
+        if self.board is not None and self.board.distance_between(me.id, t.id) > 5:
+            raise ActionError(f"{t.name} is too far away: you need to be within 5 feet.")
+        self.use("action")
+        return self.medicine_check(me, t)
 
     def help_attack(self, target_id: str) -> None:
         """Help (assist an attack): an enemy within 5 feet of the helper."""
@@ -648,6 +721,14 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             marked = self._get(targets[0])
             if marked.dead or marked.hp == 0:
                 raise SpellError(f"{marked.name} is already down; mark another creature.")
+        if p.index == "spare-the-dying":
+            if len(targets) != 1:
+                raise SpellError("Spare the Dying touches one creature; name exactly one.")
+            patient = self._get(targets[0])
+            if patient.dead:
+                raise SpellError(f"{patient.name} is dead; Spare the Dying can't help.")
+            if patient.hp > 0:
+                raise SpellError(f"{patient.name} isn't at 0 hit points.")
         if p.casting == "long":
             raise SpellError(f"{p.name} takes longer than a turn to cast; it can't be cast in a fight.")
         if len(set(targets)) != len(targets):
@@ -756,6 +837,10 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
             seeking="seeking" in mm_keys, transmute=mm.get("transmuted") if "transmuted" in mm_keys else None)
         notes += spell_notes
+        if p.index == "spare-the-dying":
+            from isekai_dm.combat.hp import stabilize
+            stabilize(resolved[0])
+            notes.append(f"{resolved[0].name} is stable.")
         if self.board is not None:  # Repelling Blast pushes for real on a board
             outcomes = [replace(o, notes=tuple(self.push(o.target_id, caster.id, 10)
                                                if n.endswith(" is pushed 10 feet away.") else n for n in o.notes))

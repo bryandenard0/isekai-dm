@@ -104,7 +104,8 @@ ACTION_RULES = """You turn one player's message in a D&D fight into the steps th
 Only what the player said they do this turn; never add steps they didn't ask for, and never decide outcomes.
 Kinds: move (square: where to), attack (target: a name from the board's list; weapon: one of the character's, or
 null for the first), cast (spell: one the character has; target and/or square; aim: a direction for a cone or line,
-else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: the ally helped).
+else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: an enemy, so an ally
+attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Medicine check).
 Squares are a column letter and a row number, like E5. At most 4 steps. If the message isn't an action in the fight,
 return no steps."""
 

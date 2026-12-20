@@ -303,3 +303,29 @@ def test_tournament_dry_run_is_reproducible(capsys):
     at = 0
     for step in steps:
         at = out.index(step, at)
+
+
+def test_death_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "death"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "death"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Kaito and Mira graduated at level 3; Rin is still in the tutorial ===",
+             "⚔️ A fight! A hobgoblin holds the ruined bridge-tower",
+             "=== Rin falls, and is safe ===", "Rin takes",
+             "=== Mira falls, and Kaito saves her ===", "Kaito: /do help Mira",
+             "🩹 Kaito tends Mira: Medicine", "a success. Mira is stable.",
+             "=== Kaito falls, with no one left to tend him ===", "💀 Kaito's death saving throw:",
+             "✝ Kaito has died.", "[only Kaito sees this, by direct message] 💀 Kaito is dying.",
+             "🏁 The fight is over: the party falls.",
+             "[only Kaito sees this, by direct message] ✝ Kaito has died. Their story stays in /journal Kaito (fallen).",
+             "The hobgoblin slips away into the rain", "✝ Fell in battle:", "✝ Kaito has fallen.",
+             "STATUS · Kaito (fallen) ✝", "- The Fall of Kaito: Kaito died in battle",
+             "✨ The White Void opens for you.",
+             "You've done this before: teaching tips start off. /tips on brings them back."]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    assert "Rin has died" not in out and "Mira has died" not in out

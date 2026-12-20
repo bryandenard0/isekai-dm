@@ -8,7 +8,7 @@ import json
 import sqlite3
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from isekai_dm.gifts.pool import GiftPool
 from isekai_dm.rules.character import Character
@@ -158,6 +158,38 @@ class SqlStore:
         rows = self._exec("SELECT player, data FROM characters WHERE server = ? AND name_key = ? AND alive = 1",
                           (server, _key(name)))
         return (rows[0][0], Character.from_dict(json.loads(rows[0][1]))) if rows else None
+
+    def fallen_named(self, server: str, name: str) -> tuple[str, Character] | None:
+        """A character who has left the story, by its resting name ("Kaito (fallen)"), or by its old name."""
+        for key in (_key(name), _key(f"{name} (fallen)"), _key(f"{name} (retired)")):
+            rows = self._exec("SELECT player, data FROM characters WHERE server = ? AND name_key = ? AND alive = 0",
+                              (server, key))
+            if rows:
+                return rows[0][0], Character.from_dict(json.loads(rows[0][1]))
+        return None
+
+    def fallen_of(self, server: str, player: str) -> list[Character]:
+        """Every character this player has had that has left the story."""
+        rows = self._exec("SELECT data FROM characters WHERE server = ? AND player = ? AND alive = 0 ORDER BY name_key",
+                          (server, player))
+        return [Character.from_dict(json.loads(r[0])) for r in rows]
+
+    def lay_to_rest(self, server: str, player: str, why: str = "fallen") -> str | None:
+        """The player's living character leaves the story: it, its profile and its journal move to a resting name,
+        "Kaito (fallen)" ("Kaito (fallen 2)" if taken), so its name is free for someone new. Returns that name."""
+        ch = self.character_of(server, player)
+        if ch is None:
+            return None
+        label, n = f"{ch.name} ({why})", 2
+        while self._exec("SELECT 1 FROM characters WHERE server = ? AND name_key = ?", (server, _key(label))):
+            label, n = f"{ch.name} ({why} {n})", n + 1
+        rested = replace(ch, name=label)
+        self._exec("UPDATE characters SET name_key = ?, alive = 0, data = ? WHERE server = ? AND player = ? AND alive = 1",
+                   (_key(label), json.dumps(rested.to_dict()), server, player))
+        for table in ("profiles", "journals"):
+            self._exec(f"UPDATE {table} SET name_key = ? WHERE server = ? AND name_key = ?",
+                       (_name_key(label), server, _name_key(ch.name)))
+        return label
 
     def mark_dead(self, server: str, player: str) -> None:
         self._exec("UPDATE characters SET alive = 0 WHERE server = ? AND player = ?", (server, player))
