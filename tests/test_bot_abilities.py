@@ -177,6 +177,21 @@ def test_old_plans_still_load(fighter1):
     save_fight(store, "g", again)
 
 
+def test_a_plan_names_the_gift(fighter1):
+    _, f, _ = fight_with(replace(fighter1, gift_id=find("Ember Veins").id))
+    assert plan_text(f, check_steps(f, "u1", [attack(), ability("gift")])).endswith("then Ember Veins")
+
+
+@pytest.mark.parametrize("name", ["divine-smite", "gift"])
+def test_nothing_is_spent_on_a_foe_already_down(paladin3, name):
+    _, f, me = fight_with(replace(paladin3, gift_id=find("Ember Veins").id), "B4", "B5")
+    f.enc.combatants["goblin-warrior-1"].hp = 0
+    f.enc.combatants["goblin-warrior-1"].dead = True
+    for _ in range(6):
+        play(f, attack(), ability(name), ac=1)
+    assert me.character.slots_expended == {} and me.character.resources_spent == {}
+
+
 # --- Task 5: /ability --------------------------------------------------------------------------------------
 def core_with(ch, *squares, client=None, **kw):
     from isekai_dm.bot.config import Settings
@@ -359,6 +374,19 @@ def test_no_hint_for_used_spent_learned_or_with_tips_off(barbarian3, fighter1):
     assert hints(play_round(core)) == []
     core, _, _ = core_with(fighter1, tips=False)
     assert hints(play_round(core)) == []
+
+
+def test_no_hint_for_one_that_waited_for_a_hit(paladin3):
+    core, _, _ = core_with(paladin3)
+    f = now_fight(core)
+    f.enc.combatants["goblin-warrior-1"].ac = 60
+    core.store.save_fight("g", "Lanterns", f.to_doc())
+    f = now_fight(core)
+    f.hinted["Aria"] = ["lay-on-hands"]
+    core.store.save_fight("g", "Lanterns", f.to_doc())
+    out = play_round(core, attack(), ability("divine-smite"))
+    assert "nothing was spent" in out[0].text
+    assert "Divine Smite" not in hints(out)[0].text
 
 
 def test_uses_survive_a_restart_mid_fight(barbarian3):

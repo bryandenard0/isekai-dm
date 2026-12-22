@@ -357,6 +357,8 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
     ch = me.character
     a = find_ability(srd, ch, raw.get("name") or raw.get("ability") or "")
     s: dict = {"kind": "ability", "name": a.key}
+    if a.key == "gift":
+        s["label"] = a.name
     if raw.get("target"):
         s["target"] = target_of(raw["target"])
     elif a.target == "strike":

@@ -329,3 +329,24 @@ def test_death_dry_run_is_reproducible(capsys):
         assert found >= 0, step
         at = found + len(step)
     assert "Rin has died" not in out and "Mira has died" not in out
+
+
+def test_abilities_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "abilities"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "abilities"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Three classes, three lists ===", "ABILITIES ─ Goro", "Rage · bonus action · 3 left",
+             "ABILITIES ─ Aria", "Ember Veins · after a hit", "ABILITIES ─ Lin", "Deflect Attacks · on",
+             "💡 You could also try Rage", "📝 Goro: Rage, then move to C4, then Reckless Attack, then attack",
+             "then Flurry of Blows (topple) on", "🔥 Goro enters a Rage!", "Goro attacks recklessly",
+             "🏁 The fight is over: the party wins.", "📚 Goro learned:", "Rage, Reckless Attack"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    for step in ("Aria smites", "Aria's Divine Smite needed a hit, so nothing was spent.", "Lin deflects",
+                 "🌀 Ember Veins: +", "Drawback"):
+        assert step in out, step
+    assert "⛔" not in out

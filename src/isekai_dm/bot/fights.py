@@ -394,7 +394,7 @@ def plan_text(fight: Fight, steps: list[dict]) -> str:
 
 def ability_text(s: dict, names: dict[str, str]) -> str:
     extra = " ".join(str(s[k]) for k in ("option", "amount") if s.get(k))
-    return ability_name(s["name"]) + (f" ({extra})" if extra else "") + (f" on {names[s['target']]}" if s.get("target") else "")
+    return (s.get("label") or ability_name(s["name"])) + (f" ({extra})" if extra else "") + (f" on {names[s['target']]}" if s.get("target") else "")
 
 
 def disengages(s: dict) -> bool:
@@ -590,6 +590,8 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
         lines = run_ability(enc, srd, s)
         if not any(line.endswith("so nothing was spent.") for line in lines):
             _spent(fight, me, [s], [s])
+        else:
+            fight.hinted.setdefault(me.id, []).append(a.key)       # they know it: no hint for it
         if any(line.startswith(f"⚔️ {me.name} attacks ") for line in lines):
             fight.attacked.add(me.id)
         if sum(c.hp for c in foes) < hp:
