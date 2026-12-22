@@ -8,6 +8,7 @@ from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import Rng
 from isekai_dm.rules.features import short_rest_resources
 from isekai_dm.rules.gift_uses import GIFT_KEY, character_gift, gift_recharge
+from isekai_dm.rules.hound import new_hound, rest_hound
 from isekai_dm.srd import Srd
 
 
@@ -49,7 +50,10 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng, *, keep_below: int 
     if resources.get(GIFT_KEY) and gift_recharge(ch) == "Short Rest":
         del resources[GIFT_KEY]
         notes += (f"🌀 {character_gift(ch).name}: uses restored.",)
-    new = replace(ch, current_hp=hp, hit_dice_spent=spent, slots_expended=slots, resources_spent=resources)
+    dog, said = rest_hound(ch, dice, rng, keep_below=keep_below)
+    if said:
+        notes += (said,)
+    new = replace(ch, hound=dog, current_hp=hp, hit_dice_spent=spent, slots_expended=slots, resources_spent=resources)
     if ch.class_index == "pugilist":        # Brace Up lasts 10 minutes, Bloodied But Unbowed until a Short Rest
         new = replace(new, temp_hp=0)
     return RestResult(new, hp - ch.current_hp, tuple(rolls), notes)
@@ -60,6 +64,8 @@ def long_rest(ch: Character) -> RestResult:
     _alive(ch)
     new = replace(ch, current_hp=ch.max_hp, temp_hp=0, hit_dice_spent=0, exhaustion=max(0, ch.exhaustion - 1),
                   slots_expended={}, resources_spent={}, created_slots={}, gift_unsteady=False)
+    if ch.hound is not None:                    # healed, or a new dog has found them
+        new = replace(new, hound=new_hound(ch, ch.hound["name"]))
     if ch.familiar_source == "wild-companion":  # the Fey spirit leaves at the end of a Long Rest
         new = replace(new, familiar=None, familiar_source=None)
     notes = ("Hit points and Hit Point Dice fully restored.",)
@@ -69,6 +75,8 @@ def long_rest(ch: Character) -> RestResult:
         notes += ("Class features restored.",)
     if ch.resources_spent.get(GIFT_KEY):
         notes += (f"🌀 {character_gift(ch).name}: uses restored.",)
+    if ch.hound is not None and ch.hound["fallen"]:
+        notes += (f"A new dog has found {ch.name}, and answers to {ch.hound['name']}.",)
     if ch.exhaustion:
         notes += (f"Exhaustion drops to level {new.exhaustion}.",)
     return RestResult(new, ch.max_hp - ch.current_hp, (), notes)

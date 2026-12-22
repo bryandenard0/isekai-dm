@@ -21,7 +21,7 @@ def token_labels(enc) -> dict[str, str]:
     used: set[str] = set()
     kinds: Counter = Counter()
     for c in enc.combatants.values():
-        if c.kind == "monster":
+        if c.kind == "monster" and c.owner is None:
             prefix = c.name[0].lower()
             kinds[prefix] += 1
             label = f"{prefix}{kinds[prefix]}"
@@ -83,6 +83,8 @@ def render_board_text(enc, names: dict[str, str], viewer: str | None = None, are
         lines.append(f"{row + 1:>2} " + "".join(cells))
     lines.append("")
     for c in enc.combatants.values():
+        if c.left:
+            continue
         name = names.get(c.id, c.name)
         if c.id in spots:
             if spots[c.id] is not None:

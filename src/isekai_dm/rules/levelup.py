@@ -8,6 +8,7 @@ from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.feats import level_choice
 from isekai_dm.rules.features import LANDS, add_mastery, apply_choices, choices_at, feature_indexes, pick_wild_forms
+from isekai_dm.rules.hound import DEFAULT_NAME, DOG_AND_HOUND, HP_PER_LEVEL, hound_max_hp, new_hound
 from isekai_dm.rules.invocations import invocation_names
 from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import (
@@ -75,7 +76,7 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
              pact_damage: str | None = None, tome_cantrips=(), tome_rituals=(),
              increase: dict[str, int] | None = None, feat: str | None = None, feat_skills=(),
              weapon_mastery: str | None = None, dark_spells=(),
-             replace_dark_spell: tuple[str, str] | None = None) -> Character:
+             replace_dark_spell: tuple[str, str] | None = None, hound_name: str | None = None) -> Character:
     """The character at the next level. Raises CreationError and leaves `ch` unchanged on any problem."""
     if ch.level >= MAX_LEVEL_NOW:
         raise CreationError("Levels above 5 arrive with a later update.")
@@ -137,6 +138,7 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     if new.subclass == "piss-and-vinegar" and ch.subclass is None:                   # Bad Attitude
         new = replace(new, skill_proficiencies=new.skill_proficiencies | {"intimidation"})
     new = _black_magic(srd, ch, new, list(dark_spells), replace_dark_spell)
+    new = _best_friend(ch, new, hound_name)
     if ch.class_index == "iaijutsu-practitioner" and level == QUICK_HANDS_LEVEL:
         new = train_or_double(new, "sleight-of-hand")
 
@@ -170,6 +172,16 @@ def _black_magic(srd: Srd, before: Character, new: Character, spells: list[str],
     if spells:
         raise CreationError("At a later level, Black Magic swaps one spell for another; pass `replace_dark_spell`.")
     return swap_dark_spell(srd, new, *swap) if swap else new
+
+
+def _best_friend(before: Character, new: Character, name: str | None) -> Character:
+    """Dog and Hound: the dog arrives with the subclass, and grows with each level."""
+    if new.subclass != DOG_AND_HOUND or before.subclass is not None:
+        if name is not None:
+            raise CreationError("Only a Pugilist joining Dog and Hound names a hound.")
+        dog = new.hound
+        return replace(new, hound={**dog, "hp": dog["hp"] + HP_PER_LEVEL}) if dog and not dog["fallen"] else new
+    return replace(new, hound=new_hound(new, name or DEFAULT_NAME))
 
 
 def train_or_double(ch: Character, skill: str) -> Character:
@@ -309,6 +321,8 @@ def level_up_summary(srd: Srd, before: Character, after: Character) -> list[str]
         lines.append(f"Wild Shape forms: {', '.join(srd.monster(f)['name'] for f in after.wild_forms)}.")
     if after.dark_spells != before.dark_spells:
         lines.append(f"Black Magic: {', '.join(srd.spell(s)['name'] for s in after.dark_spells)}.")
+    if after.hound and not before.hound:
+        lines.append(f"Hound: {after.hound['name']}, {hound_max_hp(after)} HP.")
     if after.land != before.land and after.land:
         lines.append(f"Land: {after.land.title()}.")
     if after.metamagic != before.metamagic:

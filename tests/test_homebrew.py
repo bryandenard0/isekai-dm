@@ -15,7 +15,7 @@ SRD = load_srd()
 ROOT = Path(__file__).parent.parent
 HOMEBREW = ROOT / "src/isekai_dm/homebrew"
 DOCUMENTS = ("1022388365-The-Pugilist-Class-2024.txt", "572234506-Iaijutsu-Practioner.txt")
-FILES = ("classes", "levels", "subclasses", "features", "equipment")
+FILES = ("classes", "levels", "subclasses", "features", "equipment", "companions")
 
 
 def records():
@@ -85,7 +85,7 @@ def test_the_subclasses():
     mine = {c: [s["name"] for s in SRD.subclasses() if s["class"]["index"] == c]
             for c in ("pugilist", "iaijutsu-practitioner")}
     assert mine == {"pugilist": ["Sweet Science", "Squared Circle", "Street Saint", "Piss and Vinegar",
-                                 "Hand of Dread"],
+                                 "Hand of Dread", "Dog and Hound"],
                     "iaijutsu-practitioner": ["School of Resilience", "School of Patience", "School of Persistence",
                                               "School of Silence"]}
 

@@ -30,6 +30,7 @@ from isekai_dm.combat.combatant import Combatant, from_character, from_monster, 
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.grapple import one_handed, two_handed
+from isekai_dm.combat.hound import HOUND, from_hound, has_hound, place_hound
 from isekai_dm.combat.lasting import HYPNOTIZED
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
@@ -182,6 +183,8 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
             m = srd.monster(str(group.get("monster", "")))
         except SrdLookupError as e:
             raise FightError(str(e)) from e
+        if m["index"] == HOUND:
+            raise FightError(f"{m['name']} isn't an enemy.")
         count, squares = group.get("count"), list(group.get("squares") or [])
         if not isinstance(count, int) or not 1 <= count <= MAX_PER_MONSTER:
             raise FightError(f"Between 1 and {MAX_PER_MONSTER} of each monster, not {count}.")
@@ -213,6 +216,11 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
         board = board_from_layout(layout, combatants, ambient=light)
     except BoardError as e:
         raise FightError(str(e)) from e
+    for c in party_side:                     # each hound beside its owner
+        if has_hound(c.character):
+            dog = from_hound(srd, c.character, protected=c.protected)
+            if place_hound(board, combatants, c, dog):
+                combatants.append(dog)
     surprise = spec.get("surprise", "none")
     surprised = ({c.id for c in party_side} if surprise == "party"
                  else {c.id for c in enemies} if surprise == "enemies" else set())
@@ -261,13 +269,23 @@ def round_prompt(fight: Fight) -> str:
             f"( is table talk.) The round plays out when everyone has posted, or <t:{int(fight.deadline)}:R>.")
 
 
+def _hound_after(enc: Encounter, owner: Combatant) -> dict | None:
+    """The hound as the fight leaves it: with the HP it has left, awake again, or fallen."""
+    before = owner.character.hound
+    dog = next((c for c in enc.combatants.values() if c.owner == owner.id), None)
+    if dog is None:
+        return before
+    fallen = dog.dead and not dog.left
+    return {**before, "hp": 0 if fallen else max(1, dog.hp), "fallen": fallen}
+
+
 def end_fight(store, server: str, fight: Fight) -> list[str]:
     """Write each fighter's HP and resources back to their character; knocked-out fighters wake at 1 HP. Returns
     the names of those who were knocked out."""
     knocked = []
     for player, name in fight.fighters.items():
         c = fight.enc.combatants[name]
-        ch = sync_to_character(c)
+        ch = replace(sync_to_character(c), hound=_hound_after(fight.enc, c))
         if c.dead:
             store.save_character(server, player, ch)      # the core then records the death (bot/death.py)
             continue
@@ -858,6 +876,15 @@ def _enemy_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         return [f"{me.name} hesitates."]
 
 
+def _hound_turn(fight: Fight, srd: Srd) -> list[str]:
+    """The current fighter's hound, if they have one; as with an enemy, an engine error costs only its turn."""
+    try:
+        return fight.enc.hound_turn(srd)
+    except (ValueError, LookupError):
+        log.exception("A hound's turn failed in %s's fight", fight.party)
+        return ["🐕 The hound hesitates."]
+
+
 def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     """Every turn of the round in initiative order: fighters' plans, then enemies by the engine's tactics."""
     enc = fight.enc
@@ -874,6 +901,8 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         dead |= {me.name} if me.dead else set()
         if me.conscious and enc.is_over() is None:            # the start of a turn can end the fight
             lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me, gripped)
+        if me.side == "party" and enc.is_over() is None:
+            lines += _hound_turn(fight, srd)
         lines += enc._drain_gifts()
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
@@ -881,6 +910,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
             if enc.combatants[n].dead and n not in dead:
                 dead.add(n)
                 lines.append(f"✝ {n} has died.")
+        lines += enc._drain_gifts()
     for name in fight.fighters.values():   # who was swung at (hit or miss) and who took damage this round
         if any(f" attacks {name} with " in line for line in lines):
             fight.attacked.add(name)

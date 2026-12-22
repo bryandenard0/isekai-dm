@@ -60,6 +60,7 @@ class Character:
     created_slots: dict[int, int] = field(default_factory=dict)  # Font of Magic slots (gone on a Long Rest)
     feats: tuple[str, ...] = ()  # chosen at level 4; the background's feat isn't listed here
     dark_spells: tuple[str, ...] = ()  # Hand of Dread's Black Magic: two cantrips, then the level 1 spell
+    hound: dict | None = None  # the Dog and Hound Pugilist's dog (rules/hound.py)
     gift_unsteady: bool = False    # a Gift's price, still to pay: Disadvantage on the next ability check
     gift_quest_done: bool = False  # the A or S Gift quest is complete: its drawback is lessened (never removed)
 

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.board import BoardError
+from isekai_dm.combat.combatant import stat_block
 from isekai_dm.gifts.tricks import Trick
 from isekai_dm.gifts.tricks.common import dice, free_squares, hurt, put, spot
 from isekai_dm.rules.abilities import ABILITY_NAMES, proficiency_bonus
@@ -154,7 +155,8 @@ class AnswerTricks:
         foes.sort(key=lambda o: (o.id != self.hurt_by.get(c.id) and o.id != self.striker,
                                  self.board.distance_between(c.id, o.id) if self.board is not None else 0, o.name))
         for foe in foes:
-            for w in (*c.character.weapons, "Unarmed Strike"):
+            for w in (*c.character.weapons, "Unarmed Strike") if c.character else (
+                    a["name"] for a in stat_block(srd, c)["actions"]):
                 if self.board is None:
                     return foe, w, {"within_5ft": True, "ranged": self._attack_shape(srd, c, w, None)[0]}
                 try:

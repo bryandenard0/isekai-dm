@@ -334,6 +334,42 @@
   "description": "Once per rest, as you attack, your arm turns monstrous for a minute: better damage rolls, one miss rerolled each turn, and a punch back when a foe hits you."
  },
  {
+  "index": "dog-and-hound-brawlers-best-friend",
+  "name": "Brawler's Best Friend",
+  "source": "homebrew",
+  "level": {
+   "index": "dog-and-hound-3",
+   "name": "Dog and Hound 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "dog-and-hound",
+   "name": "Dog and Hound"
+  },
+  "description": "A stray dog follows you everywhere, fights included. It keeps itself safe until you give it an order, and grows tougher as you do."
+ },
+ {
+  "index": "dog-and-hound-mutt-with-moxie",
+  "name": "Mutt With Moxie",
+  "source": "homebrew",
+  "level": {
+   "index": "dog-and-hound-3",
+   "name": "Dog and Hound 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "dog-and-hound",
+   "name": "Dog and Hound"
+  },
+  "description": "Your dog gets a share when you spend Moxie: Brace Up toughens it too, it can bite in place of your One-Two Punch, and Stick and Move sets it loose."
+ },
+ {
   "index": "iaijutsu-iai-blade",
   "name": "Iai Blade",
   "source": "homebrew",

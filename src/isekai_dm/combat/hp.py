@@ -135,7 +135,7 @@ def apply_hit(c: Combatant, parts: list[tuple[int, str]], *, critical: bool = Fa
         c.knocked_out = True
         add_condition(c, "unconscious")
         return report(taken, absorbed, knocked=True, kinds=kinds)
-    if c.kind == "monster":
+    if c.kind == "monster" and not c.protected:
         _die(c)
         return report(taken, absorbed, dropped=True, died=True, kinds=kinds)
     if overflow >= c.max_hp and not c.protected:
@@ -212,6 +212,8 @@ REVIVIFY_ROUNDS = 10   # one minute
 def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
     """Revivify (SRD 5.2.1): a creature that died within the last minute returns with 1 Hit Point. The diamond
     (300+ GP) is consumed; the caller spends it."""
+    if c.left:
+        raise ActionError(f"{c.name} has run off.")
     if not c.dead:
         raise ActionError(f"{c.name} isn't dead.")
     if c.died_round is None or now_round - c.died_round > REVIVIFY_ROUNDS:

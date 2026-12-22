@@ -7,11 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.combatant import Combatant
+from isekai_dm.combat.combatant import Combatant, stat_block
 from isekai_dm.combat.conditions import RollContext, attack_context, d20_penalty
 from isekai_dm.combat.hp import DamageReport, apply_hit
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, combine_modes, parse, roll
-from isekai_dm.rules.resolve import weapon_attack
+from isekai_dm.rules.resolve import rescue_roll, weapon_attack
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
 SAVAGE = "Savage Attacker"
@@ -180,8 +180,8 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
                         res.parts[0][1], res.rescue, res.mirrored)
 
 
-def _monster_action(srd: Srd, attacker: Combatant, action: str, stat_block: str | None = None) -> dict:
-    record = srd.monster(stat_block or attacker.monster_index)
+def _monster_action(srd: Srd, attacker: Combatant, action: str, beast: str | None = None) -> dict:
+    record = srd.monster(beast) if beast else stat_block(srd, attacker)
     attacks = [a for a in record.get("actions", []) if "attack_bonus" in a]
     key = normalize(action)
     for a in attacks:
@@ -199,13 +199,13 @@ AttackHook = Callable[[int], int]  # called with the total of an attack that wou
 
 def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str, *, within_5ft: bool,
                    ranged: bool, rng: Rng, nonlethal: bool = False, damage_hook: DamageHook | None = None,
-                   attack_hook: AttackHook | None = None, stat_block: str | None = None, cover_bonus: int = 0,
+                   attack_hook: AttackHook | None = None, beast: str | None = None, cover_bonus: int = 0,
                    d20_hook=None, crit_hook=None, sure: frozenset[int] = frozenset(), pierce: bool = False,
                    extra_damage: tuple = (), flat_damage: tuple[tuple[str, int], ...] = (),
-                   **context_kwargs) -> CombatAttack:
-    """An attack from a stat block: the monster's own, or `stat_block` (a Druid in Wild Shape)."""
+                   rescue_die: str | None = None, **context_kwargs) -> CombatAttack:
+    """An attack from a stat block: the monster's own, or `beast`'s (a Druid in Wild Shape)."""
     require_can_act(attacker)
-    act = _monster_action(srd, attacker, action, stat_block)
+    act = _monster_action(srd, attacker, action, beast)
     ctx = attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs)
     bonus = act["attack_bonus"] + d20_penalty(attacker)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
@@ -215,6 +215,10 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
         return r.natural == 20 or r.natural in sure or (r.natural != 1 and r.total + bonus >= ac)
     if d20_hook is not None:
         d20 = d20_hook(d20, lands, lambda: roll(DiceExpr(1, 20), rng, ctx.mode))
+    rescue = 0
+    if rescue_die and not lands(d20) and d20.natural != 1:     # Bardic Inspiration
+        rescue = rescue_roll(rescue_die, rng)
+        bonus += rescue
     hit = lands(d20)
     if hit and d20.natural != 20 and attack_hook is not None:  # a natural 20 can't be talked down
         bonus = attack_hook(d20.total + bonus) - d20.total
@@ -246,4 +250,4 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
         damage = apply_hit(target, parts, critical=critical, nonlethal=nonlethal, pierce=pierce)
     riders = tuple(m.group(1).strip() for m in _RIDER.finditer(act["desc"])) + tuple(extra_riders) if hit else ()
     return CombatAttack(attacker.id, target.id, act["name"], d20, bonus, hit, critical, damage, ctx, riders,
-                        tuple(hook_notes), tuple(extra), mirrored=mirrored)
+                        tuple(hook_notes), tuple(extra), rescue=rescue, mirrored=mirrored)

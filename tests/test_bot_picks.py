@@ -177,7 +177,7 @@ HOMEBREW = [(s["class"]["name"], s["name"], s["index"]) for s in SRD.subclasses(
 
 @pytest.mark.parametrize(("cls", "name", "index"), HOMEBREW)
 def test_every_homebrew_subclass_can_be_chosen(cls, name, index):
-    assert len(HOMEBREW) == 9
+    assert len(HOMEBREW) == 10
     store = levelled(cls, 3)
     change(store, "subclass", name)
     assert me(store).subclass == index

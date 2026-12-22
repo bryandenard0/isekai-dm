@@ -1,0 +1,56 @@
+[
+ {
+  "index": "pugilists-hound",
+  "name": "Pugilist's Hound",
+  "source": "homebrew",
+  "size": "Medium",
+  "type": "beast",
+  "alignment": "neutral",
+  "description": "A tough street dog. Its AC, HP, attack and saves come from its owner.",
+  "armor_class": [
+   {
+    "type": "natural",
+    "value": 12
+   }
+  ],
+  "hit_points": 5,
+  "hit_dice": "1d8",
+  "speed": {
+   "walk": "40 ft."
+  },
+  "strength": 14,
+  "dexterity": 14,
+  "constitution": 15,
+  "intelligence": 3,
+  "wisdom": 12,
+  "charisma": 13,
+  "proficiencies": [],
+  "damage_vulnerabilities": [],
+  "damage_resistances": [],
+  "damage_immunities": [],
+  "condition_immunities": [],
+  "senses": {
+   "darkvision": "60 ft."
+  },
+  "languages": "",
+  "challenge_rating": 0,
+  "proficiency_bonus": 2,
+  "xp": 0,
+  "actions": [
+   {
+    "name": "Bite",
+    "desc": "Melee Attack Roll: reach 5 ft.",
+    "attack_bonus": 2,
+    "damage": [
+     {
+      "damage_type": {
+       "index": "piercing",
+       "name": "Piercing"
+      },
+      "damage_dice": "2d4+2"
+     }
+    ]
+   }
+  ]
+ }
+]

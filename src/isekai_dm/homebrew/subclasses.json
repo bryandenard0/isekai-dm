@@ -115,6 +115,29 @@
   ]
  },
  {
+  "index": "dog-and-hound",
+  "name": "Dog and Hound",
+  "source": "homebrew",
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "summary": "Two scrappers, six legs",
+  "description": "A brawler with a loyal dog at their heels. Neither one fights alone.",
+  "features": [
+   {
+    "name": "Brawler's Best Friend",
+    "level": 3,
+    "description": "A stray dog follows you everywhere, fights included. It keeps itself safe until you give it an order, and grows tougher as you do."
+   },
+   {
+    "name": "Mutt With Moxie",
+    "level": 3,
+    "description": "Your dog gets a share when you spend Moxie: Brace Up toughens it too, it can bite in place of your One-Two Punch, and Stick and Move sets it loose."
+   }
+  ]
+ },
+ {
   "index": "school-of-resilience",
   "name": "School of Resilience",
   "source": "homebrew",

@@ -7,6 +7,7 @@ from dataclasses import replace
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.board import Square, shortest_path, step_cost
+from isekai_dm.combat.combatant import stat_block
 from isekai_dm.combat.grapple import one_handed
 from isekai_dm.combat.movement import RANGE_RE, reach_of
 from isekai_dm.combat.reactions import attack_with_reactions
@@ -33,14 +34,14 @@ def attack_text(enc, a) -> list[str]:
     lines = [f"⚔️ {attacker.name} attacks {target.name} with {a.name}.",
              explain_attack_line(a, {cid: c.name for cid, c in enc.combatants.items()}, target.ac)]
     if a.damage:
-        lines.append(explain_damage(a.damage, target.name, kind=target.kind))
+        lines.append(explain_damage(a.damage, target.name, kind="character" if target.owner else target.kind))
     return [*lines, *after]
 
 
 def _actions(srd: Srd, monster) -> tuple[list[str], list[tuple[str, int, int]]]:
     """(melee action names, ranged (name, normal range, long range)) from the monster's stat block."""
     melee, ranged = [], []
-    for a in srd.monster(monster.monster_index).get("actions", []):
+    for a in stat_block(srd, monster).get("actions", []):
         if "attack_bonus" not in a:
             continue
         desc = a.get("desc", "")

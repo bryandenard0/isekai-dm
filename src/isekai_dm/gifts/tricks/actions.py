@@ -134,6 +134,8 @@ def handy_shadow(enc, srd, me, g, s):
 # --- B -------------------------------------------------------------------------------------------------------------
 def borrowed_second(enc, srd, me, g, s):
     t = who(enc, me, g, s, "ally", awake=True)
+    if t.owner is not None:
+        raise ActionError(f"{t.name} has no turn of its own to trade.")
     willing(enc, t)
 
     def go():

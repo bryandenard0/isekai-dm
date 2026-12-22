@@ -67,6 +67,8 @@ class GrappleFeatures:
 
     def grapple_dc(self: Encounter, srd: Srd, c: Combatant) -> int:
         """8 + Strength modifier + proficiency bonus (a Monk's Martial Arts may use Dexterity)."""
+        if c.grip_dc is not None:
+            return c.grip_dc
         best = c.ability_scores["str"]
         if martial_arts_applies(c):
             best = max(best, c.ability_scores["dex"])
@@ -131,7 +133,8 @@ class GrappleFeatures:
         self._turn_attacks.setdefault(c.id, []).append((t.id, "unarmed-strike", False))
         return self._apply_grip(srd, c, t, what)
 
-    def _apply_grip(self: Encounter, srd: Srd, c: Combatant, t: Combatant, what: str) -> list[str]:
+    def _apply_grip(self: Encounter, srd: Srd, c: Combatant, t: Combatant, what: str,
+                    abilities: tuple[str, ...] = ("str", "dex")) -> list[str]:
         """The target's save, and what a failure means. Everything is already checked and paid for."""
         dc = self.grapple_dc(srd, c)
         dodging = self.turns[t.id].dodging
@@ -140,7 +143,7 @@ class GrappleFeatures:
             ctx = save_context(t, ability, dodging=dodging)
             swing = {RollMode.ADVANTAGE: 3.5, RollMode.DISADVANTAGE: -3.5}.get(ctx.mode, 0)
             return t.save_bonuses[ability] + swing
-        ability = max(("str", "dex"), key=worth)
+        ability = max(abilities, key=worth)
         save = combatant_save(t, ability, dc, self.rng, dodging=dodging, rescue_die=self._held_die(t.id))
         notes = [self._rescue_note(t, save.rescue)] if save.rescue else []
         if c.id in self.rage_added and c.id == self.current and t.side != c.side:
