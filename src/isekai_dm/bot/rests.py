@@ -79,6 +79,7 @@ def party_rest(srd: Srd, store, server: str, party_name: str, kind: str, rng: ra
     for player, ch in _members(store, server, party_name):
         if kind == "long":
             r = long_rest(ch)
+            said += [f"🐕 {n}" for n in r.notes if n.startswith("A new dog")]
         else:                                    # spend a die only when it won't mostly go to waste
             r = short_rest(srd, ch, ch.level, rng, keep_below=srd.cls(ch.class_index)["hit_die"] // 2)
             r, note = _arcane_recovery(srd, r)
@@ -90,7 +91,7 @@ def party_rest(srd: Srd, store, server: str, party_name: str, kind: str, rng: ra
         rests = session.setdefault("rests", {})
         rests[kind] = rests.get(kind, 0) + 1
     store.update_session(server, party_name, count)
-    return [LONG_REST] if kind == "long" else [f"🏕️ Short Rest: {'; '.join(said)}."]
+    return [LONG_REST, *said] if kind == "long" else [f"🏕️ Short Rest: {'; '.join(said)}."]
 
 
 def rest_between_sessions(store, server: str, party_name: str) -> list[str]:

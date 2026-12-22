@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from dataclasses import fields, replace
 
+from isekai_dm.bot.hound import free_name
 from isekai_dm.bot.levelups import LORE_SKILLS, new_spell_count, pick_name, suggested_choices
 from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.profiles import change_profile, load_profile
@@ -331,6 +332,8 @@ def change_pick(srd: Srd, store, server: str, player: str, choice: str, value: s
     old = level_up(srd, before, **picks["kwargs"])
     most, current, owed = _hit_points(now, new.max_hp - old.max_hp, picks.get("owed", 0))
     after = replace(now, **_merge(now, old, new), max_hp=most, current_hp=current)
+    if after.hound and not now.hound:                 # a new dog, under a name no one else has
+        after = replace(after, hound={**after.hound, "name": free_name(srd, store, server, player)})
     store.save_character(server, player, after)
     record = {**picks, "kwargs": kwargs, "chosen": chosen, "owed": owed}
     change_profile(store, server, now.name, lambda p: p.update(picks=record))
@@ -343,6 +346,8 @@ def _changes(srd: Srd, before: Character, old: dict, new: dict, was: Character, 
         a, b = (_current(srd, before, kw, choice) for kw in (old, new))
         if a != b:
             lines.append(f"{pick_name(CHOICES[choice], before.class_index)}: {a} → {b}")
+    if now.hound and not was.hound:
+        lines.append(f"A dog called {now.hound['name']} follows you now: see /hound")
     if now.max_hp != was.max_hp:
         lines.append(f"Hit points: {was.current_hp}/{was.max_hp} → {now.current_hp}/{now.max_hp}")
     return lines or ["That was already your pick."]

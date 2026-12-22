@@ -22,6 +22,7 @@ class MemberView:
     present: bool
     threads: tuple[str, str, str] = ("", "", "")    # old life, goal, unfinished thing (Plan 6c)
     gift: str = ""                                  # what their Gift does, and where (Plan 11d)
+    companion: str = ""                             # the hound that goes with them (Plan 11c)
 
 
 def system_blocks(rules: str, primer: str, bible: str = "") -> list[dict]:
@@ -41,7 +42,7 @@ def party_lines(members: list[MemberView]) -> list[str]:
         out.append(line if m.present else f"{line} (away: not in this session)")
         out += [f"  {label}: {text}" for label, text in zip(("Old life", "Goal", "Unfinished"), m.threads, strict=True)
                 if text]
-        out += [f"  {m.gift}"] if m.gift else []
+        out += [f"  {line}" for line in (m.gift, m.companion) if line]
     return out
 
 

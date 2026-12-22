@@ -433,6 +433,8 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
     mine, want = abilities_for(srd, ch), fold(text)
     if want == fold("my gift"):
         want = text = "gift"
+    if ch.hound and want == fold(ch.hound["name"]):
+        want = text = "hound"
     for a in mine:
         if want in (fold(a.key), fold(a.name)):
             return a

@@ -11,6 +11,7 @@ from isekai_dm.rules.derived import armor_class, blade_sheathed, carries_iai_bla
 from isekai_dm.rules.feats import feat_names
 from isekai_dm.rules.features import RESOURCES, max_uses, uses_left
 from isekai_dm.rules.gift_uses import character_gift, gift_max_uses, gift_recharge, gift_uses_left
+from isekai_dm.rules.hound import hound_max_hp
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
 
@@ -60,6 +61,9 @@ def status_lines(srd: Srd, ch: Character, *, fighter: Combatant | None = None) -
     if top:
         left = uses_left(srd, ch)
         lines.append("Resources: " + " · ".join(f"{RESOURCES[k].name} {left[k]}/{n}" for k, n in top.items()))
+    if ch.hound:
+        dog = ch.hound
+        lines.append(f"Hound: {dog['name']}, " + ("fallen" if dog["fallen"] else f"HP {dog['hp']}/{hound_max_hp(ch)}"))
     gift = gift_lines(ch)
     return lines + ([""] + gift if gift else [])
 

@@ -219,6 +219,8 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     for c in party_side:                     # each hound beside its owner
         if has_hound(c.character):
             dog = from_hound(srd, c.character, protected=c.protected)
+            if any(dog.name.casefold() == x.name.casefold() for x in combatants):      # two owners, one name
+                dog = replace(dog, name=f"{c.name}'s {dog.name}")
             if place_hound(board, combatants, c, dog):
                 combatants.append(dog)
     surprise = spec.get("surprise", "none")
@@ -269,7 +271,7 @@ def round_prompt(fight: Fight) -> str:
             f"( is table talk.) The round plays out when everyone has posted, or <t:{int(fight.deadline)}:R>.")
 
 
-def _hound_after(enc: Encounter, owner: Combatant) -> dict | None:
+def hound_after(enc: Encounter, owner: Combatant) -> dict | None:
     """The hound as the fight leaves it: with the HP it has left, awake again, or fallen."""
     before = owner.character.hound
     dog = next((c for c in enc.combatants.values() if c.owner == owner.id), None)
@@ -285,7 +287,7 @@ def end_fight(store, server: str, fight: Fight) -> list[str]:
     knocked = []
     for player, name in fight.fighters.items():
         c = fight.enc.combatants[name]
-        ch = replace(sync_to_character(c), hound=_hound_after(fight.enc, c))
+        ch = replace(sync_to_character(c), hound=hound_after(fight.enc, c))
         if c.dead:
             store.save_character(server, player, ch)      # the core then records the death (bot/death.py)
             continue
@@ -346,6 +348,8 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
     out = []
     for step in raw:
         kind = step.get("kind")
+        if kind == "attack" and _names_the_hound(enc, me, step.get("weapon")):       # "attack the goblin with Biscuit"
+            kind, step = "ability", {"kind": "ability", "name": "hounds-bite", "target": step.get("target")}
         if kind not in STEP_KINDS:
             raise FightError(UNREADABLE)
         s = {"kind": kind}
@@ -396,12 +400,19 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             s["option"] = "prone" if fold(step.get("option") or "") in ("prone", "down", "knockdown") else "push"
         elif kind in ("search", "help", "grapple"):
             s["target"] = _target(fight, step.get("target"))
+        if kind in ("attack", *GRIPS) and enc.combatants[s["target"]].owner == me.id:
+            raise FightError(f"{enc.combatants[s['target']].name} is your own hound.")
         out.append(s)
     try:
         check_timing(srd, ch, out)
     except ActionError as e:
         raise FightError(str(e)) from e
     return out
+
+
+def _names_the_hound(enc: Encounter, me: Combatant, weapon: str | None) -> bool:
+    dog = next((c for c in enc.combatants.values() if c.owner == me.id), None)
+    return bool(weapon and dog) and fold(weapon) in (fold(dog.name), fold(me.character.hound["name"]), "hound", "houndsbite")
 
 
 def attack_names(fight: Fight, me: Combatant, before: list[dict]) -> list[str]:

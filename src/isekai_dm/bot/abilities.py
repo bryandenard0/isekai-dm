@@ -6,6 +6,7 @@ from isekai_dm.bot.gifts import story_gift
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import abilities_for, ability_uses, find_ability
+from isekai_dm.combat.hound import has_hound
 from isekai_dm.combat.reactions import Reaction, reactions_of
 from isekai_dm.gifts.library import gift
 from isekai_dm.present.status import WIDTH, wrap_line
@@ -50,6 +51,9 @@ def ability_lines(srd: Srd, ch: Character) -> list[str]:
     mine = abilities_for(srd, ch)
     lines = [f"{a.name} ({a.cost}): {a.line}" + (f" Options: {', '.join(a.options)}." if a.options else "")
              for a in mine]
+    if has_hound(ch):
+        lines.append(f"(Their hound is called {ch.hound['name']}. When they attack with it or send it, use Hound's Bite or "
+                     "Hound.)")
     if ch.gift_id and not any(a.key == "gift" for a in mine):
         lines.append(f"(Their Gift, {gift(ch.gift_id).name}, can't be planned: leave it out of the steps.)")
     return lines
