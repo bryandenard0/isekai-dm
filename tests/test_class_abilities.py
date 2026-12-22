@@ -52,8 +52,8 @@ def step(name, **kw):
     ("rogue3", ["cunning-action", "steady-aim"]),
     ("ren", ["innate-sorcery"]),
     ("ren2", ["innate-sorcery", "create-spell-slot", "convert-spell-slot", "quickened", "transmuted"]),
-    ("akira", []),
-    ("akira3", ["fiendish-vigor"]),
+    ("akira", ["move-hex"]),
+    ("akira3", ["fiendish-vigor", "move-hex"]),
     ("wizard3", []),
 ])
 def test_each_class_sees_its_own_abilities(srd, request, fixture, expected):

@@ -27,7 +27,7 @@ from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.sorcery import METAMAGIC, TRANSMUTE_TYPES
-from isekai_dm.rules.spellcasting import slots_left
+from isekai_dm.rules.spellcasting import always_prepared, slots_left
 from isekai_dm.srd import Srd
 
 NOW, ON_HIT, NEXT_ATTACK, NEXT_SPELL = "now", "on_hit", "next_attack", "next_spell"
@@ -328,7 +328,7 @@ _INVOKED = {"armor-of-shadows": ("Armor of Shadows", "Wrap yourself in shadow: A
 
 ABILITY_NAMES = {a.key: a.name for a in _CLASS} | {k: m.name for k, m in METAMAGIC.items()} | {
     k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave",
-    "punch-and-grab": "Punch and Grab"}
+    "punch-and-grab": "Punch and Grab", "move-hex": "Move Hex"}
 
 
 def _trick_ability(g: UniqueGift, level: int) -> Ability | None:
@@ -382,6 +382,9 @@ def abilities_for(srd: Srd, ch: Character) -> list[Ability]:
             for k in ch.metamagic]
     out += [Ability(k, name, A, line, lambda enc, srd, me, s: enc.invoke(srd, s["name"]), "warlock-eldritch-invocations")
             for k, (name, line) in _INVOKED.items() if has_invocation(ch, k)]
+    if "hex" in (*ch.prepared_spells, *always_prepared(srd, ch)):
+        out.append(Ability("move-hex", "Move Hex", B, "When your hexed foe falls, curse another on a later turn.",
+                           lambda enc, srd, me, s: enc.move_hex(srd, s["target"]), None, target="needed"))
     mine = _gift_ability(ch)
     out += [mine] if mine else []
     if has_feat(srd, ch, "grappler") and "pugilist-heavy-hitter" not in has:

@@ -12,6 +12,7 @@ from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.druid import DruidFeatures
 from isekai_dm.combat.grapple import GrappleFeatures
+from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE, hex_dice
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.combat.iaijutsu import IaijutsuFeatures, blade_die
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
@@ -103,6 +104,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         extra_damage.append(("Colossus Slayer", "1d8", None))
     if enc.marks.get(attacker.id) == target.id:
         extra_damage.append(("Hunter's Mark", "1d6", "force"))
+    if hex_dice(enc, attacker, target):
+        extra_damage.append(("Hex", HEX_DICE, HEX_TYPE))
     if (attacker.id, target.id) in enc.vexes:
         advantage.append(f"Advantage: Vex on {target.name}.")
     if ch is not None and attacker.grappling == target.id and has_feat(srd, ch, "grappler"):

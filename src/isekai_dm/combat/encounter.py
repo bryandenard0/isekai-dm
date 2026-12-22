@@ -25,6 +25,7 @@ from isekai_dm.combat.conditions import (
     remove_condition,
 )
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
+from isekai_dm.combat.hex import HEX, HEXED_CHECK, HexFeatures
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.iaijutsu import FOCUS, doubled
 from isekai_dm.combat.lasting import EFFECT_WORDS, SLOW, SPIRITS, LastingSpellFeatures
@@ -125,7 +126,7 @@ def knows_spare_the_dying(c: Combatant) -> bool:
     return ch is not None and any(n.strip().lower() in ("spare the dying", "spare-the-dying") for n in ch.cantrips)
 
 
-class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
+class Encounter(ClassFeatures, HexFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
                 GiftFeatures, TrickFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
@@ -172,6 +173,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         self._melee_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical)
         self.sacred_weapons: dict[str, str] = {}  # Paladin -> weapon index imbued by Sacred Weapon
         self.marks: dict[str, str] = {}           # Hunter's Mark caster -> marked creature
+        self.hexes: dict[str, str] = {}           # Hex caster -> cursed creature
         self.stuns: dict[str, str] = {}      # Stunning Strike: Stunned creature -> the Monk
         self.staggers: dict[str, str] = {}   # one that saved against it -> the Monk
         self._hit_weapon: dict[str, str | None] = {}  # this turn: attacker -> the weapon of their latest hit
@@ -206,7 +208,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
 
     def __setstate__(self, state: dict) -> None:
         """A fight saved by an older version lacks what was added since."""
-        for name in ("stuns", "staggers", "_hit_weapon", "_cunning", "focus", "_drew", "insults", "blessed"):
+        for name in ("stuns", "staggers", "_hit_weapon", "_cunning", "focus", "_drew", "insults", "blessed", "hexes"):
             state.setdefault(name, {})
         state.setdefault("auto_reactions", None)
         state.setdefault("reacted", [])
@@ -767,6 +769,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                      disadvantage: bool = False) -> CheckResult:
         mode = check_context(c, ability).mode
         gift_adv, gift_dis, gift_bonus, gift_notes = self._gift_check(c, skill)
+        disadvantage = disadvantage or (ability == HEXED_CHECK and c.id in self.hexes.values())
         mode = combine_modes(mode is RollMode.ADVANTAGE or gift_adv,
                              mode is RollMode.DISADVANTAGE or disadvantage or gift_dis)
         penalty = d20_penalty(c)
@@ -909,6 +912,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                     raise SpellError("After a Quickened spell, no level 1+ spell can be cast this turn.")
         if p.index == "divine-smite":
             raise SpellError("Divine Smite lands right after a melee hit: use smite() instead of cast().")
+        if p.index == HEX:
+            self._hex_ready(targets)
         if p.index == "hunters-mark":
             if len(targets) != 1:
                 raise SpellError("Hunter's Mark marks one creature; name exactly one.")
@@ -1022,7 +1027,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             cover_bonus={tid: COVER_BONUS[c.level] for tid, c in spell_cover.items()},
             target_advantage={tid: adv for tid, (adv, _) in spell_sight.items()},
             target_disadvantage={tid: dis for tid, (_, dis) in spell_sight.items()},
-            save_bonus=area_bonus if area_mode else None,
+            save_bonus=area_bonus if area_mode else None, hexed=self.hexes.get(caster.id),
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
@@ -1060,6 +1065,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                 notes += self._open_zone(srd, caster, p, zone_place[0], zone_place[1])
             if p.index == "hunters-mark" and resolved:
                 notes += self._place_mark(srd, caster, resolved[0])
+            if p.index == HEX:
+                self.hexes[caster.id] = resolved[0].id
+                notes.append(f"🟣 {resolved[0].name} is hexed.")
         if p.ends_next_turn and not p.concentration:
             self.timed_effects += [{"caster": caster.id, "target": o.target_id, "condition": cond,
                                     "armed": caster.id != self.current, "spell": p.name}
@@ -1084,6 +1092,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             self._lose_focus(self.combatants[caster_id])
         if conc.spell == "hunters-mark":
             self.marks.pop(caster_id, None)
+        if conc.spell == HEX:
+            self.hexes.pop(caster_id, None)
         for target_id, cond in conc.effects:
             target = self.combatants.get(target_id)
             if target is not None:
@@ -1097,6 +1107,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         """After damage: a last-stand Gift first, then concentration (a Constitution save, or it ends if the caster is
         down or Incapacitated)."""
         c, fell = self._get(target_id), report.dropped_to_zero or report.knocked_out
+        if fell:
+            self._hexed_falls(target_id)
         stand = self._gift_last_stand(c) if report.dropped_to_zero else []
         stand += self._on_the_brink(c) if fell else []
         return (stand + self._after_damage(target_id, report) + self._unbowed(c, report)

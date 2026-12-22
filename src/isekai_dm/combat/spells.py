@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
+from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE
 from isekai_dm.combat.hp import DamageReport, apply_hit, heal
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
@@ -88,7 +89,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                   transmute: str | None = None, cover_bonus: dict[str, int] | None = None,
                   target_advantage: dict[str, tuple[str, ...]] | None = None,
                   target_disadvantage: dict[str, tuple[str, ...]] | None = None,
-                  save_bonus: dict[str, tuple[int, str]] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  save_bonus: dict[str, tuple[int, str]] | None = None, hexed: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -141,8 +142,13 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             reasons = ctx.reasons
             if hit:
                 dmg = damage(critical)
-                report = apply_hit(target, [(max(0, dmg.total), damage_type)], critical=critical, nonlethal=nonlethal)
+                parts = [(max(0, dmg.total), damage_type)]
                 reasons = (*reasons, *agonizing_note)
+                if target.id == hexed:
+                    curse = parse(HEX_DICE)
+                    parts.append((roll(curse, rng, extra_dice=curse.count if critical else 0).total, HEX_TYPE))
+                    reasons = (*reasons, f"Hex: +{parts[-1][0]} {HEX_TYPE} damage.")
+                report = apply_hit(target, parts, critical=critical, nonlethal=nonlethal)
                 if repelling and _size(srd, target) in PUSHABLE:
                     reasons = (*reasons, f"{target.name} is pushed 10 feet away.")
             elif potent and p.dice:
