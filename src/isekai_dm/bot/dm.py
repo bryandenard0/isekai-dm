@@ -19,6 +19,7 @@ from isekai_dm.ai.fight_ai import (
     milestone_result,
     round_request,
 )
+from isekai_dm.ai.gift_tool import GIFT_TOOL
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
@@ -26,6 +27,7 @@ from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.fights import FightError, opening_text, start_fight
+from isekai_dm.bot.gifts import gift_note, story_gift, story_use
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
@@ -94,7 +96,7 @@ class DM:
         present = set(session["players"])
         profiles = {p: load_profile(self.store, server, ch.name) for p, ch in chars.items() if ch}
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
-                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")))
+                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")), gift_note(ch))
                    for p, ch in chars.items() if ch]
         here_now = [(ch.name, profiles[p]) for p, ch in chars.items() if ch and p in present]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
@@ -110,6 +112,8 @@ class DM:
         story += log_lines(entries, names, self.settings.dm_log_lines)
         fighting = self.store.load_fight(server, party_name) is not None
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
+        if not fighting and any(story_gift(ch) for p, ch in chars.items() if ch and p in present):
+            tools.append(GIFT_TOOL)
         if any(rest_refusal(self.store, server, party_name, k) is None for k in ("short", "long")):
             tools.append(REST_TOOL)
         if milestone_refusal(self.store, server, party_name) is None:
@@ -127,7 +131,7 @@ class DM:
         posts: list[str] = []
         if opening and summaries:
             posts += self._post(server, party_name, ["recap"], [f"📜 Previously on… {summaries[-1].text}"])
-        rounds = 0
+        rounds, gifts_used = 0, set()
         while True:
             try:
                 result = self.client.respond(request)
@@ -162,6 +166,13 @@ class DM:
                 if call.get("name") == MILESTONE_TOOL["name"]:
                     text, is_error = self._milestone(server, party_name, posts)
                     answers.append(_tool_answer(call["id"], text, is_error))
+                    continue
+                if call.get("name") == GIFT_TOOL["name"]:
+                    use = story_use(self.store, server, party_name, call.get("input", {}), batch=batch,
+                                    used=gifts_used, rng=self.rng)
+                    if use.line:
+                        posts += self._post(server, party_name, ["gift"], [use.line])
+                    answers.append(_tool_answer(call["id"], use.answer, use.is_error))
                     continue
                 if call.get("name") == REST_TOOL["name"]:
                     kind = str(call.get("input", {}).get("kind", ""))

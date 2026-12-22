@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from isekai_dm.bot import BotError
+from isekai_dm.bot.gifts import story_gift
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.combat.abilities import abilities_for, ability_uses
 from isekai_dm.combat.reactions import Reaction, reactions_of
 from isekai_dm.present.status import WIDTH, wrap_line
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.srd import Srd
 
 
@@ -26,6 +28,11 @@ def abilities_text(srd: Srd, ch: Character, off: list[str]) -> str:
         out += _entry(a.name, a.cost + ("" if left is None else f" · {left} left"), a.line)
     if not mine:
         out += ["None to use in a fight yet.", ""]
+    g = story_gift(ch)
+    if g is not None:
+        left = gift_uses_left(ch)
+        out += ["YOUR GIFT (outside fights)", "", *_entry(
+            g.name, "always on" if left is None else f"{left} left", "Say how you use it, in your own words.")]
     if reactions:
         out += ["REACTIONS (they fire by themselves)", ""]
         for r in reactions:
