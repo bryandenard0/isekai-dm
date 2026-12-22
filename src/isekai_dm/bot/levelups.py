@@ -25,6 +25,7 @@ from isekai_dm.rules.spellcasting import (
     learn_cantrips,
     max_spell_level,
 )
+from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, SrdLookupError
 
 MAX_LEVEL_NOW = 5
@@ -211,7 +212,7 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
             up = _increase(cls, ch.ability_scores)
             why_up = ("both were odd, so each bonus goes up" if len(up) == 2 and set(up.values()) == {1}
                       and all(ch.ability_scores[a] % 2 for a in up)
-                      else f"what a {srd.cls(cls)['name']} leans on most" if "con" not in up
+                      else f"what {a_or_an(srd.cls(cls)['name'])} leans on most" if "con" not in up
                       else "your main ability is as high as it goes, and Constitution is hit points")
             pick("increase", up, f"Ability scores, {_text(up)}: {why_up}.")
     if "mastery" in grants:

@@ -77,6 +77,18 @@ The bot teaches by playing. The rules engine writes every tip, so a tip can't te
 
 `isekai-dm bot --dry-run teach` shows all of it offline.
 
+### New classes
+
+Two homebrew classes sit beside the twelve in the free rules, from the White Void to level 5. The class list marks them "(Homebrew)".
+
+- **Pugilist:** a brawler who fights with bare fists, simple melee weapons or anything within reach. Tough without armor, and fueled by **Moxie Points**: brace for blows, throw a one-two punch, or slip away. Subclasses: Sweet Science (a boxer), Squared Circle (a wrestler), Street Saint and Piss and Vinegar.
+- **Iaijutsu Practitioner:** a duelist whose **draw** hits hardest. The first strike from the scabbard adds Charisma to its damage; **`/ability Sheathe`** readies the next one. Subclasses: the Schools of Resilience, Patience, Persistence and Silence.
+- **Your card:** **`/status`** shows Moxie, or whether the blade is sheathed, and in a fight it shows the fight's own numbers.
+- **Grappling and shoving, for everyone:** **`/do grapple`**, **`/do shove`**, **`/do knock down`**, **`/do escape`** and **`/do let go`**, by the free rules.
+- **They fire by themselves:** Cross Counter, Bloodied But Unbowed and Swagger Streak. **`/ability name:Cross Counter option:off`** switches one off.
+
+`isekai-dm bot --dry-run classes` makes one of each in the White Void and follows them from level 1 to level 5, offline. Where each class comes from, and the Pugilist's Open Game License, are in [SOURCE.md](src/isekai_dm/homebrew/SOURCE.md).
+
 ### Reincarnation
 
 New players make their own character in the White Void, guided by the goddess.

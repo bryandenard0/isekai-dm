@@ -87,3 +87,12 @@ def test_the_class_buttons_fit_discord():
     for b in s.buttons:
         assert len(b.label) <= 80 and len(f"isekai:void:{'1' * 20}:{'2' * 20}:class:{b.value}") <= 100
     assert all("(Homebrew)" in PITCHES[c] for c in ("Pugilist", "Iaijutsu Practitioner"))
+
+
+def test_an_iaijutsu_practitioner_not_a():
+    from isekai_dm.bot.kits import ARRANGEMENTS
+    from isekai_dm.rules.words import a_or_an
+    c = _c(step="scores", background="Criminal", scores=ARRANGEMENTS["Iaijutsu Practitioner"], increase={"dex": 2, "cha": 1},
+           **{"class": "Iaijutsu Practitioner"})
+    assert "for an Iaijutsu Practitioner," in screen(SRD, c).text
+    assert a_or_an("Monk") == "a Monk" and a_or_an("Iaijutsu Practitioner") == "an Iaijutsu Practitioner"

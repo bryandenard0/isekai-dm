@@ -18,6 +18,7 @@ from isekai_dm.rules.spellcasting import (
     learn_cantrips,
     max_spell_level,
 )
+from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
 MAX_LEVEL_NOW = 5
@@ -42,7 +43,7 @@ def _subclass(srd: Srd, ch: Character, name: str) -> str:
     except SrdLookupError:
         record = None
     if record is None or record["class"]["index"] != ch.class_index:
-        raise CreationError(f"'{name}' isn't a {class_name} subclass. Choose: {', '.join(s['name'] for s in options)}.")
+        raise CreationError(f"'{name}' isn't {a_or_an(class_name)} subclass. Choose: {', '.join(s['name'] for s in options)}.")
     return record["index"]
 
 
@@ -90,7 +91,7 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
 
     if "subclass" in grants:
         if subclass is None:
-            raise CreationError(f"At level {level} a {class_name} chooses a subclass.")
+            raise CreationError(f"At level {level} {a_or_an(class_name)} chooses a subclass.")
         new = replace(new, subclass=_subclass(srd, ch, subclass))
     elif subclass is not None:
         raise CreationError(f"A {class_name} chooses a subclass at level 3, not level {level}.")

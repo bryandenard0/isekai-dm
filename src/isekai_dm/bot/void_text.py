@@ -12,6 +12,7 @@ from isekai_dm.gifts.model import drawback_text, heat_text, power_text
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd
 
 ASK = "Ask me anything about this before you choose."
@@ -154,7 +155,7 @@ def screen(srd: Srd, c: dict) -> Screen:
                           "", ASK])
         return Screen(text, tuple(VoidButton(n, n) for n in names))
     if step == "scores":
-        lines = [(f"Your ability scores: the standard array, 15, 14, 13, 12, 10 and 8, arranged for a {c['class']}, "
+        lines = [(f"Your ability scores: the standard array, 15, 14, 13, 12, 10 and 8, arranged for {a_or_an(c['class'])}, "
                  f"with your {c['background']} background's increase."), "", _scores_text(c), "",
                  ("Each score gives a modifier: (score − 10) ÷ 2, rounded down. That modifier is added to every d20 "
                  "roll that uses the ability. On your Status screen: the six scores at the top.")]
@@ -180,7 +181,7 @@ def screen(srd: Srd, c: dict) -> Screen:
         buttons.append(VoidButton("Done", "done", "success", disabled=len(c["skills"]) != count))
         return Screen(text, tuple(buttons))
     if step == "kit":
-        text = "\n".join([f"Your starting kit as a {c['class']}:", "", *(f"• {x}" for x in kit_lines(srd, c['class'])),
+        text = "\n".join([f"Your starting kit as {a_or_an(c['class'])}:", "", *(f"• {x}" for x in kit_lines(srd, c['class'])),
                           "", "Choosing your own options and spells comes later; this kit is a sound start.", "",
                           ASK])
         return Screen(text, (VoidButton("Take it", "take", "success"),))

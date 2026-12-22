@@ -393,7 +393,7 @@
    "index": "iaijutsu-practitioner",
    "name": "Iaijutsu Practitioner"
   },
-  "description": "You're trained in Sleight of Hand. If you already were, your proficiency bonus counts double for it. Your draw also adds twice your Charisma."
+  "description": "Training in Sleight of Hand, or double your proficiency bonus if you already had it. Your draw also adds twice your Charisma."
  },
  {
   "index": "school-of-resilience-guarded-scabbard",

@@ -6,6 +6,7 @@ from dataclasses import replace
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, SrdLookupError
 from isekai_dm.srd.spell_profiles import SpellProfile, spell_profile
 
@@ -25,7 +26,7 @@ def casting_ability(srd: Srd, ch: Character) -> str | None:
 def _ability_mod(srd: Srd, ch: Character) -> int:
     ability = casting_ability(srd, ch)
     if ability is None:
-        raise SpellError(f"{ch.name} can't cast spells as a {srd.cls(ch.class_index)['name']}.")
+        raise SpellError(f"{ch.name} can't cast spells as {a_or_an(srd.cls(ch.class_index)['name'])}.")
     return modifier(ch.ability_scores[ability])
 
 
@@ -190,7 +191,7 @@ def _check_spells(srd: Srd, ch: Character, records: list[dict], *, cantrip: bool
 
 def _require_caster(srd: Srd, ch: Character, error: type[Exception]) -> dict:
     if casting_ability(srd, ch) is None:
-        raise error(f"{ch.name} can't cast spells as a {srd.cls(ch.class_index)['name']}.")
+        raise error(f"{ch.name} can't cast spells as {a_or_an(srd.cls(ch.class_index)['name'])}.")
     return spellcasting_level(srd, ch)
 
 
@@ -225,7 +226,7 @@ def choose_spells(srd: Srd, ch: Character, *, cantrips: list[str], prepared: lis
         if outside:
             raise CreationError(f"A Wizard prepares spells from their spellbook; {', '.join(outside)} isn't in it.")
     elif spellbook:
-        raise CreationError(f"Only Wizards keep a spellbook; a {class_name} doesn't.")
+        raise CreationError(f"Only Wizards keep a spellbook; {a_or_an(class_name)} doesn't.")
     return replace(ch, cantrips=tuple(r["index"] for r in cantrip_records),
                    prepared_spells=tuple(r["index"] for r in prepared_records), spellbook=book)
 
