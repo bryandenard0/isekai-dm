@@ -55,14 +55,14 @@ def _walk(store, rng, name="Haru"):
     for s in options[:count]:
         _p(store, rng, "skills", f"toggle:{s}")
     _p(store, rng, "skills", "done")
-    c = _p(store, rng, "kit", "take")
-    assert len(c["offers"]) == 3
-    c = _p(store, rng, "gift", c["offers"][1])
+    _p(store, rng, "kit", "take")
     for text in (name, "Tall, with a scar.", "A clerk.", "A truck.", "My brother."):
         c = answer(store, "g", "u1", text)
     assert c["step"] == "draft" and c["answers"] == ["A clerk.", "A truck.", "My brother."]
     set_draft(store, "g", "u1", DRAFT)
-    return _p(store, rng, "draft", "keep")
+    c = _p(store, rng, "draft", "keep")
+    assert len(c["offers"]) == 3
+    return _p(store, rng, "gift", c["offers"][1])
 
 
 def test_a_whole_creation(store, rng):
@@ -126,8 +126,7 @@ def test_names_and_answers(store, rng):
     for s in options[:count]:
         _p(store, rng, "skills", f"toggle:{s}")
     _p(store, rng, "skills", "done")
-    c = _p(store, rng, "kit", "take")
-    _p(store, rng, "gift", c["offers"][0])
+    _p(store, rng, "kit", "take")
     for bad in ("X", "R2-D2", "a" * 25):
         with pytest.raises(BotError, match="Names are 2 to 24 letters"):
             answer(store, "g", "u1", bad)
@@ -156,7 +155,12 @@ def test_cancel_returns_the_offers(store, rng):
     for s in options[:count]:
         _p(store, rng, "skills", f"toggle:{s}")
     _p(store, rng, "skills", "done")
-    offers = _p(store, rng, "kit", "take")["offers"]
+    _p(store, rng, "kit", "take")
+    for text in ("Haru", "Tall.", "A clerk.", "A truck.", "My brother."):
+        answer(store, "g", "u1", text)
+    set_draft(store, "g", "u1", DRAFT)
+    offers = _p(store, rng, "draft", "keep")["offers"]
+    assert len(offers) == 3 and not any(store.load_pool("g").is_free(g) for g in offers)
     cancel(store, "g", "u1")
     pool = store.load_pool("g")
     assert all(pool.is_free(g) for g in offers) and store.load_creation("g", "u1") is None

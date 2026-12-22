@@ -416,13 +416,13 @@ def test_presses_walk_the_steps(core):
     out = _press(core, posts, "Rogue")
     assert out[0].edit and out[0].text.endswith("✔️ Rogue") and not out[0].buttons
     assert out[1].text.startswith("Rogue it is. Your class sets your hit points")
-    assert [b.label for b in out[-1].buttons] == ["Acolyte", "Criminal", "Sage", "Soldier"]
+    assert [b.label for b in out[-1].buttons] == ["Acolyte", "Criminal", "Sage", "Soldier", "← Back"]
     out = _press(core, out[1:], "Criminal")
     out = _press(core, out[1:], "Human")
     assert "Dexterity 15 + 2 → 17 (+3)" in out[-1].text
     out = _press(core, out[1:], "Use this")
     skills = out[1:]
-    assert skills[-1].buttons[-1].label == "Done" and skills[-1].buttons[-1].disabled
+    assert skills[-1].buttons[-2].label == "Done" and skills[-1].buttons[-2].disabled
     toggled = _press(core, skills, skills[-1].buttons[0].label)
     assert len(toggled) == 1 and toggled[0].edit and toggled[0].buttons[0].label.startswith("✅ ")
     assert "Picked: " in toggled[0].text
@@ -464,7 +464,6 @@ def _walk_to(core, step, player="u5"):
         core.button("g", player, b.custom_id)
     posts = core.button("g", player, f"isekai:void:g:{player}:skills:done")[1:]
     posts = _press(core, posts, "Take it", player)[1:]
-    posts = core.button("g", player, posts[-1].buttons[0].custom_id)[1:]
     for text in ("Haru", "Tall, with a scar.", "A clerk.", "A truck.", "My brother."):
         if core.store.load_creation("g", player)["step"] == step:
             return posts
@@ -536,13 +535,13 @@ def test_the_draft_after_the_third_answer(core):
     assert turn.draft and turn.lines == ()
     out = core.run(turn)
     assert "Goal: Find your brother." in out[-1].text
-    assert [b.label for b in out[-1].buttons] == ["Keep it", "Redraft (once)", "I'll write my own"]
+    assert [b.label for b in out[-1].buttons] == ["Keep it", "Redraft (once)", "I'll write my own", "← Back"]
     assert "A clerk." in core.dm.client.requests[0].messages[0]["content"]
     [edit] = _press(core, out, "Redraft (once)")
     assert edit.edit and edit.text == "The goddess writes your story…" and not edit.buttons
     core.dm.client = _haiku(DRAFT_JSON)
     out = core.run(core.due(["g"])[0][0])
-    assert [b.label for b in out[-1].buttons] == ["Keep it", "I'll write my own"]
+    assert [b.label for b in out[-1].buttons] == ["Keep it", "I'll write my own", "← Back"]
 
 
 def test_bad_json_retries_once_then_keeps_the_answers(core):
@@ -566,7 +565,9 @@ def test_offline_draft(core):
 def _arrive(core, player="u5"):
     _walk_to(core, "draft", player)
     out = core.run(core.due(["g"])[0][0])                     # offline: the answers become the backstory
-    return _press(core, out, "Keep it", player)
+    out = _press(core, out, "Keep it", player)                # the Gift is the last choice
+    assert out[1].text == "Then it's yours." and out[-1].text.startswith("One last thing: my gift to you.")
+    return core.button("g", player, out[-1].buttons[0].custom_id)
 
 
 def test_keep_arrives_in_aetheris(core):
@@ -574,7 +575,6 @@ def test_keep_arrives_in_aetheris(core):
     ch = core.store.character_of("g", "u5")
     assert ch.name == "Haru" and ch.class_index == "rogue" and ch.gift_id
     texts = [r.text for r in out]
-    assert texts[1] == "Then it's yours."
     status = next(r for r in out if r.code)
     assert "STATUS · Haru" in status.text and status.channel == "v1"
     guide = next(t for t in texts if t.startswith("### 📖 How to read your Status"))

@@ -358,7 +358,7 @@ def test_a_void_press_edits_and_posts_the_next_step(core):
     asyncio.run(CoreButton(rogue).callback(press))
     assert press.sent[0][0] == "edit" and press.sent[0][1].endswith("✔️ Rogue") and press.sent[0][2] is None
     assert thread.sent[-1].endswith("Ask me anything about this before you choose.")
-    assert [b.label for b in thread.views[-1].children] == ["Acolyte", "Criminal", "Sage", "Soldier"]
+    assert [b.label for b in thread.views[-1].children] == ["Acolyte", "Criminal", "Sage", "Soldier", "← Back"]
 
 
 def test_core_button_template_matches_void_and_retire():

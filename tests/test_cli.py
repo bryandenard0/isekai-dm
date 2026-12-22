@@ -240,10 +240,11 @@ def test_void_dry_run_is_reproducible(capsys):
              "Haru in the White Void: Which background suits a Rogue?", "✨ Criminal fits a Rogue nicely", "✔️ Criminal", "Human: Medium, speed 30 ft.",
              "Dexterity 15 + 2 → 17 (+3)", "Swapping Strength with…", "Strength 12 → 12 (+1)",
              "Picked: Acrobatics, Perception, Deception, Investigation.", "Your starting kit as a Rogue:",
-             "🌀 A Gift is this world's house rule", "What is your name in this world?",
-             "Kept. When portraits arrive", "Who were you in your old life?", "How did you die?",
+             "What is your name in this world?",
+             "Kept. When portraits arrive", "↩️ You went back.", "So far: ", "✔️ Keep it", "Who were you in your old life?", "How did you die?",
              "What do you miss, or still want?", "[Keep it] · [Redraft (once)] · [I'll write my own]",
              "Goal: Keep the promises you make here, every one.", "[Keep it] · [I'll write my own]",
+             "One last thing: my gift to you.", "🌀 A Gift is this world's house rule",
              "STATUS · Haru Sato · Lv 1 Rogue", "📖 How to read your Status",
              "the two you're trained in: **Dexterity** and **Intelligence**.", "Haru Sato opens their eyes in Aetheris."]
     at = 0

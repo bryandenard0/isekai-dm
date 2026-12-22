@@ -430,6 +430,9 @@ class BotCore:
             sc = screen(self.srd, c)
             return [Reply(split_message(sc.text)[-1], edit=True, buttons=self._void_buttons(server, player, c, sc))]
         old = screen(self.srd, before)
+        if value == "back":
+            return [Reply(f"{split_message(old.text)[-1]}\n\n↩️ You went back.", edit=True),
+                    *self._void_posts(server, player, c)]
         label = next((b.label for b in old.buttons if b.value == value), value)
         out = [Reply(f"{split_message(old.text)[-1]}\n\n✔️ {label}", edit=True)]
         return out + self._void_next(server, player, step, c)
