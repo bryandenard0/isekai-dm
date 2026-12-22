@@ -15,6 +15,7 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import (
     NEXT_ATTACK,
     NEXT_SPELL,
+    ON_HIT,
     change_attack,
     check_ability,
     check_timing,
@@ -660,9 +661,18 @@ def _note_reactions(fight: Fight) -> None:
 def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
     lines: list[str] = []
     changes: list[dict] = []
-    for s in fight.plans.get(me.id, []):
+    swing: dict | None = None            # the attack whose extra attack the plan leaves to the engine
+    plan = fight.plans.get(me.id, [])
+    for i, s in enumerate(plan):
+        if swing is not None and not (_waits_for_hit(srd, me, s) and _landed(fight, me)):
+            lines += _extra_attacks(fight, srd, me, swing, changes)
+            swing = None
         if not me.conscious:
             break
+        if s["kind"] == "attack":
+            s = _still_standing(fight, srd, me, s, plan[:i])
+            if s is None:
+                continue
         try:
             lines += _step(fight, srd, me, s, changes)
         except (ActionError, BoardError, SpellError, SrdLookupError) as e:
@@ -670,11 +680,81 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         except (ValueError, LookupError):
             log.exception("A step failed in %s's fight: %s", fight.party, s)
             lines.append(_refusal(fight, me, s, "something went wrong."))
+        else:
+            if s["kind"] == "attack" and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
+                swing = s
+        lines += _opportunities(fight, srd)
+    return lines + (_extra_attacks(fight, srd, me, swing, changes) if swing is not None else [])
+
+
+def _opportunities(fight: Fight, srd: Srd) -> list[str]:
+    try:
+        return auto_opportunities(fight.enc, srd)
+    except (ValueError, LookupError):
+        log.exception("An opportunity attack failed in %s's fight", fight.party)
+        return []
+
+
+# --- Extra Attack: a plan with one attack still makes both ------------------------------------------------------
+def _attacks_ahead(steps: list[dict]) -> int:
+    """Attacks the plan still makes with the action already taken (Action Surge starts a new one)."""
+    n = 0
+    for s in steps:
+        if s.get("name") == "action-surge":
+            break
+        n += s["kind"] == "attack"
+    return n
+
+
+def _waits_for_hit(srd: Srd, me: Combatant, s: dict) -> bool:
+    return s["kind"] == "ability" and find_ability(srd, me.character, s["name"]).timing == ON_HIT
+
+
+def _landed(fight: Fight, me: Combatant) -> bool:
+    """The latest attack hit, and its target is still up."""
+    last = fight.enc._turn_attacks.get(me.id, [])[-1:]
+    return bool(last) and last[0][2] and fight.enc.combatants[last[0][0]].hp > 0
+
+
+def next_target(enc, srd: Srd, me: Combatant, weapon: str, last: str) -> str | None:
+    """Whom an extra attack goes to: the same target while it's up, else the nearest foe the weapon can reach from
+    here (then the most hurt). None: no one."""
+    def reachable(c: Combatant) -> bool:
+        if c.side == me.side or c.hp <= 0 or c.dead or enc._hidden_from(me, c):
+            return False
         try:
-            lines += auto_opportunities(fight.enc, srd)
-        except (ValueError, LookupError):
-            log.exception("An opportunity attack failed in %s's fight", fight.party)
+            enc._geometry(srd, me, c, weapon, None)
+        except (ActionError, BoardError):
+            return False
+        return True
+    foes = [c for c in enc.combatants.values() if reachable(c)]
+    if not foes:
+        return None
+    return min(foes, key=lambda c: (c.id != last, enc.board.distance_between(me.id, c.id), c.hp, c.name)).id
+
+
+def _extra_attacks(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict]) -> list[str]:
+    lines: list[str] = []
+    while me.conscious and fight.enc.turns[me.id].extra_attacks > 0:
+        target = next_target(fight.enc, srd, me, s["weapon"], s["target"])
+        if target is None:
+            break
+        try:
+            lines += _step(fight, srd, me, {"kind": "attack", "target": target, "weapon": s["weapon"]}, changes)
+        except (ValueError, LookupError):               # nothing the player asked for: no refusal to show
+            break
+        lines += _opportunities(fight, srd)
     return lines
+
+
+def _still_standing(fight: Fight, srd: Srd, me: Combatant, s: dict, before: list[dict]) -> dict | None:
+    """A planned second attack on a foe this turn's first attack felled goes to the next one, or is let go."""
+    enc = fight.enc
+    if (enc.turns[me.id].extra_attacks < 1 or enc.combatants[s["target"]].hp > 0
+            or not any(x["kind"] == "attack" and x["target"] == s["target"] for x in before)):
+        return s
+    target = next_target(enc, srd, me, s["weapon"], s["target"])
+    return None if target is None else {"kind": "attack", "target": target, "weapon": s["weapon"]}
 
 
 def _refusal(fight: Fight, me: Combatant, s: dict, why: str) -> str:

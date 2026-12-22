@@ -14,7 +14,7 @@ from isekai_dm.combat.attack import (
     require_can_act,
 )
 from isekai_dm.combat.board import COVER_BONUS, Board, BoardError, cover
-from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers
+from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers, attacks_per_action
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import (
     RollContext,
@@ -65,6 +65,7 @@ class TurnState:
     disengaged: bool = False
     dodging: bool = False
     attacks_made: int = 0
+    extra_attacks: int = 0  # attacks left in the Attack action already taken (Extra Attack)
     moved: bool = False  # set by movement (Plan 3); Steady Aim needs it False
 
 
@@ -417,7 +418,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         if sacred_weapon:
             self._sacred_weapon_ready(srd, attacker, weapon_or_action, ranged=ranged, reaction=reaction)
         if whiff is not None:  # every check above ran, as for a right guess: no free probe
-            return self._whiff(attacker, whiff, weapon_or_action, reaction=reaction)
+            return self._whiff(srd, attacker, whiff, weapon_or_action, reaction=reaction)
         hook = None
         if deflect:
             hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
@@ -440,8 +441,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             hook = gift_damage or hook
         if reaction and "addled" in attacker.effects:
             raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
-        self.use("reaction" if reaction else "action", attacker.id)
-        self.turns[attacker.id].attacks_made += 1
+        self._pay_attack(srd, attacker, weapon_or_action, reaction)
         if reckless:
             attacker.effects.add("reckless")
         sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
@@ -456,6 +456,35 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             result = replace(result, notes=result.notes + tuple(gift_notes))
         tip = self.teach("guess") if guessed else ""
         return replace(result, notes=(*result.notes, tip)) if tip else result
+
+    def _pay_attack(self, srd: Srd, attacker: Combatant, weapon: str, reaction: bool) -> None:
+        """One attack: a Reaction, one left in the Attack action already taken, or a new action. Refuses unspent."""
+        turn = self.turns[attacker.id]
+        if reaction:
+            self.use("reaction", attacker.id)
+        elif turn.extra_attacks > 0 and attacker.id == self.current:
+            require_can_act(attacker)
+            self._check_extra(srd, attacker, weapon)
+            turn.extra_attacks -= 1
+            self.offers.clear()
+            self.offer_squares.clear()
+        else:
+            self.use("action", attacker.id)
+            turn.extra_attacks = attacks_per_action(srd, attacker, weapon) - 1
+        turn.attacks_made += 1
+
+    def _check_extra(self, srd: Srd, attacker: Combatant, weapon: str) -> None:
+        """What an extra attack can't be: a second shot from a Loading weapon, or a Warlock's other weapon."""
+        if attacker.character is None or attacker.id in self.wild_forms:
+            return
+        if attacks_per_action(srd, attacker, weapon) < 2:
+            raise ActionError(f"{attacker.name}'s second attack must be with the pact weapon.")
+
+        def loading(index: str | None) -> bool:
+            return bool(index) and any(p["index"] == "loading" for p in srd.equipment(index).get("properties", []))
+        if (loading(resolve_weapon(srd, weapon).rules_index)
+                and any(loading(w) for _, w, _ in self._turn_attacks.get(attacker.id, []))):
+            raise ActionError("A Loading weapon fires only once with an action.")
 
     def _check_attack_name(self, srd: Srd, attacker: Combatant, weapon: str) -> None:
         """Check the weapon or action name before anything is spent (raises a lookup error naming it)."""
@@ -488,12 +517,11 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             raise ActionError(f"{sq} is {d} ft away, past the {weapon}'s long range ({long} ft).")
         return sq, is_ranged
 
-    def _whiff(self, attacker: Combatant, sq, weapon: str, *, reaction: bool = False) -> CombatAttack:
+    def _whiff(self, srd: Srd, attacker: Combatant, sq, weapon: str, *, reaction: bool = False) -> CombatAttack:
         """An attack at a square with no one there: the roll is made (unseen, Disadvantage) and misses."""
         if reaction and "addled" in attacker.effects:
             raise ActionError(f"{attacker.name} is Addled and can't make Opportunity Attacks until its next turn.")
-        self.use("reaction" if reaction else "action", attacker.id)
-        self.turns[attacker.id].attacks_made += 1
+        self._pay_attack(srd, attacker, weapon, reaction)
         d20 = roll(DiceExpr(1, 20), self.rng, RollMode.DISADVANTAGE)
         if attacker.id in self.hide_totals:  # it was still an attack roll
             self._end_hiding(attacker.id)
@@ -513,7 +541,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         occupant = self.board.occupant(sq)
         if occupant is not None and occupant != attacker.id and not self.combatants[occupant].dead:
             return self.attack(srd, occupant, weapon, at=at, **kwargs)
-        return self._whiff(attacker, sq, weapon, reaction=kwargs.get("reaction", False))
+        return self._whiff(srd, attacker, sq, weapon, reaction=kwargs.get("reaction", False))
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
                         within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,

@@ -131,7 +131,8 @@ attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Med
 ability (ability: a name from the character's abilities below, never any other; target: who it is for, if it needs
 someone; option: one of its options, or null; amount: points or a slot level if they name one, else null).
 An ability marked "with an attack" or "with a spell" goes right before that step; one used "after a hit" goes right
-after the attack.
+after the attack. One attack is enough even for someone who can attack twice: the engine makes the second attack.
+Write two only when the player names two targets.
 Squares are a column letter and a row number, like E5. At most 6 steps. If the message isn't an action in the fight,
 return no steps."""
 

@@ -24,9 +24,10 @@ from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.feats import has_feat
 from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
+from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import _attack_ability
-from isekai_dm.srd import Srd
+from isekai_dm.srd import Srd, normalize
 
 if TYPE_CHECKING:
     from isekai_dm.combat.encounter import Encounter
@@ -52,6 +53,17 @@ def _props(record: dict) -> set[str]:
 
 def _is_melee(record: dict) -> bool:
     return "melee-weapons" in {c["index"] for c in record.get("equipment_categories", [])}
+
+
+def attacks_per_action(srd: Srd, c: Combatant, weapon: str) -> int:
+    """How many attacks the Attack action holds: two with Extra Attack, or with a Warlock's Thirsting Blade."""
+    ch = c.character
+    if ch is None:
+        return 1
+    if any(f.endswith("-extra-attack") for f in c.features):
+        return 2
+    pact = ch.pact_weapon is not None and normalize(weapon) == normalize(ch.pact_weapon)
+    return 2 if pact and has_invocation(ch, "thirsting-blade") else 1
 
 
 def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *,
