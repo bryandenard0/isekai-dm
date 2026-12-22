@@ -201,3 +201,8 @@ def test_an_awakening_at_3_is_not_repeated_at_4():
     assert kaito.awakened and mira.awakened is None and "🌀" not in mira.update
     again(store)
     assert milestone(SRD, store, "g", "Lanterns")[0].awakened is None
+
+
+def test_the_suggested_mastery_is_named_as_the_player_knows_it():
+    ch = replace(hero("Mira"), weapon_masteries=("greatsword", "longbow", "flail"))
+    assert ch.weapons == ("Katana",) and suggested_choices(SRD, ch).kwargs["weapon_mastery"] == "Katana"

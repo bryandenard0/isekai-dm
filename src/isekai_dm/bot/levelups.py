@@ -156,10 +156,10 @@ def _mastery(srd: Srd, ch: Character) -> str:
     known = {srd.equipment(w)["index"] for w in ch.weapon_masteries}
     for name in (*ch.weapons, *MASTERY_PICKS[ch.class_index]):
         try:
-            index = add_mastery(srd, ch, tuple(known), name)[-1]
+            add_mastery(srd, ch, tuple(known), name)
         except CreationError:
             continue
-        return srd.equipment(index)["name"]
+        return name
     raise CreationError(f"{ch.name} has no weapon left to master.")
 
 

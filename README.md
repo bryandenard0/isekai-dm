@@ -108,13 +108,15 @@ A fight survives a bot restart and a session ending; it resumes at the next sess
 
 ### Using your class in a fight
 
-Every class ability and Gift the rules engine knows works in Discord fights, up to level 3.
+Every class ability and Gift the rules engine knows works in Discord fights, up to level 5.
 
 - **Say it or type it:** "I rage and charge the goblin" becomes Rage, a move and an attack. **`/ability rage`** adds one step to the plan instead. Haiku only sees the abilities the character has, and the engine checks every step.
 - **Your list:** **`/ability`** on its own shows, privately, each ability with its cost, uses left and one plain line. It works outside fights too.
 - **After a hit:** plan Divine Smite, Cleave or a Gift that waits for a hit after an attack. If the attack misses, nothing is spent.
 - **With an attack or a spell:** Reckless Attack, Sacred Weapon and Metamagic change the attack or spell that follows them. **`/cast slot:2`** casts a spell with a bigger slot.
-- **Reactions fire by themselves,** because the round doesn't stop to ask. At most one answers each attack, in this order: a Gift that reacts, Deflect Attacks, then Cutting Words (it keeps one Bardic Inspiration back). Uncanny Metabolism fires when a fight starts with no Focus left. **`/ability name:Deflect Attacks option:off`** switches one off, and `on` brings it back.
+- **Reactions fire by themselves,** because the round doesn't stop to ask. At most one answers each attack, in this order: a Gift that reacts, Deflect Attacks, Uncanny Dodge, then Cutting Words (it keeps one Bardic Inspiration back). Uncanny Metabolism fires when a fight starts with no Focus left. **`/ability name:Deflect Attacks option:off`** switches one off, and `on` brings it back.
+- **Extra Attack:** from level 5 one attack step swings twice (martial classes). If the first swing drops its target, the second goes to another foe in reach.
+- **Spells that last:** Spirit Guardians moves with its caster. Call Lightning and Vampiric Touch strike again each turn with no new slot: cast them again. *Counterspell* and *Revivify* say why they can't be used yet, and cost nothing.
 - **Time to finish typing:** when a slash command completes everyone's plans, the round waits 15 seconds for more steps.
 - **Learning by doing:** using an ability passes its lesson. Once a round the bot may privately suggest one you haven't tried; **`/tips off`** stops that.
 
@@ -122,17 +124,24 @@ Every class ability and Gift the rules engine knows works in Discord fights, up 
 
 ### Levels and the tutorial's tournament
 
-Characters level up by story, not experience points, up to level 3 for now.
+Characters level up by story, not experience points: up to level 3 in the tutorial, and up to level 5 after graduating.
 
-- **Milestones:** when the story has earned it, the DM calls a milestone and every member of the party levels up, those who missed the session too. It happens at most once a session, and never during a fight.
-- **Picks made for you:** the bot picks each new choice (a fighting style, spells, Metamagic, Expertise, a Wild Shape form) with a beginner in mind, and explains every pick.
+- **Milestones:** when the story has earned it, the DM calls a milestone and every member of the party levels up, those who missed the session too, except anyone already at their highest level. It happens at most once a session, and never during a fight.
+- **Picks made for you:** the bot picks each new choice (a fighting style, spells, Metamagic, Expertise, a Wild Shape form, an ability score increase) with a beginner in mind, and explains every pick.
+- **Changing a pick:** **`/character pick`** shows this level's picks and what else there is. Add a choice and a value to change one, such as `choice:ability value:str 1, con 1` or `choice:feat value:Alert`. It works until the next level, outside fights, and never heals or gives anything back.
+- **Awakenings:** a Gift grows at levels 3 and 5. The holder's Status Update shows its words before and after, and the DM hears about it so the story can show it.
 - **The Status Update:** each player gets a private message: new hit points and how they were worked out, each new feature in a sentence, the picks and why, the subclass at level 3, and any change to the proficiency bonus.
 - **The tournament:** once the whole party is level 3, the DM can open the tutorial's tournament, once per party. Members who are here vote **As a team** (one bracket; the party fights teams) or **Each of us alone** (a bracket each; one-on-one duels). A majority decides, and a tie goes to the team. A party of one goes straight to its bracket.
 - **The bracket:** 8 entrants and 3 rounds, with a challenger chosen to teach one thing each round: Armor Class (a Guard), range and cover (a Scout) and finding a hidden foe (a Spy). The engine plays every match on a 10×8 arena; matches that don't involve the party are settled by a seeded roll. **`/bracket`** shows it privately.
 - **Losing isn't dying:** everyone is knocked out, never killed. The rival who won goes into the world bible, and the DM writes what the loss cost (a nickname, a debt, the start of a rivalry).
 - **The end of the tutorial:** a champion's name goes into the world bible's Hall of Champions. When the tournament ends, everyone who entered has finished the tutorial (🎓).
 
-`isekai-dm bot --dry-run tournament` shows two milestones, the format vote and the tournament offline.
+`isekai-dm bot --dry-run tournament` shows two milestones, the format vote and the tournament offline. `isekai-dm bot --dry-run levels` shows three graduates reaching levels 4 and 5, an awakening, a changed pick, a fight at level 5 and both rests.
+
+### Rests
+
+- **Between sessions:** everyone takes a Long Rest when a session starts, unless a fight is still on: hit points, spell slots and abilities come back.
+- **During a session:** ask the DM for a breather. The DM calls a Short Rest (at most two a session) or a Long Rest (at most one) when the party is safe. On a Short Rest the bot spends Hit Dice for whoever is hurt and restores what a Short Rest restores.
 
 ### Death, for graduates
 

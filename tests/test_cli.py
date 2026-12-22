@@ -350,3 +350,22 @@ def test_abilities_dry_run_is_reproducible(capsys):
                  "🌀 Ember Veins: +", "Drawback"):
         assert step in out, step
     assert "⛔" not in out
+
+
+def test_levels_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "levels"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "levels"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Three graduates, level 3 ===", "⬆️ Mira reaches level 4.", "🌀 Mira's Gift awakens.",
+             "⬆️ Level 4 Fighter", "🌀 Your Gift awakens:", "Its price is unchanged.", "/character pick",
+             "picks for level 4", "✅ New cantrip: Ray of Frost → Shocking Grasp",
+             "🌙 Long Rest", "⬆️ Mira reaches level 5.", "✨ Extra Attack", "🌀 Your Gift awakens:",
+             "Rin casts Fireball (level 3 slot)", "Stunning Strike", "🏁 The fight is over: the party wins.",
+             "Short Rest"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    assert "⛔" not in out and "is Stunned" in out and "has died" not in out
