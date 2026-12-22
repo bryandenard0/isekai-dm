@@ -1,0 +1,70 @@
+[
+ {
+  "index": "iai-blade",
+  "name": "Iai Blade",
+  "source": "homebrew",
+  "equipment_categories": [
+   {
+    "index": "martial-melee-weapons",
+    "name": "Martial Melee Weapons"
+   },
+   {
+    "index": "martial-weapons",
+    "name": "Martial Weapons"
+   },
+   {
+    "index": "melee-weapons",
+    "name": "Melee Weapons"
+   },
+   {
+    "index": "weapons",
+    "name": "Weapons"
+   }
+  ],
+  "damage": {
+   "damage_dice": "1d6",
+   "damage_type": {
+    "index": "slashing",
+    "name": "Slashing"
+   }
+  },
+  "range": {
+   "normal": 5
+  },
+  "properties": [
+   {
+    "index": "finesse",
+    "name": "Finesse"
+   }
+  ],
+  "special_training": true,
+  "description": "A curved, single-edged sword worn in a scabbard. Only an Iaijutsu Practitioner is trained to use one."
+ },
+ {
+  "index": "improvised-weapon",
+  "name": "Improvised Weapon",
+  "source": "homebrew",
+  "equipment_categories": [
+   {
+    "index": "melee-weapons",
+    "name": "Melee Weapons"
+   },
+   {
+    "index": "weapons",
+    "name": "Weapons"
+   }
+  ],
+  "damage": {
+   "damage_dice": "1d4",
+   "damage_type": {
+    "index": "bludgeoning",
+    "name": "Bludgeoning"
+   }
+  },
+  "range": {
+   "normal": 5
+  },
+  "properties": [],
+  "description": "A chair, a bottle, a frying pan: whatever is within reach."
+ }
+]

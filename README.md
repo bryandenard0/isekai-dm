@@ -174,4 +174,8 @@ This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1
 
 Rules data in machine-readable form comes from [5e-bits/5e-database](https://github.com/5e-bits/5e-database) (MIT License). See `src/isekai_dm/srd/data/SOURCE.md`.
 
+The Pugilist's game mechanics are Open Game Content from The Pugilist Class, published by Sterling Vermin Adventuring Co. under the Open Game License version 1.0a. Copyright 2014 Sterling Vermin Adventuring Co. All Rights Reserved. The licence, and what it covers, are in `src/isekai_dm/homebrew/`.
+
+The Iaijutsu Practitioner is our own version of a class by StevTheRenegade, inspired by the "Iaijutsu Swordsman" by D&D Wiki user Quel.
+
 Item icons will come from [game-icons.net](https://game-icons.net), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The bot shows these credits with `/credits`.

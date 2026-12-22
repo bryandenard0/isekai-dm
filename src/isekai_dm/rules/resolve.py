@@ -141,8 +141,10 @@ def attack_ability(srd: Srd, ch: Character, weapon: str) -> str:
 def _is_proficient(ch: Character, record: dict) -> bool:
     if record["index"] == "unarmed-strike":
         return True
+    if f"{record['index']}s" in ch.weapon_proficiencies:
+        return True
     by_category = _categories(record) & {"simple-weapons", "martial-weapons"}
-    return bool(by_category & ch.weapon_proficiencies) or f"{record['index']}s" in ch.weapon_proficiencies
+    return bool(by_category & ch.weapon_proficiencies) and not record.get("special_training")
 
 
 def _average(dice_text: str) -> float:

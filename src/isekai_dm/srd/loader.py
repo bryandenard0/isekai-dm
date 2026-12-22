@@ -10,6 +10,7 @@ from pathlib import Path
 from isekai_dm.srd.errata import apply_class_errata, apply_equipment_errata
 
 DATA_DIR = Path(__file__).parent / "data"
+HOMEBREW_DIR = Path(__file__).parent.parent / "homebrew"   # classes that aren't in the SRD (see its SOURCE.md)
 
 
 class SrdLookupError(KeyError):
@@ -64,17 +65,20 @@ class Srd:
         def table(kind: str, filename: str) -> _Table:
             return _Table(kind, read(filename))
 
+        def homebrew(filename: str) -> list[dict]:
+            return json.loads((HOMEBREW_DIR / f"{filename}.json").read_text(encoding="utf-8"))
+
         equipment = apply_equipment_errata(read("Equipment")) + [UNARMED_STRIKE]
-        self._classes = _Table("class", apply_class_errata(read("Classes"), equipment))
+        self._classes = _Table("class", apply_class_errata(read("Classes"), equipment) + homebrew("classes"))
         self._species = table("species", "Species")
         self._backgrounds = table("background", "Backgrounds")
-        self._equipment = _Table("equipment", equipment)
+        self._equipment = _Table("equipment", equipment + homebrew("equipment"))
         self._skills = table("skill", "Skills")
-        self._levels = table("class level", "Levels")
+        self._levels = _Table("class level", read("Levels") + homebrew("levels"))
         self._monsters = table("monster", "Monsters")
         self._spells = table("spell", "Spells")
-        self._subclasses = table("subclass", "Subclasses")
-        self._features = table("feature", "Features")
+        self._subclasses = _Table("subclass", read("Subclasses") + homebrew("subclasses"))
+        self._features = _Table("feature", read("Features") + homebrew("features"))
         self._feats = table("feat", "Feats")
 
     def cls(self, name: str) -> dict:

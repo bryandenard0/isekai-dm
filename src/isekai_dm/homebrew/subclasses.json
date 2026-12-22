@@ -1,0 +1,166 @@
+[
+ {
+  "index": "sweet-science",
+  "name": "Sweet Science",
+  "source": "homebrew",
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "summary": "Fight smart, hit clean",
+  "description": "A boxer who reads every swing, slips the punch and answers with a better one.",
+  "features": [
+   {
+    "name": "Knockout Artist",
+    "level": 3,
+    "description": "Your punches are critical hits on a 19 or a 20."
+   },
+   {
+    "name": "Cross Counter",
+    "level": 3,
+    "description": "When a melee attack hurts you, spend a Moxie Point to roll with it and lose less HP. Take no damage at all, and you hit back at once."
+   }
+  ]
+ },
+ {
+  "index": "squared-circle",
+  "name": "Squared Circle",
+  "source": "homebrew",
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "summary": "Get a grip and don't let go",
+  "description": "A wrestler who wins by holding on: grab a foe, throw it down and squeeze.",
+  "features": [
+   {
+    "name": "Bone Bender",
+    "level": 3,
+    "description": "A foe in your grip takes damage at the start of your turn, and a landed punch can both grab and knock over. A Moxie Point makes the grip harder to escape."
+   },
+   {
+    "name": "Ring Training",
+    "level": 3,
+    "description": "You're trained in Athletics or Acrobatics, whichever you pick. If you already were, your proficiency bonus counts double for it."
+   }
+  ]
+ },
+ {
+  "index": "street-saint",
+  "name": "Street Saint",
+  "source": "homebrew",
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "summary": "Holy fists for lost causes",
+  "description": "A brawler with a good heart and a little holy light, who heals friends between punches.",
+  "features": [
+   {
+    "name": "Street Blessing",
+    "level": 3,
+    "description": "Once per rest, for a minute: your fists burn with holy light, or you resist Necrotic damage and add 1d4 to your saves."
+   },
+   {
+    "name": "Healing Hands",
+    "level": 3,
+    "description": "A pool of healing to give by touch, three HP for each of your levels. Five HP from it can cure poison instead. It refills on a Long Rest."
+   }
+  ]
+ },
+ {
+  "index": "piss-and-vinegar",
+  "name": "Piss and Vinegar",
+  "source": "homebrew",
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "summary": "Make them hate you",
+  "description": "A loudmouth who gets under a foe's skin, so it swings at you instead of your friends.",
+  "features": [
+   {
+    "name": "Bad Attitude",
+    "level": 3,
+    "description": "You're trained in Intimidation, and you add your Strength modifier to it as well, always at least 1."
+   },
+   {
+    "name": "Fighting Words",
+    "level": 3,
+    "description": "Insult a foe within 60 feet as a Bonus Action. If its Wisdom save fails, it takes Psychic damage and has trouble hitting anyone but you."
+   }
+  ]
+ },
+ {
+  "index": "school-of-resilience",
+  "name": "School of Resilience",
+  "source": "homebrew",
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "summary": "A blade at rest is a wall",
+  "description": "The steadiest school: while the sword sleeps in its scabbard, it also guards you.",
+  "features": [
+   {
+    "name": "Guarded Scabbard",
+    "level": 3,
+    "description": "Your scabbard turns blows aside: +1 Armor Class while your blade is in it."
+   }
+  ]
+ },
+ {
+  "index": "school-of-patience",
+  "name": "School of Patience",
+  "source": "homebrew",
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "summary": "Wait, breathe, strike once",
+  "description": "Give up a turn now for one terrible cut on the next.",
+  "features": [
+   {
+    "name": "Concentrated Blow",
+    "level": 3,
+    "description": "Give up a whole turn to sheathe your blade and focus. Your next draw has Advantage and does double damage, unless your focus breaks first."
+   }
+  ]
+ },
+ {
+  "index": "school-of-persistence",
+  "name": "School of Persistence",
+  "source": "homebrew",
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "summary": "Never stand still",
+  "description": "Every draw is a dash, through one foe and past the next.",
+  "features": [
+   {
+    "name": "Passing Cut",
+    "level": 3,
+    "description": "Draw and dash up to 10 feet in a straight line, right through your foes, cutting each one you pass. No one gets an opportunity attack."
+   }
+  ]
+ },
+ {
+  "index": "school-of-silence",
+  "name": "School of Silence",
+  "source": "homebrew",
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "summary": "Strike before you're seen",
+  "description": "A quiet school that hides in plain sight and lets the first cut speak.",
+  "features": [
+   {
+    "name": "Quiet Steps",
+    "level": 3,
+    "description": "You're trained in Stealth, and you can Hide as a Bonus Action."
+   }
+  ]
+ }
+]
