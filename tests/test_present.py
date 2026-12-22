@@ -2,6 +2,7 @@ from dataclasses import replace
 
 from isekai_dm.present.explain import explain_attack, explain_save
 from isekai_dm.present.status import render_status, status_lines
+from isekai_dm.rules.derived import armor_class
 from isekai_dm.rules.dice import FixedRng
 from isekai_dm.rules.resolve import saving_throw, weapon_attack
 
@@ -69,3 +70,19 @@ def test_explain_attack_miss(srd, kaito):
 def test_explain_attack_natural_1(srd, kaito):
     a = weapon_attack(srd, kaito, "Kunai", target_ac=2, rng=FixedRng([1]))
     assert explain_attack(a) == "→ Kunai (Dagger rules): natural 1. Miss."
+
+
+# --- the homebrew classes (Plan 11b, Task 8) ------------------------------------------------------------------------
+def test_status_shows_moxie_and_the_blade(srd):
+    from test_bot_levelups import kit, to_five
+
+    from isekai_dm.present.status import WIDTH, _width
+    for level_5 in (False, True):
+        for cls, shown in (("Pugilist", "Moxie"), ("Iaijutsu Practitioner", "Iai Blade: sheathed")):
+            ch = to_five(kit(cls))[0] if level_5 else kit(cls)
+            text = render_status(srd, ch)
+            assert (shown in text) == (level_5 or cls != "Pugilist") and all(_width(x) <= WIDTH for x in text.split("\n"))
+    drawn = render_status(srd, ch, sheathed=False)                                       # School of Resilience
+    assert "Iai Blade: drawn" in drawn and f"AC {armor_class(srd, ch) - 1}" in drawn
+    assert "Iai Blade" not in render_status(srd, kit("Fighter"))
+    assert "Iai Blade: no free hand" in render_status(srd, replace(ch, shield=True))

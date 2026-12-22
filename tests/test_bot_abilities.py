@@ -514,3 +514,20 @@ def test_a_weapon_planned_for_a_shape_that_stayed_says_why(hana2):
     play(f, ability("wild-shape", option="Wolf"))
     f.plans["Hana"] = [attack(target="goblin-warrior-1", weapon="quarterstaff")]     # leaving the shape was refused
     assert "Its attacks: Bite" in "\n".join(resolve_round(f, SRD).lines)
+
+
+def test_status_in_a_fight_shows_the_fight(iris):
+    """The card is never out of date: the blade, the AC and the hit points are the fight's (Plan 11b, Task 8)."""
+    ch = iris("School of Resilience", 5)
+    core, f, me = core_with(ch)
+
+    def card():
+        return core.command("g", "u1", "status")[0].text
+    before = card()
+    me.hp -= 7
+    me.sheathed, me.ac = False, me.ac - 1
+    from isekai_dm.bot.fights import save_fight
+    save_fight(core.store, "g", f)
+    after = card()
+    assert "Iai Blade: sheathed" in before and "Iai Blade: drawn" in after
+    assert f"AC {me.ac + 1} " in before and f"AC {me.ac} " in after and f"HP {ch.max_hp - 7}/{ch.max_hp}" in after

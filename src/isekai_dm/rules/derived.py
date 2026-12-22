@@ -26,7 +26,8 @@ def light_or_no_armor(srd: Srd, ch: Character) -> bool:
     return "light-armor" in {c["index"] for c in srd.equipment(ch.armor).get("equipment_categories", [])}
 
 
-def armor_class(srd: Srd, ch: Character) -> int:
+def armor_class(srd: Srd, ch: Character, *, sheathed: bool | None = None) -> int:
+    """`sheathed`: how a fight has an Iaijutsu Practitioner's blade; None is outside one."""
     dex = modifier(ch.ability_scores["dex"])
     if ch.armor is None:
         ac = 10 + dex
@@ -49,7 +50,8 @@ def armor_class(srd: Srd, ch: Character) -> int:
         ac += srd.equipment("shield")["armor_class"]["base"]
     if ch.fighting_style == "defense" and ch.armor is not None:
         ac += 1
-    if ch.subclass == "school-of-resilience" and blade_sheathed(srd, ch):    # Guarded Scabbard
+    if ch.subclass == "school-of-resilience" and (
+            blade_sheathed(srd, ch) if sheathed is None else sheathed):    # Guarded Scabbard
         ac += 1
     return ac
 

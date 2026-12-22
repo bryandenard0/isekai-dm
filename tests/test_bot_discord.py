@@ -337,7 +337,7 @@ def test_reincarnate_opens_a_private_thread_with_the_player(core):
     [thread] = adventures.made
     assert thread.users == [3] and thread.invitable is False
     assert thread.sent[-1].endswith("Ask me anything about this before you choose.")
-    assert len(thread.views[-1].children) == 12
+    assert len(thread.views[-1].children) == 14
     assert core.store.load_creation("7", "3")["thread"] == "1000"
 
 

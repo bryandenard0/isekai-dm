@@ -404,7 +404,7 @@ def test_reincarnate_opens_a_private_thread(core):
     r, posts = _void(core)
     assert r.ephemeral and r.text == "✨ The White Void opens for you."
     assert r.private_thread == "✨ The White Void · Haru" and r.for_player == "u5"
-    assert all(p.channel == "v1" for p in posts) and len(posts[-1].buttons) == 12
+    assert all(p.channel == "v1" for p in posts) and len(posts[-1].buttons) == 14
     assert posts[-1].buttons[0].custom_id == "isekai:void:g:u5:class:Barbarian"
     assert posts[-1].text.endswith("Ask me anything about this before you choose.")
     [again] = core.command("g", "u5", "reincarnate", display="Haru")
