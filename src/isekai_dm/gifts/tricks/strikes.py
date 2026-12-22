@@ -37,6 +37,7 @@ class Swing:
     notes: list = field(default_factory=list)
     held: list | None = None                     # Delayed Thunder: the damage that waits
     fired: bool = False
+    owed: list = field(default_factory=list)     # (holder, Gift): prices that wait for the damage
 
 
 # --- after a hit ---------------------------------------------------------------------------------------------
@@ -215,7 +216,7 @@ class StrikeTricks:
     # --- after it ----------------------------------------------------------------------------------------------------
     def _swung(self: Encounter, srd, a: Combatant, t: Combatant, weapon: str, r: CombatAttack, s: Swing) -> CombatAttack:
         """Everything Gifts do once an attack is resolved."""
-        notes = s.notes
+        early, notes = list(s.notes), []             # what changed the roll reads before what the blow did
         a.last_d20 = r.roll.natural
         taken = r.damage.taken if r.damage else 0
         fell = r.damage is not None and (r.damage.dropped_to_zero or r.damage.knocked_out)
@@ -253,13 +254,15 @@ class StrikeTricks:
         if r.mirrored and not a.dead:
             n, after = hurt(self, a, r.mirrored, self.last_blow[a.id][2])
             notes += [f"🌀 Mirror Wound: {a.name} takes {n} damage from their own blow.", *after]
+        for c, g in s.owed:
+            notes += self._gift_drawback(c, g) + self._gift_tip()
         if a.side != t.side:
             notes += self._struck_back(srd, a, t, r, s, taken, fell)
             if fell:
                 notes += self._grave_dirt(a, t)
         if (r.hit or r.roll) and not s.shadow and a.id == self.current:
             notes += self._shadow_copies(srd, a, t, weapon)
-        return replace(r, notes=(*r.notes, *notes, *self._drain_gifts()))
+        return replace(r, notes=(*early, *r.notes, *notes, *self._drain_gifts()))
 
     def _struck_back(self: Encounter, srd, a: Combatant, t: Combatant, r: CombatAttack, s: Swing, taken: int,
                      fell: bool) -> list[str]:

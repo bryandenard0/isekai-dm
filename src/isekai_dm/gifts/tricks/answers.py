@@ -56,7 +56,10 @@ class AnswerTricks:
             if g is None or self.answered or not self.may_react(t.id):
                 return False
             self._answer(t)
-            s.notes += [f"🌀 Mirror Wound: the Critical Hit on {t.name} becomes an ordinary one.", *self._pay_trick(t, g)]
+            self._spend_trick(t, g)
+            self.reacted.append((t.id, "gift"))
+            s.owed.append((t, g))                       # paid once the blow has landed: the price never fells anyone
+            s.notes.append(f"🌀 Mirror Wound: the Critical Hit on {t.name} becomes an ordinary one.")
             return True
         return undo
 

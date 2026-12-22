@@ -337,3 +337,20 @@ def test_frightened_by_two_things_stays_simple(srd, mira):
     rolls(enc, 15)
     enc.attack(srd, "goblin-1", KATANA)
     assert enc._trick_left(enc.combatants["Mira"], find("Grave Dirt")) == 1
+
+
+def test_what_follows_a_fall_reads_after_it(srd, mira, kaito):
+    from isekai_dm.combat.tactics import attack_text
+    enc, _, _ = on_board(srd, mira, "Returning Tide", allies=[kaito], g1="F6")
+    enc.combatants["Kaito"].hp = 1
+    lines = "\n".join(attack_text(enc, struck_by(enc, "Kaito", 19)))
+    assert lines.index("falls unconscious") < lines.index("🌀 Returning Tide")
+
+
+def test_mirror_wounds_price_is_never_what_fells_you(srd, goro):
+    enc, me, _ = on_board(srd, goro, "Mirror Wound")
+    me.hp = 8                                               # a blow of 6 leaves 2; then the price, never below 1
+    a = struck_by(enc, me.id, 20, 4, 5)
+    assert me.conscious and me.hp == 1 and not a.critical
+    text = "\n".join(a.notes)
+    assert text.index("becomes an ordinary one") < text.index("loses")

@@ -62,3 +62,18 @@ def test_a_knocked_out_fighter_is_not_a_target():
 def test_no_one_in_sight_means_dodge():
     enc = setup({"goblin-1": "H4"}, walls=[f"F{r}" for r in range(1, 9)])
     assert enemy_turn(enc, SRD) == ["🛡️ Goblin Warrior can't find anyone and takes the Dodge action."]
+
+
+def test_a_foe_in_the_dark_swings_at_the_sound():
+    """Someone unseen but not hidden is still heard: Darkness gives Disadvantage, it doesn't stop a monster."""
+    from isekai_dm.combat.sight import Zone
+    enc = setup({"goblin-1": "B3"}, starts=("A3", "A5"))
+    enc.zones.append(Zone("magical-darkness", frozenset(enc.board.square(s) for s in ("A3", "B3", "A5")), "Mira",
+                          "darkness", "Darkness"))
+    lines = " ".join(enemy_turn(enc, SRD))
+    assert "attacks" in lines and "Disadvantage" in lines
+    enc = setup({"goblin-1": "B3"}, starts=("A3", "A5"))
+    enc.hide_totals = {"Kaito": 15, "Mira": 15}
+    enc.zones.append(Zone("magical-darkness", frozenset(enc.board.square(s) for s in ("A3", "B3", "A5")), "Mira",
+                          "darkness", "Darkness"))
+    assert "attacks" not in " ".join(enemy_turn(enc, SRD))
