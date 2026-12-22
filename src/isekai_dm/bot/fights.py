@@ -44,7 +44,7 @@ from isekai_dm.srd.spell_profiles import spell_profile
 FORMAT = 1
 ROUND_SECONDS = 120.0
 EXTEND_SECONDS = 120.0
-XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225}     # house rule: the enemies' total XP per fighter, by the top level
+XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP per fighter, by the top level
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
@@ -128,7 +128,7 @@ def _cr(value) -> float:
 
 
 def cr_cap(level: int) -> float:
-    return max(0.25, level / 4)
+    return {4: 1, 5: 2}.get(level, max(0.25, level / 4))
 
 
 def _present_fighters(store, server: str, party: dict, now: float, players=None) -> dict[str, str]:
@@ -166,7 +166,7 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     if not fighters:
         raise FightError("No one in the party is here to fight.")
     characters = {p: store.character_of(server, p) for p in fighters}
-    level = min(3, max(ch.level for ch in characters.values()))
+    level = min(max(XP_PER_FIGHTER), max(ch.level for ch in characters.values()))
     from isekai_dm.bot.profiles import load_profile
     graduated = {p: bool(load_profile(store, server, characters[p].name).get("graduated")) for p in fighters}
     if kind == "tutorial" and any(graduated.values()):

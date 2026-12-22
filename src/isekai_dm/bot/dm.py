@@ -197,8 +197,11 @@ class DM:
             return str(e), True
         posts += self._post(server, party_name, ["level"] * len(done),
                             [f"⬆️ {u.name} reaches level {u.level}." for u in done])
+        awakened = [(u.name, u.awakened) for u in done if u.awakened]
+        posts += self._post(server, party_name, ["level"] * len(awakened),
+                            [f"🌀 {name}'s Gift awakens." for name, _ in awakened])
         self.private += [(u.player, u.update) for u in done]
-        return milestone_result([(u.name, u.level) for u in done]), False
+        return milestone_result([(u.name, u.level) for u in done], awakened), False
 
     def take_private(self) -> list[tuple[str, str]]:
         """Messages for single players from the last turn (Status Updates), once."""

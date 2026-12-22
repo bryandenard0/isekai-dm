@@ -514,3 +514,15 @@ def test_the_tournament_tool_only_at_level_3(srd, world):
     world.save_tournament("g", "Lanterns", {"party": "Lanterns"})
     _turn(dm)
     assert "start_tournament" not in [t["name"] for t in client.requests[-1].tools]
+
+
+def test_an_awakened_gift_is_posted_and_named_to_the_dm(srd, world):
+    from isekai_dm.bot.levelups import apply_level_up
+    from isekai_dm.gifts.library import gift
+    ch, _ = apply_level_up(srd, world.character_of("g", "u1"))
+    world.save_character("g", "u1", ch)
+    client = ScriptedClient([tool_result("", ("m1", {"reason": "a"}, "milestone"), usage=WARM),
+                             text_result("It burns.", WARM)])
+    posts = _turn(_dm(srd, world, client))
+    assert "🌀 Kaito's Gift awakens." in posts and "🌀 Mira's Gift awakens." not in posts
+    assert gift(ch.gift_id).name in client.requests[1].messages[-1]["content"][0]["content"]

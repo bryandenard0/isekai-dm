@@ -42,10 +42,11 @@ FIGHT_TOOL = {
 MILESTONE_TOOL = {
     "name": "milestone",
     "description": (
-        "Mark a story milestone: every member of the party goes up one level (absent members too). Call it when the "
+        "Mark a story milestone: every member of the party goes up one level (absent members too), except those at "
+        "their highest: level 3 in the tutorial, level 5 for a graduate. Call it when the "
         "story has truly earned it: level 2 after the party's first real victory once the story moves on, level 3 "
-        "when the tutorial arc is ready for the tournament. At most once a session, never during a fight, and not "
-        "past level 3. The bot sends each player a Status Update; you narrate the story beat that marks the moment."),
+        "when the tutorial arc is ready for the tournament, levels 4 and 5 at the end of a chapter. At most once a "
+        "session and never during a fight. The bot sends each player a Status Update; you narrate the story beat that marks the moment."),
     "strict": True,
     "input_schema": {
         "type": "object",
@@ -95,9 +96,11 @@ TOURNAMENT_OPENED = ("The tournament is open; the bot posts the format vote or t
                      "Describe the party's arrival in a sentence or two and stop.")
 
 
-def milestone_result(levelled: list[tuple[str, int]]) -> str:
+def milestone_result(levelled: list[tuple[str, int]], awakened: list[tuple[str, str]] = ()) -> str:
     who = ", ".join(f"{name} reached level {level}" for name, level in levelled)
-    return (f"{who}. Each player has their Status Update. Narrate the story beat that marks it in a sentence or two: "
+    gifts = "".join(f" {name}'s Gift, {what}, awakens and grows stronger: show it in the story."
+                    for name, what in awakened)
+    return (f"{who}.{gifts} Each player has their Status Update. Narrate the story beat that marks it in a sentence or two: "
             "a moment that shows them growing. Don't list the new rules; the Status Update does.")
 
 

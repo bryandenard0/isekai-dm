@@ -127,6 +127,17 @@ def _attack_ability(ch: Character, record: dict) -> str:
     return "str"
 
 
+def attack_ability(srd: Srd, ch: Character, weapon: str) -> str:
+    """The ability a character attacks with, by weapon name: Charisma for a pact weapon, Dexterity for a Monk's."""
+    record = srd.equipment(resolve_weapon(srd, weapon).rules_index)
+    best = [_attack_ability(ch, record)]
+    if ch.pact_weapon and resolve_weapon(srd, ch.pact_weapon).rules_index == record["index"]:
+        best.append("cha")
+    if ch.class_index == "monk" and "ranged-weapons" not in _categories(record):
+        best.append("dex")
+    return max(best, key=lambda a: ch.ability_scores[a])
+
+
 def _is_proficient(ch: Character, record: dict) -> bool:
     if record["index"] == "unarmed-strike":
         return True
