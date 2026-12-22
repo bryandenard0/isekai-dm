@@ -733,7 +733,7 @@ def test_offline_words_get_the_command_hint(core):
     core.dm.client = OfflineClient()
     core.message("g", "u1", "t9", "I attack")
     [r] = core.tick(["g"])
-    assert r.text == "The DM can't read plans right now. Use /move, /attack, /cast and /do."
+    assert r.text == "The DM can't read plans right now. Use /move, /attack, /cast, /ability and /do."
 
 
 def test_need_more_time_once_per_round(core):

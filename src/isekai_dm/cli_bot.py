@@ -24,6 +24,7 @@ from isekai_dm.bot.store import SqliteStore, open_store
 from isekai_dm.srd import load_srd
 
 BOT_SEED = 1
+COMMAND_GRACE = 15.0        # live: after a slash command completes the plans, time to add another step
 SERVER = "demo-server"
 THREAD = "thread-lanterns"
 PLAYERS = {"u1": "Kaito", "u2": "Mira", "u3": "Rin", "u4": "Sora"}
@@ -213,7 +214,7 @@ def run_bot() -> int:
     except ImportError:
         print('The bot needs its extra: pip install -e ".[bot]"', file=sys.stderr)
         return 2
-    core = BotCore(open_store(settings.database_url), load_srd(), settings)
+    core = BotCore(open_store(settings.database_url), load_srd(), settings, command_grace=COMMAND_GRACE)
     IsekaiBot(core, settings).run(token)
     return 0
 
@@ -723,7 +724,8 @@ FIGHT_TALES = (
 
 
 def _step(kind: str, **kw) -> dict:
-    return {"kind": kind, "square": None, "target": None, "weapon": None, "spell": None, "aim": None} | kw
+    return {"kind": kind, "square": None, "target": None, "weapon": None, "spell": None, "aim": None,
+            "ability": None, "option": None, "amount": None} | kw
 
 
 class FightClient:

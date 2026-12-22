@@ -28,7 +28,10 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | Plan | What it is | Needs |
 | --- | --- | --- |
 | 10 | Death, for graduates | — |
-| 11 | Levels 4 and 5, and the Gift's awakenings | — |
+| 10b | Class actions and Gifts in Discord fights | — |
+| 11 | Levels 4 and 5, and the Gift's awakenings | 10b |
+| 11b | Two new classes: the Pugilist and the Iaijutsu Practitioner | 10b, 11 |
+| 11c | The Pugilist's Hound and Dread Hand subclasses | 11b |
 | 12 | Monsters that cast spells | — |
 | 13 | Treasure and magic items | 11 (item power fits levels 4–5) |
 | 14 | Player against player | 10 (lethal fights), the admin queue |
@@ -37,7 +40,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 11 and 12 don't depend on each other and can be built in any order; 10 comes first because it is what graduation means. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plan 10 is built. Next come 10b, 11, 11b and 11c, in that order; Plan 12 depends on none of them and can slot in anywhere. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -55,6 +58,14 @@ What graduation changes, at its core: a graduate's fights are real.
 
 **Bringing a character back (decided):** as the SRD writes it. *Revivify* works within a minute of death and uses up a 300 gp diamond; a Cleric can cast it from level 5 (Plan 11), and a *Spell Scroll* of it can turn up as treasure (Plan 13). Past that minute, death is final. Plan 10 builds the rule (the time of death is recorded, and the spell checks it); the casters and the diamonds arrive with Plans 11 and 13.
 
+### Plan 10b: Class actions and Gifts in Discord fights
+
+**The gap:** the engine has every class's level 1–3 features, but a Discord fight only offers move, attack, cast and the basic actions. A Barbarian can't Rage, a Monk can't use Flurry of Blows, and a Gift that needs activating can't be used. Tutorial players are affected today, so this comes first.
+
+- **`/ability`** and plain messages ("I rage and charge the goblin") add a class action or a Gift to the round's plan.
+- **Reactions fire by themselves** when they would help, with a switch to turn each one off.
+- The full plan: [2027-01-02-class-actions.md](plans/2027-01-02-class-actions.md).
+
 ### Plan 11: Levels 4 and 5, and the Gift's awakenings
 
 - **The engine:**
@@ -62,10 +73,28 @@ What graduation changes, at its core: a graduate's fights are real.
   - level 5: Extra Attack, level-3 spell slots and spells, cantrips getting stronger, proficiency bonus +3;
   - each class's own level-4 and level-5 features.
 - **Level-up picks for 4 and 5:** as in Plan 8c, suggested for a beginner and explained in the Status Update. **Swapping a pick by command** comes in here too (it was ledgered in 8c).
+- **Two bugs to fix on the way,** both harmless until level 4:
+  - the Monk's Martial Arts die is read under the wrong name, so it would stay a d6 at level 5 instead of growing to a d8;
+  - the number of weapon masteries is always read from level 1, so Barbarians and Fighters would miss the extra one at level 4.
 - **Milestones past 3:** the same DM tool, capped at 5, at most one a session.
 - **The Gift's awakenings at levels 3 and 5:**
   - the Gift grows within its power budget, with a Status Update section of its own;
   - level 3 was skipped in Phase 1, so characters who are already level 3 get it at their next milestone.
+
+### Plan 11b: Two new classes
+
+**Decided (Dec 22):** the Pugilist and the Iaijutsu Practitioner join the twelve SRD classes, at levels 1 to 5. They are the one exception to "SRD only".
+
+- **The Pugilist:** a brawler with a pool of Moxie, and four subclasses: Sweet Science, Squared Circle, Street Saint, and Piss and Vinegar.
+- **The Iaijutsu Practitioner:** draws, strikes and sheathes in one motion, with four schools: Patience, Resilience, Persistence and Silence.
+- **Grappling and shoving** come into the engine here, for everyone.
+- The full plan: [2027-01-03-new-classes.md](plans/2027-01-03-new-classes.md).
+
+### Plan 11c: The Hound and the Dread Hand
+
+The Pugilist's other two subclasses. Each needs something the engine doesn't have yet:
+- **Dog and Hound:** a companion that acts on its owner's turn, takes orders, can be hurt and can be brought back;
+- **Hand of Dread:** a class with no spell slots that casts Warlock spells with Constitution, and a limb that changes for a minute.
 
 ### Plan 12: Monsters that cast spells
 
@@ -156,7 +185,8 @@ What graduation changes, at its core: a graduate's fights are real.
 
 ## Rules for every Phase 2 plan
 
-- **SRD 5.2.1 only:** no rules, monsters, spells or items from outside it. No real anime IP.
+- **SRD 5.2.1 only,** with one exception: the two classes in Plans 11b and 11c. No other rules, monsters, spells or items from outside it. No real anime IP.
+- **Class documents stay out of the repo,** which is public. Rules are built as code, descriptions are written fresh, and both sources are credited.
 - **Rules are code, story is AI:** every roll, death save, treasure roll and price comes from the engine. The DM narrates.
 - **Tutorial characters stay safe:** nothing in Phase 2 can kill or rob a character who hasn't graduated.
 - **Secrets stay in AWS** (SSM), never in the repo. Nothing calls the real API in tests. Live checks are opt-in, and they say what they cost.
@@ -173,3 +203,8 @@ What graduation changes, at its core: a graduate's fights are real.
 
 5. **Quest boards** come after the tutorial (Plans 17 and 18). Solo, duo, trio and party quests (4 players) can be played any time, and raids are for bigger groups.
 6. **Only campaigns progress a character.** Quests give gold, items and story elements for character arcs, never levels.
+
+## Decisions (Dec 22, 2026)
+
+7. **Two classes from outside the SRD:** the Pugilist and the Iaijutsu Practitioner (Plans 11b and 11c).
+8. **Class actions come before levels 4 and 5** (Plan 10b), because every class needs them in Discord fights and both new classes are built around them.

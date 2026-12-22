@@ -157,8 +157,9 @@ class MovementFeatures:
     def _monster_opportunity(self, srd: Srd, monster, mover):
         action = next(a["name"] for a in srd.monster(monster.monster_index).get("actions", [])
                       if "attack_bonus" in a and "Melee" in a.get("desc", ""))
-        return self.attack(srd, mover.id, action, within_5ft=True, ranged=False, attacker_id=monster.id,
-                           reaction=True, _opportunity=True)
+        from isekai_dm.combat.reactions import attack_with_reactions
+        return attack_with_reactions(self, srd, mover.id, action, within_5ft=True, ranged=False,
+                                     attacker_id=monster.id, reaction=True, _opportunity=True)
 
     def take_opportunity(self, srd: Srd, reactor_id: str, weapon: str):
         """Take an offered opportunity attack against the creature that just left this character's reach."""

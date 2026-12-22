@@ -147,7 +147,10 @@ async def tick_once(client, server_ids: list[str]) -> None:
     turns, notices = client.core.due(server_ids)
     await post_replies(client, notices)
     for turn in turns:
-        await post_replies(client, await asyncio.to_thread(client.core.run, turn))
+        try:
+            await post_replies(client, await asyncio.to_thread(client.core.run, turn))
+        except Exception:  # one party's trouble must not drop the other parties' turns
+            log.exception("A turn failed for %s", getattr(turn, "party", turn))
 
 
 def admin_channel(guild, settings: Settings):
@@ -170,11 +173,15 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
 
 
 async def send_dm(client, player: str, reply: Reply | str) -> None:
-    user = client.get_user(int(player)) or await client.fetch_user(int(player))
-    if isinstance(reply, str):
-        await user.send(reply)
-    else:
-        await user.send(reply.text or None, **attach(reply))
+    """A direct message. A player who doesn't take them (DMs closed) misses it; nothing else is held up."""
+    try:
+        user = client.get_user(int(player)) or await client.fetch_user(int(player))
+        if isinstance(reply, str):
+            await user.send(reply)
+        else:
+            await user.send(reply.text or None, **attach(reply))
+    except discord.HTTPException as e:
+        log.warning("Couldn't send a direct message: %s", e)
 
 
 async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
@@ -379,8 +386,21 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
 
     @app_commands.command(name="cast", description="In a fight: add a spell to your plan this round")
     async def cast(interaction: discord.Interaction, spell: str, target: str | None = None,
-                   square: str | None = None) -> None:
-        await run(interaction, "cast", spell=spell, target=target, square=square)
+                   square: str | None = None, slot: app_commands.Range[int, 1, 9] | None = None) -> None:
+        await run(interaction, "cast", spell=spell, target=target, square=square, slot=slot)
+
+    @app_commands.command(name="ability", description="Your class abilities: the list, or add one to your plan")
+    @app_commands.describe(name="Leave it out to see your list", target="Who it is for, if it needs someone",
+                           option="A choice it offers, or on/off for a reaction",
+                           amount="A number of points, or a spell slot's level")
+    async def ability(interaction: discord.Interaction, name: str | None = None, target: str | None = None,
+                      option: str | None = None, amount: app_commands.Range[int, 1] | None = None) -> None:
+        await run(interaction, "ability", name=name, target=target, option=option, amount=amount)
+
+    @ability.autocomplete("name")
+    async def ability_names(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        found = core.ability_choices(str(interaction.guild_id), str(interaction.user.id), current)
+        return [app_commands.Choice(name=n, value=n) for n in found]
 
     @app_commands.command(name="do", description="In a fight: dodge, dash, disengage, hide, search or help")
     @app_commands.choices(action=[app_commands.Choice(name=a, value=a) for a in DO_ACTIONS])
@@ -475,7 +495,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await run(interaction, "admin_lore_show", name=name)
 
     for cmd in (character, party, session, here, status, credits, journal, tips, lessons, reincarnate, admin, move,
-                attack, cast, do, board, bracket):
+                attack, cast, ability, do, board, bracket):
         tree.add_command(cmd)
     return tree
 

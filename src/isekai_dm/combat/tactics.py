@@ -3,8 +3,10 @@ purpose: every move and roll goes through the same Encounter calls a player's tu
 from __future__ import annotations
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.board import Square, shortest_path, step_cost
 from isekai_dm.combat.movement import RANGE_RE, reach_of
+from isekai_dm.combat.reactions import attack_with_reactions
 from isekai_dm.combat.sight import can_see
 from isekai_dm.present.combat_explain import explain_attack_line, explain_damage
 from isekai_dm.srd import Srd
@@ -70,15 +72,24 @@ def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
     return lines + auto_opportunities(enc, srd)
 
 
+def beast_attacks(srd: Srd, beast: str) -> list[str]:
+    """The names of a Beast's attacks, for a Druid in Wild Shape."""
+    return [a["name"] for a in srd.monster(beast).get("actions", []) if "attack_bonus" in a]
+
+
 def auto_opportunities(enc, srd: Srd) -> list[str]:
-    """Characters offered an opportunity attack take it with their first weapon (choosing comes later)."""
+    """Characters offered an opportunity attack take it with their first weapon, or a Beast's attack in Wild Shape."""
     lines = []
     for reactor_id in list(enc.offers):
         reactor = enc.combatants[reactor_id]
-        if reactor.character is None or not reactor.character.weapons:
+        if reactor.character is None:
+            continue
+        form = enc.wild_forms.get(reactor_id)
+        weapons = beast_attacks(srd, form.beast) if form else reactor.character.weapons
+        if not weapons:
             continue
         try:
-            a = enc.take_opportunity(srd, reactor_id, reactor.character.weapons[0])
+            a = enc.take_opportunity(srd, reactor_id, weapons[0])
         except ActionError:
             continue
         lines.append(f"↩️ {reactor.name} takes an opportunity attack.")
@@ -95,6 +106,10 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
     me = enc.actor
     if not me.conscious:
         return []
+    try:
+        require_can_act(me)
+    except ActionError as e:             # turned, asleep or held: the turn is lost
+        return [f"💫 {e}"]
     board = enc.board
     foes = [c for c in enc.combatants.values()
             if c.side != me.side and c.conscious and c.id in board.positions and can_see(enc, srd, me.id, c.id)]
@@ -111,18 +126,18 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
     dist = board.distance_between(me.id, target.id)
     lines: list[str] = []
     if melee and dist <= reach:
-        return lines + attack_text(enc, enc.attack(srd, target.id, melee[0]))
+        return lines + attack_text(enc, attack_with_reactions(enc, srd, target.id, melee[0]))
     if ranged and dist <= ranged[0][2]:
-        return lines + attack_text(enc, enc.attack(srd, target.id, ranged[0][0]))
+        return lines + attack_text(enc, attack_with_reactions(enc, srd, target.id, ranged[0][0]))
     near = [sq for sq in _squares_near(board, board.positions[target.id], reach if melee else ranged[0][1])]
     lines += _approach(enc, srd, me, near)
     if not me.conscious:
         return lines
     target_alive = target.conscious and target.id in board.positions
     if melee and target_alive and _in_reach(enc, me, target, reach):
-        lines += attack_text(enc, enc.attack(srd, target.id, melee[0]))
+        lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, melee[0]))
     elif ranged and target_alive and board.distance_between(me.id, target.id) <= ranged[0][2]:
-        lines += attack_text(enc, enc.attack(srd, target.id, ranged[0][0]))
+        lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, ranged[0][0]))
     elif not lines:
         enc.dodge()
         lines.append(f"🛡️ {me.name} takes the Dodge action.")

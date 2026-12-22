@@ -121,6 +121,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         self.lights = list(lights)  # torches and other light sources, carried or lying on a square
         self.zones: list = []
         self._drops: dict[str, int] = {}  # Fog Cloud and Darkness on the board (sight.Zone), while their casters concentrate
+        self.auto_reactions: dict[str, list[str]] | None = None  # Discord fights: who reacts by itself -> what is off
+        self.reacted: list[tuple[str, str]] = []  # automatic reactions that fired: (who, reaction key)
         self.taught: set[str] = set()  # teaching tips already given in this fight
         self.gift_timers: list[dict] = []  # Gift drawbacks that end on time (gifts.use)
         self._gift_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical), any hit

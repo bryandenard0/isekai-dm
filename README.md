@@ -96,7 +96,7 @@ Every character the White Void makes is built and checked by the rules engine; t
 When combat breaks out, the DM describes the battlefield (SRD monsters, walls and terrain, starting squares, the light) and the rules engine checks it, rolls initiative and posts the board. From then on the engine runs the fight.
 
 - **The board is an image:** each round's prompt carries the battle board, drawn by code from the engine's own data (no AI, no cost): a lettered grid, walls, rubble, water, fog and darkness, gold rings for the party and red for enemies, an HP bar under each token (enemies' bars show no numbers), and a glow on every fighter who still has to post a plan. Tokens show initials until portraits exist.
-- **Post freely, resolve in order:** each round, players post what they do in their own words ("I run into the smoke and hide") or with **`/move`**, **`/attack`**, **`/cast`** and **`/do`** (dodge, dash, disengage, hide, search, help). The bot echoes each plan. When a move would provoke an opportunity attack, the echo warns and offers **Move anyway** and **Disengage first**. A newer message replaces the plan; a message that starts with `(` is table talk.
+- **Post freely, resolve in order:** each round, players post what they do in their own words ("I run into the smoke and hide") or with **`/move`**, **`/attack`**, **`/cast`**, **`/ability`** and **`/do`** (dodge, dash, disengage, hide, search, help). The bot echoes each plan. When a move would provoke an opportunity attack, the echo warns and offers **Move anyway** and **Disengage first**. A newer message replaces the plan; a message that starts with `(` is table talk.
 - **The clock:** the round plays out when every fighter has a plan, or after 2 minutes. Anyone in the fight can press **Need more time** once per round for 2 more minutes. A fighter with no plan takes the Dodge action.
 - **The engine plays the enemies:** they go for the nearest fighter they can see, close in and attack, by the same rules as everyone else.
 - **Every number is the engine's:** Haiku only turns a player's words into steps, and the DM narrates each round after the engine has played it.
@@ -105,6 +105,20 @@ When combat breaks out, the DM describes the battlefield (SRD monsters, walls an
 - **Tutorial fights don't kill the characters:** a character at 0 HP falls, wakes at 1 HP when the fight ends, and the DM writes what it cost them. Monsters die. Fights teach the initiative, attack and damage lessons.
 
 A fight survives a bot restart and a session ending; it resumes at the next session. `isekai-dm bot --dry-run fight` shows a whole fight offline; add `--boards DIR` to save every board image it posts. The images need Pillow, which comes with the `bot` extra; without it, every post uses the text board.
+
+### Using your class in a fight
+
+Every class ability and Gift the rules engine knows works in Discord fights, up to level 3.
+
+- **Say it or type it:** "I rage and charge the goblin" becomes Rage, a move and an attack. **`/ability rage`** adds one step to the plan instead. Haiku only sees the abilities the character has, and the engine checks every step.
+- **Your list:** **`/ability`** on its own shows, privately, each ability with its cost, uses left and one plain line. It works outside fights too.
+- **After a hit:** plan Divine Smite, Cleave or a Gift that waits for a hit after an attack. If the attack misses, nothing is spent.
+- **With an attack or a spell:** Reckless Attack, Sacred Weapon and Metamagic change the attack or spell that follows them. **`/cast slot:2`** casts a spell with a bigger slot.
+- **Reactions fire by themselves,** because the round doesn't stop to ask. At most one answers each attack, in this order: a Gift that reacts, Deflect Attacks, then Cutting Words (it keeps one Bardic Inspiration back). Uncanny Metabolism fires when a fight starts with no Focus left. **`/ability name:Deflect Attacks option:off`** switches one off, and `on` brings it back.
+- **Time to finish typing:** when a slash command completes everyone's plans, the round waits 15 seconds for more steps.
+- **Learning by doing:** using an ability passes its lesson. Once a round the bot may privately suggest one you haven't tried; **`/tips off`** stops that.
+
+`isekai-dm bot --dry-run abilities` shows a Barbarian, a Paladin and a Monk doing all of this offline.
 
 ### Levels and the tutorial's tournament
 

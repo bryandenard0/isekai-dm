@@ -1,0 +1,116 @@
+"""Reactions that fire by themselves in a Discord fight, where nobody can be asked mid-round. Each has a fixed rule for
+when it helps, and at most one answers an attack: the target's Gift, then Deflect Attacks, then Cutting Words."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from isekai_dm.combat import ActionError
+from isekai_dm.combat.sight import can_see
+from isekai_dm.gifts.library import gift
+from isekai_dm.gifts.parts import TRIGGERS
+from isekai_dm.rules.character import Character
+from isekai_dm.rules.features import feature_indexes, uses_left
+from isekai_dm.srd import Srd
+
+
+@dataclass(frozen=True)
+class Reaction:
+    key: str
+    name: str
+    line: str
+    feature: str | None = None
+
+
+REACTIONS = (
+    Reaction("deflect-attacks", "Deflect Attacks", "When a weapon hits you, turn some of the blow aside.",
+             "monk-deflect-attacks"),
+    Reaction("cutting-words", "Cutting Words", "When an enemy would hit, mock it into missing (keeps 1 Inspiration).",
+             "lore-cutting-words"),
+    Reaction("uncanny-metabolism", "Uncanny Metabolism", "If a fight starts with no Focus left, get it all back.",
+             "monk-uncanny-metabolism"),
+)
+
+
+def reactions_of(srd: Srd, ch: Character) -> list[Reaction]:
+    has = feature_indexes(srd, ch)
+    out = [r for r in REACTIONS if r.feature in has]
+    if ch.gift_id:
+        g = gift(ch.gift_id)
+        when = TRIGGERS[g.trigger].when
+        if when in ("hurt", "attacked"):
+            what = "an attack hits you" if when == "hurt" else "an attack would hit you"
+            out.insert(0, Reaction("gift", g.name, f"Your Gift answers when {what}. It has a price."))
+    return out
+
+
+def find_reaction(srd: Srd, ch: Character, text: str) -> Reaction | None:
+    from isekai_dm.combat.abilities import fold
+    want = fold(text)
+    return next((r for r in reactions_of(srd, ch) if want in (fold(r.key), fold(r.name))), None)
+
+
+def _answers(enc, srd: Srd, attacker, target, opportunity: bool):
+    """(key, who reacts, keyword arguments for Encounter.attack) for each reaction that could answer, in order."""
+    off = enc.auto_reactions
+    if target.character is not None and target.id in off:
+        mine = {r.key for r in reactions_of(srd, target.character)} - set(off[target.id])
+        if "gift" in mine:
+            near = opportunity or enc.board is None or enc.board.distance_between(attacker.id, target.id) <= 5
+            yield "gift", target, {"target_gift": True}, lambda: enc._gift_reaction_ready(target, attacker, near)
+        if "deflect-attacks" in mine:
+            kw = {"deflect": True}
+            if uses_left(srd, target.character).get("focus", 0):
+                kw["redirect_to"] = attacker.id
+            yield "deflect-attacks", target, kw, lambda: enc._deflect_ready(srd, target, kw.get("redirect_to"), melee=True)
+    for bard in enc.combatants.values():
+        if (bard.side != target.side or bard.id not in off or "lore-cutting-words" not in bard.features
+                or "cutting-words" in off[bard.id] or uses_left(srd, bard.character).get("bardic-inspiration", 0) < 2):
+            continue
+        if enc.board is not None and (enc.board.distance_between(bard.id, attacker.id) > 60
+                                      or not can_see(enc, srd, bard.id, attacker.id)):
+            continue
+        yield ("cutting-words", bard, {"cutting_words": (bard.id, "attack")},
+               lambda bard=bard: enc._cutting_words_ready(srd, bard.id, "attack"))
+
+
+def reactions_for(enc, srd: Srd, attacker, target, *, opportunity: bool = False) -> tuple[dict, tuple | None]:
+    """What answers this attack: the keyword arguments for Encounter.attack and (who, reaction key). Nothing is spent
+    here; the engine spends it only when it fires. ({}, None) in fights where reactions are chosen by hand."""
+    if getattr(enc, "auto_reactions", None) is None or attacker.side == target.side:
+        return {}, None
+    for key, who, kwargs, ready in _answers(enc, srd, attacker, target, opportunity):
+        if not enc.turns[who.id].reaction:
+            continue
+        try:
+            ready()
+        except ActionError:
+            continue
+        return kwargs, (who.id, key)
+    return {}, None
+
+
+def attack_with_reactions(enc, srd: Srd, target_id: str, weapon: str, *, attacker_id: str | None = None, **kwargs):
+    """Encounter.attack, answered by whichever reaction helps. What fired is noted in enc.reacted."""
+    attacker = enc.combatants[attacker_id or enc.current]
+    extra, who = reactions_for(enc, srd, attacker, enc.combatants[target_id],
+                               opportunity=kwargs.get("_opportunity", False))
+    result = enc.attack(srd, target_id, weapon, attacker_id=attacker_id, **kwargs, **extra)
+    if who is not None and not enc.turns[who[0]].reaction:
+        enc.reacted.append(who)
+    return result
+
+
+def start_reactions(enc, srd: Srd, off: dict[str, list[str]]) -> list[str]:
+    """Turn automatic reactions on for a fight (`off`: what each character switched off), and use the ones that answer
+    rolling Initiative."""
+    enc.auto_reactions = {cid: list(keys) for cid, keys in off.items()}
+    notes = []
+    for cid, keys in enc.auto_reactions.items():
+        c = enc.combatants[cid]
+        if "monk-uncanny-metabolism" not in c.features or "uncanny-metabolism" in keys:
+            continue
+        left = uses_left(srd, c.character)
+        if left.get("focus", 0) == 0 and left.get("uncanny-metabolism", 0):
+            notes.append(enc.uncanny_metabolism(srd, cid))
+            enc.reacted.append((cid, "uncanny-metabolism"))
+    return notes
