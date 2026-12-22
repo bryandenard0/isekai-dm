@@ -2,10 +2,12 @@
 real modifiers, posts the roll, and hands the result back for the DM to narrate."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from isekai_dm.gifts.prices import drags
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.dice import RollMode
 from isekai_dm.rules.features import swagger_can_help, swagger_streak
 from isekai_dm.rules.resolve import CheckResult, ability_check, saving_throw
 from isekai_dm.srd import Srd
@@ -90,13 +92,19 @@ def resolve_check(srd: Srd, party: dict[str, tuple], call: dict, rng, *, quiet: 
             uses = ABILITY_NAMES[skill["ability_score"]["index"]]
             return _refuse(f"{skill['name']} uses {uses}, not {ABILITY_NAMES[ability]}.")
 
+    skill_index = skill["index"] if skill else None
+    held_back = drags(ch, kind, ability, skill_index) or (kind == "check" and ch.gift_unsteady)
+    mode = RollMode.DISADVANTAGE if held_back else RollMode.NORMAL
+    tired = (("Exhaustion", -2 * ch.exhaustion),) if ch.exhaustion else ()
     if kind == "save":
-        r = saving_throw(ch, ability, dc=dc, rng=rng)
+        r = saving_throw(ch, ability, dc=dc, rng=rng, mode=mode, extra_parts=tired)
         label = f"{ABILITY_NAMES[ability]} save"
     else:
-        r = ability_check(srd, ch, ability, dc=dc, rng=rng, skill=skill["name"] if skill else None)
+        r = ability_check(srd, ch, ability, dc=dc, rng=rng, skill=skill["name"] if skill else None, mode=mode,
+                          extra_parts=tired)
+        ch = replace(ch, gift_unsteady=False) if ch.gift_unsteady else ch
         label = f"{skill['name']} ({ABILITY_NAMES[ability]}) check" if skill else f"{ABILITY_NAMES[ability]} check"
-    line = _line(ch.name, label, r)
+    line = _line(ch.name, label, r) + (" (Disadvantage: their Gift's price)" if held_back else "")
     if ch.name.lower() not in quiet and swagger_can_help(srd, ch, r):
         r, ch = swagger_streak(srd, ch, r, rng)
         line = "\n".join([line, *r.notes])

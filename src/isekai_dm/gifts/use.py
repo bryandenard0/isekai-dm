@@ -12,8 +12,9 @@ from isekai_dm.combat.conditions import add_condition, effective_speed, remove_c
 from isekai_dm.combat.hp import apply_hit, grant_temp_hp, heal
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.library import gift
-from isekai_dm.gifts.model import Gift, drawback_text, effect_value, sense_bonus
+from isekai_dm.gifts.model import AnyGift, Gift, UniqueGift, drawback_text, effect_value, sense_bonus
 from isekai_dm.gifts.parts import EFFECTS, MAX_GIFT_EXHAUSTION, THEMES, TRIGGERS
+from isekai_dm.gifts.prices import drags
 from isekai_dm.rules.abilities import proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, parse, roll
 from isekai_dm.rules.gift_uses import gift_uses_left, spend_gift_use
@@ -29,21 +30,25 @@ BAD_ROLL, BAD_ROLL_LESSENED = 5, 2      # S drawbacks: a d20 roll of 1–5 (1–
 EXHAUSTION_LESSENED = 10                # A Exhaustion after the quest: only on a d20 roll of 1–10
 
 
-def holder_gift(c: Combatant) -> Gift | None:
+def holder_gift(c: Combatant) -> AnyGift | None:
     ch = c.character
     return gift(ch.gift_id) if ch is not None and ch.gift_id else None
 
 
 def standing_drawback(ch) -> dict:
     """What a B-rank drawback changes on a combatant built from this character (empty for other ranks)."""
+    unsteady = {"effects": {NEXT_CHECK}} if ch.gift_unsteady else {}      # paid for in the story, not yet felt
     if not ch.gift_id:
-        return {}
+        return unsteady
     g = gift(ch.gift_id)
-    theme = THEMES[g.theme]
-    return {"weak-type": {"weak_save_types": frozenset({theme.opposite})},
-            "weak-ability": {"weak_saves": frozenset({theme.weak_save})},
+    return {"weak-type": {"weak_save_types": frozenset({g.opposite})},
+            "weak-ability": {"weak_saves": frozenset({g.weak_save})},
             "slow": {"speed": -5}, "thin-guard": {"ac": -1},
-            "slow-start": {"effects": {SLOW_START}}}.get(g.drawback, {})
+            "slow-start": {"effects": {SLOW_START}}}.get(g.drawback, unsteady)
+
+
+def not_in_a_fight(g: UniqueGift) -> str:
+    return f"{g.name} works in the story, not in a fight: outside one, say how you use it, in your own words."
 
 
 def _lessened(c: Combatant, g: Gift) -> bool:
@@ -140,7 +145,6 @@ class GiftFeatures:
     def _gift_drawback(self: Encounter, c: Combatant, g: Gift) -> list[str]:
         """Apply a C, A or S drawback after a use; B drawbacks are standing and add nothing here."""
         lessened = _lessened(c, g)
-        theme = THEMES[g.theme]
         d = g.drawback
         bad = BAD_ROLL_LESSENED if lessened else BAD_ROLL
         if d == "next-check":
@@ -202,7 +206,7 @@ class GiftFeatures:
             reminded.add(c.id)
             return [f"Drawback (always on): {drawback_text(g)}"]
         if d == "vulnerable":
-            kind = theme.opposite
+            kind = g.opposite
             if kind not in c.vulnerabilities:
                 c.vulnerabilities = frozenset(c.vulnerabilities | {kind})
                 if lessened:
@@ -217,6 +221,8 @@ class GiftFeatures:
         Bonus Action Gift. Reaction Gifts go through attack(target_gift=True); last-stand Gifts fire by themselves."""
         c = self.actor
         g = self._holder(c)
+        if isinstance(g, UniqueGift):
+            raise ActionError(not_in_a_fight(g))
         trigger = TRIGGERS[g.trigger]
         if trigger.when in ("hurt", "attacked"):
             raise ActionError(f"{g.name} is a Reaction: use it with target_gift=True when {c.name} is attacked.")
@@ -325,7 +331,7 @@ class GiftFeatures:
     def _gift_last_stand(self: Encounter, c: Combatant) -> list[str]:
         """A 'when you drop to 0 HP' Gift fires by itself, unless the holder was killed outright or is out of uses."""
         g = holder_gift(c)
-        if g is None or g.effect != "survive" or c.dead or c.hp != 0:
+        if g is None or isinstance(g, UniqueGift) or g.effect != "survive" or c.dead or c.hp != 0:
             return []
         left = gift_uses_left(c.character)
         if left is not None and left < 1:
@@ -347,6 +353,8 @@ class GiftFeatures:
         disadvantage = NEXT_CHECK in c.effects
         c.effects.discard(NEXT_CHECK)
         g = holder_gift(c)
+        if isinstance(g, UniqueGift):
+            return False, disadvantage or drags(c.character, "check", "", skill), 0, []
         if g is None or g.effect != "sense" or not skill:
             return False, disadvantage, 0, []
         skills = EFFECTS["sense"].magnitudes[g.magnitude - 1][0].lower().split(" and ")

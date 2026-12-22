@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from isekai_dm.bot.kits import EXPERTISE_PREFERENCE
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.gifts.library import gift
-from isekai_dm.gifts.model import Gift, power_text
+from isekai_dm.gifts.model import AnyGift, power_text
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
@@ -388,9 +388,9 @@ def _awakenings(told: list[int], level: int) -> list[int]:
     return [n for n in GROWS_AT if n <= level and n not in told]
 
 
-def awakening_text(g: Gift, told: list[int], level: int) -> str | None:
+def awakening_text(g: AnyGift, told: list[int], level: int) -> str | None:
     """What a Gift gained since the last awakening its holder was told about, or None."""
-    if not _awakenings(told, level):
+    if not _awakenings(told, level) or power_text(g, level) == power_text(g, max(told, default=1)):
         return None
     return (f"🌀 Your Gift awakens: {g.name}\n   Before: {power_text(g, max(told, default=1))}\n"
             f"   Now: {power_text(g, level)}\n   Its price is unchanged.")

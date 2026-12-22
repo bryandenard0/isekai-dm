@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.sight import can_see
 from isekai_dm.gifts.library import gift
-from isekai_dm.gifts.parts import TRIGGERS
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.features import feature_indexes, uses_left
 from isekai_dm.srd import Srd
@@ -48,7 +47,7 @@ def reactions_of(srd: Srd, ch: Character) -> list[Reaction]:
     out = [r for r in REACTIONS if r.feature in has]
     if ch.gift_id:
         g = gift(ch.gift_id)
-        when = TRIGGERS[g.trigger].when
+        when = g.when
         if when in ("hurt", "attacked"):
             what = "an attack hits you" if when == "hurt" else "an attack would hit you"
             out.insert(0, Reaction("gift", g.name, f"Your Gift answers when {what}. It has a price."))

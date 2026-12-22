@@ -117,7 +117,9 @@ def from_monster(srd: Srd, name: str, *, combatant_id: str, side: str = "enemy")
 def sync_to_character(c: Combatant) -> Character:
     if c.character is None:
         raise ValueError(f"{c.name} is not a player character.")
-    return replace(c.character, current_hp=c.hp, temp_hp=c.temp_hp, exhaustion=c.exhaustion, dead=c.dead)
+    from isekai_dm.gifts.use import NEXT_CHECK
+    return replace(c.character, current_hp=c.hp, temp_hp=c.temp_hp, exhaustion=c.exhaustion, dead=c.dead,
+                   gift_unsteady=c.character.gift_unsteady and NEXT_CHECK in c.effects)
 
 
 @dataclass(frozen=True)

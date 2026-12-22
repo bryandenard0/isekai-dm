@@ -19,19 +19,22 @@ from isekai_dm.ai.fight_ai import (
     milestone_result,
     round_request,
 )
+from isekai_dm.ai.gift_tool import GIFT_TOOL
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.fights import FightError, opening_text, start_fight
+from isekai_dm.bot.fights import FightError, load_fight, opening_text, save_fight, start_fight
+from isekai_dm.bot.gifts import gift_note, story_gift, story_use, told
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
+from isekai_dm.gifts.use import NEXT_CHECK
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
@@ -94,7 +97,7 @@ class DM:
         present = set(session["players"])
         profiles = {p: load_profile(self.store, server, ch.name) for p, ch in chars.items() if ch}
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
-                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")))
+                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")), gift_note(ch))
                    for p, ch in chars.items() if ch]
         here_now = [(ch.name, profiles[p]) for p, ch in chars.items() if ch and p in present]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
@@ -110,6 +113,8 @@ class DM:
         story += log_lines(entries, names, self.settings.dm_log_lines)
         fighting = self.store.load_fight(server, party_name) is not None
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
+        if not fighting and any(story_gift(ch) for p, ch in chars.items() if ch and p in present):
+            tools.append(GIFT_TOOL)
         if any(rest_refusal(self.store, server, party_name, k) is None for k in ("short", "long")):
             tools.append(REST_TOOL)
         if milestone_refusal(self.store, server, party_name) is None:
@@ -127,7 +132,7 @@ class DM:
         posts: list[str] = []
         if opening and summaries:
             posts += self._post(server, party_name, ["recap"], [f"📜 Previously on… {summaries[-1].text}"])
-        rounds = 0
+        rounds, gifts_used = 0, set()
         while True:
             try:
                 result = self.client.respond(request)
@@ -140,6 +145,7 @@ class DM:
             text = trim_to_sentence(result.text) if result.stop_reason == "max_tokens" else result.text
             if text:
                 posts += self._post(server, party_name, ["dm"], [text])
+                told(self.store, server, party_name)
             if not calls or rounds > MAX_TOOL_ROUNDS:
                 return posts
             rounds += 1
@@ -163,6 +169,13 @@ class DM:
                     text, is_error = self._milestone(server, party_name, posts)
                     answers.append(_tool_answer(call["id"], text, is_error))
                     continue
+                if call.get("name") == GIFT_TOOL["name"]:
+                    use = story_use(self.store, server, party_name, call.get("input", {}), batch=batch,
+                                    used=gifts_used, rng=self.rng)
+                    if use.line:
+                        posts += self._post(server, party_name, ["gift"], [use.line])
+                    answers.append(_tool_answer(call["id"], use.answer, use.is_error))
+                    continue
                 if call.get("name") == REST_TOOL["name"]:
                     kind = str(call.get("input", {}).get("kind", ""))
                     refusal = rest_refusal(self.store, server, party_name, kind)
@@ -181,7 +194,7 @@ class DM:
                 roll_party = self._as_stored(server, roll_party)
                 outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng,
                                         quiet=self._no_swagger(server, party_name, roll_party))
-                self._keep_spent(server, roll_party, outcome)
+                self._keep_spent(server, party_name, roll_party, outcome)
                 if outcome.line:
                     posts += self._post(server, party_name, ["roll"], [outcome.line])
                 if outcome.check is not None:
@@ -222,11 +235,17 @@ class DM:
             return f"The engine refused that layout: {e} Fix it and call start_fight again.", True
         return opening_text(fight), False
 
-    def _keep_spent(self, server: str, roll_party: dict, outcome) -> None:
-        """Save what a check spent (Swagger Streak)."""
+    def _keep_spent(self, server: str, party_name: str, roll_party: dict, outcome) -> None:
+        """Save what a check spent (Swagger Streak, a Gift's price). A fight that is on holds its own copy."""
         ch = outcome.character
-        if ch is not None and ch != roll_party[ch.name.lower()][0]:
-            self.store.save_character(server, self.store.character_named(server, ch.name)[0], ch)
+        if ch is None or ch == roll_party[ch.name.lower()][0]:
+            return
+        self.store.save_character(server, self.store.character_named(server, ch.name)[0], ch)
+        if roll_party[ch.name.lower()][0].gift_unsteady and not ch.gift_unsteady:
+            fight = load_fight(self.store, server, party_name)
+            if fight is not None and ch.name in fight.enc.combatants:
+                fight.enc.combatants[ch.name].effects.discard(NEXT_CHECK)
+                save_fight(self.store, server, fight)
 
     def _as_stored(self, server: str, roll_party: dict) -> dict:
         """The party as it is now: a rest, a level or an earlier check in this same turn may have changed it."""
