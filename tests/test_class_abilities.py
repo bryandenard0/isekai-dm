@@ -139,7 +139,7 @@ def test_nothing_left_spends_nothing(srd, request, fixture, s, says):
     enc, hero, _ = _ready(srd, request, fixture)
     ch = hero.character
     a = find_ability(srd, ch, s["name"])
-    if a.uses is None or (a.free_too and s.get("option") != "focus"):
+    if a.uses is None or s.get("option") in a.free_with:
         pytest.skip("not counted")
     hero.character = spend(srd, ch, a.uses, uses_left(srd, ch)[a.uses])
     before = _state(enc)

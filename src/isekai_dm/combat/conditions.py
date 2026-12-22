@@ -26,6 +26,9 @@ _SPEED_ZERO = ("grappled", "paralyzed", "petrified", "restrained", "unconscious"
 _AUTO_CRIT = ("paralyzed", "unconscious")
 
 
+DUG_IN = "dug-in"           # Dig Deep: Exhaustion below level 6 does nothing
+
+
 @dataclass(frozen=True)
 class RollContext:
     mode: RollMode
@@ -81,14 +84,15 @@ def remove_condition(c: Combatant, name: str) -> None:
 
 
 def d20_penalty(c: Combatant) -> int:
-    return -2 * c.exhaustion
+    return 0 if DUG_IN in c.effects else -2 * c.exhaustion
 
 
 def effective_speed(c: Combatant, base: int) -> int:
     if any(x in c.conditions for x in _SPEED_ZERO) or "hypnotized" in c.effects:
         return 0
     slow = 10 if "slowed" in c.effects else 0  # Slow mastery
-    speed = max(0, base - 5 * c.exhaustion - slow)
+    tired = 0 if DUG_IN in c.effects else 5 * c.exhaustion
+    speed = max(0, base - tired - slow)
     for halving in ("halved", "slow-spell"):  # Stunning Strike, resisted; the Slow spell
         if halving in c.effects:
             speed //= 2

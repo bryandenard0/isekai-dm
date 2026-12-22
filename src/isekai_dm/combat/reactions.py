@@ -1,6 +1,7 @@
 """Reactions that fire by themselves in a Discord fight, where nobody can be asked mid-round. Each has a fixed rule for
-when it helps, and at most one answers an attack: the target's Gift, then Deflect Attacks, then Uncanny Dodge, then
-Cutting Words."""
+when it helps, and at most one answers an attack: the target's Gift, then Deflect Attacks, then Cross Counter, then
+Uncanny Dodge, then Cutting Words. A few features that take no Reaction, but fire by themselves too, are listed here so
+that they can be switched off the same way."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -31,6 +32,14 @@ REACTIONS = (
              "lore-cutting-words"),
     Reaction("uncanny-metabolism", "Uncanny Metabolism", "If a fight starts with no Focus left, get it all back.",
              "monk-uncanny-metabolism"),
+    Reaction("cross-counter", "Cross Counter", "When a melee hit hurts you, 1 Moxie Point softens it. No damage: hit back.",
+             "sweet-science-cross-counter"),
+    Reaction("bloodied-but-unbowed", "Bloodied But Unbowed",
+             "Hurt while Bloodied or out of Moxie, get it all back. Once per rest.", "pugilist-bloodied-but-unbowed"),
+    Reaction("swagger-streak", "Swagger Streak", "When you just fail a check, 1 Moxie Point adds your fist die.",
+             "pugilist-swagger-streak"),
+    Reaction("bone-bender", "Bone Bender", "When a foe tries to escape your grip, 1 Moxie Point makes it harder.",
+             "squared-circle-bone-bender"),
 )
 
 
@@ -52,7 +61,7 @@ def find_reaction(srd: Srd, ch: Character, text: str) -> Reaction | None:
     return next((r for r in reactions_of(srd, ch) if want in (fold(r.key), fold(r.name))), None)
 
 
-def _answers(enc, srd: Srd, attacker, target, opportunity: bool):
+def _answers(enc, srd: Srd, attacker, target, opportunity: bool, ranged: bool):
     """(key, who reacts, keyword arguments for Encounter.attack) for each reaction that could answer, in order."""
     off = enc.auto_reactions
     if target.character is not None and target.id in off:
@@ -65,6 +74,8 @@ def _answers(enc, srd: Srd, attacker, target, opportunity: bool):
             if uses_left(srd, target.character).get("focus", 0):
                 kw["redirect_to"] = attacker.id
             yield "deflect-attacks", target, kw, lambda: enc._deflect_ready(srd, target, kw.get("redirect_to"), melee=True)
+        if "cross-counter" in mine and not ranged:
+            yield "cross-counter", target, {"cross_counter": True}, lambda: enc._cross_counter_ready(srd, target, melee=True)
         if "uncanny-dodge" in mine:
             yield "uncanny-dodge", target, {"uncanny_dodge": True}, lambda: enc._uncanny_ready(srd, target, attacker)
     for bard in enc.combatants.values():
@@ -78,12 +89,13 @@ def _answers(enc, srd: Srd, attacker, target, opportunity: bool):
                lambda bard=bard: enc._cutting_words_ready(srd, bard.id, "attack"))
 
 
-def reactions_for(enc, srd: Srd, attacker, target, *, opportunity: bool = False) -> tuple[dict, tuple | None]:
+def reactions_for(enc, srd: Srd, attacker, target, *, opportunity: bool = False,
+                  ranged: bool = False) -> tuple[dict, tuple | None]:
     """What answers this attack: the keyword arguments for Encounter.attack and (who, reaction key). Nothing is spent
     here; the engine spends it only when it fires. ({}, None) in fights where reactions are chosen by hand."""
     if getattr(enc, "auto_reactions", None) is None or attacker.side == target.side:
         return {}, None
-    for key, who, kwargs, ready in _answers(enc, srd, attacker, target, opportunity):
+    for key, who, kwargs, ready in _answers(enc, srd, attacker, target, opportunity, ranged):
         if not enc.turns[who.id].reaction:
             continue
         try:
@@ -97,10 +109,15 @@ def reactions_for(enc, srd: Srd, attacker, target, *, opportunity: bool = False)
 def attack_with_reactions(enc, srd: Srd, target_id: str, weapon: str, *, attacker_id: str | None = None, **kwargs):
     """Encounter.attack, answered by whichever reaction helps. What fired is noted in enc.reacted."""
     attacker = enc.combatants[attacker_id or enc.current]
+    ranged = kwargs.get("ranged")
+    if ranged is None and enc.board is not None:
+        ranged = enc._attack_shape(srd, attacker, weapon, None)[0]
     extra, who = reactions_for(enc, srd, attacker, enc.combatants[target_id],
-                               opportunity=kwargs.get("_opportunity", False))
+                               opportunity=kwargs.get("_opportunity", False), ranged=bool(ranged))
+    before = len(enc.reacted)
     result = enc.attack(srd, target_id, weapon, attacker_id=attacker_id, **kwargs, **extra)
-    if who is not None and not enc.turns[who[0]].reaction:
+    another = any(name == who[0] for name, _ in enc.reacted[before:]) if who else False       # it answered instead
+    if who is not None and not another and not enc.turns[who[0]].reaction:
         enc.reacted.append(who)
     return result
 

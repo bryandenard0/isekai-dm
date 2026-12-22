@@ -57,7 +57,8 @@ from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
 
 HIDE_DC = 15
-ONE_REACTION = "Only one reaction answers this attack: the Gift, Deflect Attacks, Uncanny Dodge or Cutting Words."
+ONE_REACTION = ("Only one reaction answers this attack: the Gift, Deflect Attacks, Cross Counter, Uncanny Dodge or "
+                "Cutting Words.")
 _KIND_WORDS = {"action": "action", "bonus_action": "bonus action", "reaction": "reaction"}
 
 
@@ -173,6 +174,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         self._cunning: dict[str, str] = {}   # this turn: Rogue -> the Cunning Strike option chosen
         self.focus: dict[str, bool] = {}     # Concentrated Blow: who -> its next turn is over at the next turn end
         self._drew: dict[str, tuple[str | None, bool]] = {}  # this turn: who drew -> (target, hit)
+        self.insults: dict[str, str] = {}    # Fighting Words: who is seeing red -> the Pugilist
+        self.blessed: dict[str, tuple[int, frozenset[str]]] = {}  # Street Blessing: who -> (last round, Resistance added)
         self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
         self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
         self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
@@ -188,8 +191,10 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
 
     def __setstate__(self, state: dict) -> None:
         """A fight saved by an older version lacks what was added since."""
-        for name in ("stuns", "staggers", "_hit_weapon", "_cunning", "focus", "_drew"):
+        for name in ("stuns", "staggers", "_hit_weapon", "_cunning", "focus", "_drew", "insults", "blessed"):
             state.setdefault(name, {})
+        state.setdefault("auto_reactions", None)
+        state.setdefault("reacted", [])
         self.__dict__.update(state)
 
     # --- helpers -------------------------------------------------------
@@ -225,6 +230,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         notes += self._turn_undead_lapses()
         notes += self._wild_shape_lapses()
         notes += self._innate_fades(c.id)
+        notes += self._blessing_fades(c)
+        notes += self._grip_hurts(c)
         notes += self._reveal_hidden(load_srd()) if self.board is not None else []
         for caster_id in list(self.concentration):  # Incapacitated (or dead) concentrators lose the spell
             caster = self.combatants[caster_id]
@@ -251,6 +258,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                 if by == who:
                     self.combatants[cid].effects.difference_update(effects)
                     del held[cid]
+        self.insults = {cid: by for cid, by in self.insults.items() if by != who}
         for cid, by in list(self.stuns.items()):
             if by == who:
                 remove_condition(self.combatants[cid], "stunned")
@@ -410,6 +418,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                cutting_words: tuple[str, str] | None = None, at: str | None = None,
                target_gift: bool = False, uncanny_dodge: bool = False,
                cunning_strike: str | None = None, then: tuple[str, ...] = (),
+               haymaker: bool = False, cross_counter: bool = False,
                _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `at`: the square guessed for a target the attacker can't see because it is hidden (2024: you attack the
@@ -418,6 +427,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         `uncanny_dodge`: the target Rogue halves the damage if it hits. `cunning_strike`: "trip" or "withdraw", for one
         Sneak Attack die.
         `then`: what an Unarmed Strike that hits also does: "grapple", "push" or "prone" (Heavy Hitter, Grappler).
+        `haymaker`: bet a Moxie Point on this attack. `cross_counter`: the target Pugilist rolls with a melee hit.
         `target_gift`: the target answers with its Reaction Gift if it fires (a would-be hit, or a hit)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
@@ -456,8 +466,14 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         self._hands_free_for(srd, attacker, weapon_or_action)
         if then:
             self._then_ready(srd, attacker, target, weapon_or_action, then, reaction=reaction)
+        if haymaker:
+            self._haymaker_ready(srd, attacker, weapon_or_action)
         if whiff is not None:  # every check above ran, as for a right guess: no free probe
-            return self._whiff(srd, attacker, whiff, weapon_or_action, reaction=reaction)
+            result = self._whiff(srd, attacker, whiff, weapon_or_action, reaction=reaction)
+            if haymaker:
+                attacker.character = spend(srd, attacker.character, "moxie")
+                result = replace(result, notes=(*result.notes, self._haymaker_lands(srd, attacker, False)))
+            return result
         hook = None
         if deflect:
             hook = self._deflect_ready(srd, target, redirect_to, melee=not ranged)
@@ -465,6 +481,11 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             if deflect or target_gift or cutting_words is not None:
                 raise ActionError(ONE_REACTION)
             hook = self._uncanny_ready(srd, target, attacker)
+        countered: dict[str, bool] = {}
+        if cross_counter:
+            if deflect or uncanny_dodge or target_gift or cutting_words is not None:
+                raise ActionError(ONE_REACTION)
+            hook, countered = self._cross_counter_ready(srd, target, melee=not ranged)
         cw_notes: list[str] = []
         attack_hook = None
         if cutting_words is not None:
@@ -489,11 +510,17 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             self._cunning[attacker.id] = cunning_strike
         if reckless:
             attacker.effects.add("reckless")
+        if haymaker:
+            attacker.character = spend(srd, attacker.character, "moxie")
         sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
         result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
                                       attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,
-                                      disadvantage_from=disadvantage, **board_extra)
+                                      disadvantage_from=disadvantage, max_damage=haymaker, **board_extra)
+        if haymaker:
+            result = replace(result, notes=(*result.notes, self._haymaker_lands(srd, attacker, result.hit)))
+        if countered.get("back"):
+            result = replace(result, notes=(*result.notes, *self._strike_back(srd, target, attacker)))
         if then and result.hit:
             result = replace(result, notes=(*result.notes, *self._land_then(srd, attacker, target, then)))
         lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
@@ -598,10 +625,12 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                         damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = (),
                         advantage_from: tuple[str, ...] = (), cover_bonus: int = 0,
                         board_notes: tuple[str, ...] = (),
-                        flat_damage: tuple[tuple[str, int], ...] = ()) -> CombatAttack:
+                        flat_damage: tuple[tuple[str, int], ...] = (), max_damage: bool = False) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         hp_before = target.hp
         disadvantage_from = (*disadvantage_from, *self._gift_attack_disadvantage(attacker))
+        if self.insults.get(attacker.id, target.id) != target.id:
+            disadvantage_from += (f"{attacker.name} is seeing red at {self.combatants[self.insults[attacker.id]].name}",)
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
             self.rage_kept[attacker.id] = True  # an attack roll against an enemy on your turn extends the Rage
         helper = self.help_marks.get(target.id)
@@ -632,7 +661,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
             if not add_ability_to_damage:
                 mods = replace(mods, add_ability_to_damage=False)
-            mods = replace(mods, rescue_die=self._held_die(attacker.id),
+            mods = replace(mods, rescue_die=self._held_die(attacker.id), max_damage=max_damage,
                            flat_damage=(*mods.flat_damage, *(x for x in flat_damage if x[1])))
             if drawing:
                 mods = self._draw_mods(srd, attacker, mods)
@@ -698,6 +727,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                                    extra_parts=extra, rescue_die=self._held_die(c.id))
             if any(label == "Bardic Inspiration" for label, _ in result.parts):
                 del self.inspiration[c.id]
+            result = self._swagger(srd, c, result)
             return replace(result, notes=(*result.notes, *gift_notes)) if gift_notes else result
         record = srd.monster(c.monster_index)
         listed = {p["proficiency"]["index"]: p["value"] for p in record.get("proficiencies", [])}
@@ -745,7 +775,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             self.hide_totals[c.id] = result.total
             if not was_hidden:  # hiding again doesn't tell the other side where you are now
                 self._note_hidden(c.id)
-        return replace(result, notes=(tip,)) if tip else result
+        return replace(result, notes=(tip, *result.notes)) if tip else result
 
     def search(self, srd: Srd, hidden_id: str) -> CheckResult:
         """The Search action: a Wisdom (Perception) check against the hider's Stealth total. Disadvantage when
@@ -1002,7 +1032,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         """After damage: a last-stand Gift first, then concentration (a Constitution save, or it ends if the caster is
         down or Incapacitated)."""
         stand = self._gift_last_stand(self._get(target_id)) if report.dropped_to_zero else []
-        return stand + self._after_damage(target_id, report) + self._grapple_lapses()
+        return (stand + self._after_damage(target_id, report) + self._unbowed(self._get(target_id), report)
+                + self._grapple_lapses())
 
     def _after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         c = self._get(target_id)

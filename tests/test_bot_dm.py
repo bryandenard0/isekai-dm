@@ -526,3 +526,37 @@ def test_an_awakened_gift_is_posted_and_named_to_the_dm(srd, world):
     posts = _turn(_dm(srd, world, client))
     assert "🌀 Kaito's Gift awakens." in posts and "🌀 Mira's Gift awakens." not in posts
     assert gift(ch.gift_id).name in client.requests[1].messages[-1]["content"][0]["content"]
+
+
+# --- Swagger Streak in the story (Plan 11b) -------------------------------------------------------------------
+BLUFF = {"character": "Rocco", "kind": "check", "ability": "cha", "skill": None, "dc": 22, "reason": "bluff"}
+
+
+def _bluffs(srd, world, ch, *between, rounds=1):
+    """One DM turn that asks Rocco for `rounds` bluffs he fails by a little. Returns (posts, Rocco as stored)."""
+    world.save_character("g", "u9", world.character_of("g", "u1"))         # Kaito leaves, Rocco takes the seat
+    world.save_character("g", "u1", ch)
+    calls = [tool_result("", (f"c{i}", BLUFF), usage=WARM) for i in range(rounds)]
+    dm = _dm(srd, world, ScriptedClient([*between, *calls, text_result("So be it.", WARM)]))
+    dm.rng = type("Tens", (), {"randint": lambda self, a, b: b if b == 8 else 15})()
+    return "\n".join(_turn(dm)), world.character_of("g", "u1")
+
+
+def test_swagger_streak_is_paid_for_in_the_story(srd, world, rocco):
+    text, after = _bluffs(srd, world, rocco(2), rounds=3)
+    assert text.count("😎") == 2 and after.resources_spent == {"moxie": 2}     # and the third has none left
+
+
+def test_swagger_streak_can_be_switched_off(srd, world, rocco):
+    from isekai_dm.bot.profiles import change_profile
+    change_profile(world, "g", "Rocco", lambda p: p["reactions_off"].append("swagger-streak"))
+    text, after = _bluffs(srd, world, rocco(2))
+    assert "Swagger" not in text and after.resources_spent == {}
+
+
+def test_a_check_after_a_rest_sees_the_rest(srd, world, rocco):
+    from dataclasses import replace
+    tired = replace(rocco(2), resources_spent={"moxie": 2})
+    rest = tool_result("", ("r1", {"kind": "short"}, "rest"), usage=WARM)
+    text, after = _bluffs(srd, world, tired, rest)
+    assert "Swagger Streak" in text and after.resources_spent == {"moxie": 1}

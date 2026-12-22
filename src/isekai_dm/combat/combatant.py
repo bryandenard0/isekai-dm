@@ -150,6 +150,10 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
         return SaveResult(c.id, ability, dc, None, 0, False, True, ctx.reasons)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     total = d20.total + c.save_bonuses[ability] + d20_penalty(c) + bonus
+    if "street-grace" in c.effects:  # Street Blessing
+        grace = roll(DiceExpr(1, 4), rng).total
+        total += grace
+        bonus_from, bonus = (*bonus_from, "Street Blessing"), bonus + grace
     reasons = (*ctx.reasons, f"+{bonus} from {' and '.join(bonus_from)}") if bonus and bonus_from else ctx.reasons
     rescue = 0
     if total < dc and rescue_die:  # Bardic Inspiration after a failed save

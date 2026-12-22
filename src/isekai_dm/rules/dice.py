@@ -84,6 +84,14 @@ class RollResult:
     mode: RollMode = RollMode.NORMAL
 
 
+def best_roll(expr: str | DiceExpr, extra_dice: int = 0) -> RollResult:
+    """Every die at its highest, without rolling."""
+    e = parse(expr) if isinstance(expr, str) else expr
+    rolls = (e.sides,) * (e.count + extra_dice)
+    return RollResult(expr=e, rolls=rolls, kept=rolls, modifier=e.modifier, total=sum(rolls) + e.modifier, natural=None,
+                      mode=RollMode.NORMAL)
+
+
 def roll(expr: str | DiceExpr, rng: Rng, mode: RollMode = RollMode.NORMAL, extra_dice: int = 0) -> RollResult:
     e = parse(expr) if isinstance(expr, str) else expr
     single_d20 = e.count == 1 and e.sides == 20 and extra_dice == 0

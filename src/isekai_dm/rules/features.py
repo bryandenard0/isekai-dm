@@ -249,6 +249,7 @@ class ResourceRule:
     maximum: Callable[[dict, Character], int]  # (class_specific, character) -> max
     short_rest: str  # "one" | "all" | "none"
     all_from: int | None = None  # the level from which a Short Rest restores every use
+    subclass: str | None = None  # only this subclass has it
 
 
 def _cha_min_1(cs: dict, ch: Character) -> int:
@@ -275,6 +276,13 @@ RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
     ResourceRule("sorcerous-restoration", "Sorcerous Restoration", {"sorcerer": 5}, lambda cs, ch: 1, "none"),
     ResourceRule("wild-resurgence", "Wild Resurgence", {"druid": 5}, lambda cs, ch: 1, "none"),
     ResourceRule("faithful-steed", "Faithful Steed", {"paladin": 5}, lambda cs, ch: 1, "none"),
+    ResourceRule("moxie", "Moxie", {"pugilist": 2}, lambda cs, ch: cs.get("moxie", 0), "all"),
+    ResourceRule("bloodied-but-unbowed", "Bloodied But Unbowed", {"pugilist": 2}, lambda cs, ch: 1, "all"),
+    ResourceRule("swagger-streak", "Swagger Streak", {"pugilist": 2}, lambda cs, ch: 1, "all"),
+    ResourceRule("dig-deep", "Dig Deep", {"pugilist": 4}, lambda cs, ch: 1, "none"),
+    ResourceRule("street-blessing", "Street Blessing", {"pugilist": 3}, lambda cs, ch: 1, "all", subclass="street-saint"),
+    ResourceRule("healing-hands", "Healing Hands", {"pugilist": 3}, lambda cs, ch: 3 * ch.level, "none",
+                 subclass="street-saint"),
     ResourceRule("magical-cunning", "Magical Cunning", {"warlock": 2}, lambda cs, ch: 1, "none"),
 )}
 
@@ -318,7 +326,8 @@ def max_uses(srd: Srd, ch: Character) -> dict[str, int]:
     cs = class_specific(srd, ch)
     out = {}
     for rule in RESOURCES.values():
-        if ch.class_index in rule.classes and ch.level >= rule.classes[ch.class_index]:
+        if (ch.class_index in rule.classes and ch.level >= rule.classes[ch.class_index]
+                and rule.subclass in (None, ch.subclass)):
             out[rule.key] = rule.maximum(cs, ch)
     return out
 
@@ -386,3 +395,49 @@ def tactical_mind(srd: Srd, ch: Character, failed, rng) -> tuple:
     result = replace(failed, bonus=failed.bonus + bonus, total=total, success=total >= failed.dc,
                      parts=failed.parts + (("Tactical Mind", bonus),))
     return result, (spend(srd, ch, "second-wind") if result.success else ch)
+
+
+SWAGGER_ABILITIES = ("str", "dex", "con", "cha")
+SWAGGER = "Swagger Streak"
+
+
+def fist_die(srd: Srd, ch: Character) -> str:
+    """The Pugilist's fist die at this level."""
+    return f"1d{class_specific(srd, ch)['fist_die']}"
+
+
+def swagger_can_help(srd: Srd, ch: Character, result) -> bool:
+    """Whether Swagger Streak is there to use on this check, and a good roll would be enough."""
+    from isekai_dm.rules.dice import parse
+
+    left = uses_left(srd, ch)
+    return (has_feature(srd, ch, "pugilist-swagger-streak") and result.kind == "check" and not result.success
+            and result.ability in SWAGGER_ABILITIES and left["moxie"] > 0 and left["swagger-streak"] > 0
+            and result.dc - result.total <= parse(fist_die(srd, ch)).sides)
+
+
+def swagger_streak(srd: Srd, ch: Character, failed, rng) -> tuple:
+    """Pugilist's Swagger Streak: a Moxie Point adds the fist die to a failed Strength, Dexterity, Constitution or
+    Charisma check. If it still fails the point stays, but the feature is spent until a rest. Returns (new
+    CheckResult, character)."""
+    from isekai_dm.rules.dice import parse, roll
+
+    if not has_feature(srd, ch, "pugilist-swagger-streak"):
+        raise ActionError(f"{ch.name} doesn't have {SWAGGER}.")
+    if failed.kind != "check" or failed.success:
+        raise ActionError(f"{SWAGGER} only turns a failed ability check around.")
+    if failed.ability not in SWAGGER_ABILITIES:
+        raise ActionError(f"{SWAGGER} helps Strength, Dexterity, Constitution or Charisma checks.")
+    left = uses_left(srd, ch)
+    if left["swagger-streak"] < 1:
+        raise ActionError(f"{ch.name} has to rest before another {SWAGGER}.")
+    if left["moxie"] < 1:
+        raise ActionError(f"{ch.name} has no Moxie left.")
+    bonus = roll(parse(fist_die(srd, ch)), rng).total
+    total = failed.total + bonus
+    success = total >= failed.dc
+    note = (f"😎 {SWAGGER}: {ch.name} adds {bonus}" + (", and that does it. (1 Moxie Point)" if success else
+            ". Not enough: the Moxie Point stays, but no more swagger until a rest."))
+    result = replace(failed, bonus=failed.bonus + bonus, total=total, success=success,
+                     parts=(*failed.parts, (SWAGGER, bonus)), notes=(*failed.notes, note))
+    return result, spend(srd, ch, "moxie" if success else "swagger-streak")

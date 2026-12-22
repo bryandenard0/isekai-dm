@@ -59,6 +59,9 @@ def _primal_skill(srd: Srd, ch: Character, name: str) -> str:
     return skill
 
 
+RING_SKILLS = ("athletics", "acrobatics")
+
+
 def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_style: str | None = None,
              expertise=(), skill: str | None = None, hunters_prey: str | None = None,
              prepared: list[str] | None = None, cantrips: list[str] | None = None,
@@ -92,11 +95,17 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     elif subclass is not None:
         raise CreationError(f"A {class_name} chooses a subclass at level 3, not level {level}.")
 
+    wrestler = new.subclass == "squared-circle" and ch.subclass is None              # Ring Training
+    if wrestler:
+        pick = normalize(skill or "")
+        if pick not in RING_SKILLS:
+            raise CreationError("The Squared Circle trains Athletics or Acrobatics: pick one.")
+        new = train_or_double(new, pick)
     if "skill" in grants:
         if skill is None:
             raise CreationError(f"At level {level} a {class_name} picks one more skill (Primal Knowledge).")
         new = replace(new, skill_proficiencies=new.skill_proficiencies | {_primal_skill(srd, ch, skill)})
-    elif skill is not None:
+    elif skill is not None and not wrestler:
         raise CreationError(f"A level {level} {class_name} doesn't pick a new skill.")
 
     if "wild_forms" in grants:
@@ -120,6 +129,8 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
 
     if new.subclass == "school-of-silence" and ch.subclass is None:                  # Quiet Steps
         new = replace(new, skill_proficiencies=new.skill_proficiencies | {"stealth"})
+    if new.subclass == "piss-and-vinegar" and ch.subclass is None:                   # Bad Attitude
+        new = replace(new, skill_proficiencies=new.skill_proficiencies | {"intimidation"})
     if ch.class_index == "iaijutsu-practitioner" and level == QUICK_HANDS_LEVEL:
         new = train_or_double(new, "sleight-of-hand")
 

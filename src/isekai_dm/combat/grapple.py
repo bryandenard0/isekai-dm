@@ -165,6 +165,10 @@ class GrappleFeatures:
             self._grip_ready(srd, c, t, what)
 
     def _may_add(self: Encounter, srd: Srd, c: Combatant, then: tuple[str, ...], *, reaction: bool) -> bool:
+        if "pugilist-heavy-hitter" in c.features:
+            both = then[0] == "grapple" and then[1:] and then[1] != "grapple"
+            if len(then) == 1 or (len(then) == 2 and both and "squared-circle-bone-bender" in c.features):
+                return True
         if then != ("grapple",) or not has_feat(srd, c.character, "grappler") or reaction:
             return False
         self._once(c, "punch-and-grab", "Punch and Grab")
@@ -188,12 +192,14 @@ class GrappleFeatures:
         holder = max(holders, key=lambda h: self.grapple_dc(srd, h))
         ability, skill = _escape_skill(srd, c)
         dc = self.grapple_dc(srd, holder)
-        result = self._skill_check(srd, c, ability, skill, dc)
+        tight = self._bends_bones(srd, holder)
+        result = self._skill_check(srd, c, ability, skill, dc, disadvantage=tight is not None)
+        lead = [tight] if tight else []
         shown = f"{srd.skill(skill)['name']} {result.total} vs DC {dc}"
         if not result.success:
-            return result, [*result.notes, f"💪 {c.name} strains against {holder.name}'s grip: {shown}. Still held."]
+            return result, [*lead, *result.notes, f"💪 {c.name} strains against {holder.name}'s grip: {shown}. Still held."]
         self._release(holder)
-        return result, [*result.notes, f"💪 {c.name} breaks free of {holder.name}'s grip: {shown}."]
+        return result, [*lead, *result.notes, f"💪 {c.name} breaks free of {holder.name}'s grip: {shown}."]
 
     def let_go(self: Encounter) -> str:
         c = self.actor

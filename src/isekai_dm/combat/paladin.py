@@ -25,36 +25,46 @@ def creature_type(srd: Srd, c) -> str | None:
     return srd.monster(c.monster_index)["type"] if c.monster_index else None
 
 
+def healing_pool(c) -> tuple[str, str]:
+    """The pool this character heals from by touch: a Paladin's, or a Street Saint's."""
+    for feature, key, label in (("paladin-lay-on-hands", "lay-on-hands", "Lay on Hands"),
+                                ("street-saint-healing-hands", "healing-hands", "Healing Hands")):
+        if feature in c.features and c.character is not None:
+            return key, label
+    raise ActionError(f"{c.name} doesn't have Lay on Hands.")
+
+
 class PaladinFeatures:
     """Paladin actions, mixed into Encounter (through ClassFeatures)."""
 
     def lay_on_hands(self: Encounter, srd: Srd, target_id: str, amount: int, cure_poison: bool = False) -> str:
-        c = self._feature_user("paladin-lay-on-hands", "Lay on Hands")
+        c = self._get(self.current)
+        key, label = healing_pool(c)
         target = self._get(target_id)
-        pool = uses_left(srd, c.character).get("lay-on-hands", 0)
+        pool = uses_left(srd, c.character).get(key, 0)
         if amount < 0 or (amount == 0 and not cure_poison):
-            raise ActionError("Lay on Hands restores at least 1 HP (or cures Poisoned).")
+            raise ActionError(f"{label} restores at least 1 HP (or cures Poisoned).")
         if target.dead:
-            raise ActionError(f"{target.name} is dead; Lay on Hands can't help.")
-        self._require_within(c, target, 5, "Lay on Hands")
+            raise ActionError(f"{target.name} is dead; {label} can't help.")
+        self._require_within(c, target, 5, label)
         if cure_poison and "poisoned" not in target.conditions:
             raise ActionError(f"{target.name} isn't Poisoned.")
         cost_asked = amount + (LAY_ON_HANDS_CURE_COST if cure_poison else 0)
         if cost_asked > pool:
-            raise ActionError(f"{c.name} has only {pool} HP left in the Lay on Hands pool.")
+            raise ActionError(f"{c.name} has only {pool} HP left in the {label} pool.")
         healing = min(amount, target.max_hp - target.hp)
         if healing == 0 and not cure_poison:
             raise ActionError(f"{target.name} is already at full HP.")
         require_can_act(c)
         self.use("bonus_action")
-        c.character = spend(srd, c.character, "lay-on-hands", healing + (LAY_ON_HANDS_CURE_COST if cure_poison else 0))
+        c.character = spend(srd, c.character, key, healing + (LAY_ON_HANDS_CURE_COST if cure_poison else 0))
         parts = []
         if healing:
             parts.append(f"regains {heal(target, healing)} HP")
         if cure_poison:
             remove_condition(target, "poisoned")
             parts.append("is no longer Poisoned")
-        left = uses_left(srd, c.character)["lay-on-hands"]
+        left = uses_left(srd, c.character)[key]
         return f"🙏 {c.name} lays on hands: {target.name} {' and '.join(parts)}. ({left} left in the pool)"
 
     def smite(self: Encounter, srd: Srd, slot_level: int | None = None, free: bool = False) -> str:

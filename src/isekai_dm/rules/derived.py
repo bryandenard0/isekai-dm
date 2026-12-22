@@ -20,6 +20,12 @@ def blade_sheathed(srd: Srd, ch: Character) -> bool:
     return ch.class_index == "iaijutsu-practitioner" and not ch.shield and carries_iai_blade(srd, ch)
 
 
+def light_or_no_armor(srd: Srd, ch: Character) -> bool:
+    if ch.armor is None:
+        return True
+    return "light-armor" in {c["index"] for c in srd.equipment(ch.armor).get("equipment_categories", [])}
+
+
 def armor_class(srd: Srd, ch: Character) -> int:
     dex = modifier(ch.ability_scores["dex"])
     if ch.armor is None:
@@ -37,6 +43,8 @@ def armor_class(srd: Srd, ch: Character) -> int:
             ac = rule["base"] + (min(dex, cap) if cap is not None else dex)
         else:
             ac = rule["base"]
+    if ch.class_index == "pugilist" and not ch.shield and light_or_no_armor(srd, ch):       # Iron Chin
+        ac = max(ac, 12 + modifier(ch.ability_scores["con"]))
     if ch.shield:
         ac += srd.equipment("shield")["armor_class"]["base"]
     if ch.fighting_style == "defense" and ch.armor is not None:

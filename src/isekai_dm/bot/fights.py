@@ -391,7 +391,10 @@ def attack_names(fight: Fight, me: Combatant, before: list[dict]) -> list[str]:
             beast = next(f for f in me.character.wild_forms if srd.monster(f)["name"] == s["option"])
         elif s.get("name") == "leave-wild-shape":
             beast = None
-    return beast_attacks(srd, beast) if beast else [*me.character.weapons, "Unarmed Strike"]
+    if beast:
+        return beast_attacks(srd, beast)
+    grabs = ["Improvised Weapon"] if "pugilist-fisticuffs" in me.features else []
+    return [*me.character.weapons, "Unarmed Strike", *grabs]
 
 
 def castable(srd: Srd, ch) -> list[str]:
@@ -439,7 +442,8 @@ def ability_text(s: dict, names: dict[str, str]) -> str:
 def disengages(s: dict) -> bool:
     """Whether this step lets the fighter leave reach safely."""
     return (s["kind"] == "disengage" or s.get("name") == "patient-defense"
-            or (s.get("name"), s.get("option")) in (("cunning-action", "disengage"), ("step-of-the-wind", "focus")))
+            or (s.get("name"), s.get("option")) in (("cunning-action", "disengage"), ("step-of-the-wind", "focus"),
+                                                       ("stick-and-move", "disengage")))
 
 
 def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, parse, roll
+from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, best_roll, parse, roll
 from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
 from isekai_dm.srd import Srd, normalize
 
@@ -29,6 +29,8 @@ def _check_feature_parts(ch: Character, ability: str, skill_index: str | None) -
         parts.append(("Thaumaturge", max(1, modifier(ch.ability_scores["wis"]))))
     if ch.order == "magician" and ability == "int" and skill_index in MAGICIAN_SKILLS:
         parts.append(("Magician", max(1, modifier(ch.ability_scores["wis"]))))
+    if ch.subclass == "piss-and-vinegar" and skill_index == "intimidation":
+        parts.append(("Bad Attitude", max(1, modifier(ch.ability_scores["str"]))))
     return parts
 
 PROFICIENCY = "Proficiency"
@@ -168,10 +170,15 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   extra_damage: tuple[tuple[str, str, str | None], ...] = (),
                   flat_damage: tuple[tuple[str, int], ...] = (),
                   martial_arts: str | None = None, damage_type: str | None = None,
-                  rescue_die: str | None = None, attack_hook=None, weapon_die: str | None = None) -> AttackResult:
+                  rescue_die: str | None = None, attack_hook=None, weapon_die: str | None = None,
+                  max_damage: bool = False) -> AttackResult:
     """One weapon attack. `extra_damage` (label, dice, type or None for the weapon's type) and `flat_damage`
     (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit. `weapon_die` replaces the
-    weapon's own damage die if it's better (an Iai Blade, a Pugilist's fists)."""
+    weapon's own damage die if it's better (an Iai Blade, a Pugilist's fists). `max_damage`: every damage die shows its
+    highest number (a Haymaker), the doubled ones too."""
+    def cast(e: DiceExpr, extra_dice: int) -> RollResult:
+        return best_roll(e, extra_dice) if max_damage else roll(e, rng, extra_dice=extra_dice)
+
     ref = resolve_weapon(srd, weapon)
     record = srd.equipment(ref.rules_index)
     ability = _attack_ability(ch, record)
@@ -221,7 +228,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         else:
             base = parse(dice_text)
             expr = DiceExpr(base.count, base.sides, base.modifier + damage_mod)
-            rolls = [roll(expr, rng, extra_dice=base.count if critical else 0) for _ in range(2 if savage else 1)]
+            rolls = [cast(expr, base.count if critical else 0) for _ in range(2 if savage else 1)]
             if great_weapon:
                 rolls = [_great_weapon(r) for r in rolls]
             damage_roll = max(rolls, key=lambda r: r.total)
@@ -230,7 +237,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
             damage = max(0, damage_roll.total)
         for label, dice, kind in extra_damage:
             e = parse(dice)
-            extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, kind or damage_type))
+            extra.append((label, cast(e, e.count if critical else 0).total, kind or damage_type))
         extra.extend((label, n, damage_type) for label, n in flat_damage)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
                         damage_type, tuple(parts), tuple(extra), rescue, twice)
