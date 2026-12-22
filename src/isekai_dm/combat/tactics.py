@@ -5,6 +5,7 @@ from __future__ import annotations
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.board import Square, shortest_path, step_cost
 from isekai_dm.combat.movement import RANGE_RE, reach_of
+from isekai_dm.combat.reactions import attack_with_reactions
 from isekai_dm.combat.sight import can_see
 from isekai_dm.present.combat_explain import explain_attack_line, explain_damage
 from isekai_dm.srd import Srd
@@ -111,18 +112,18 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
     dist = board.distance_between(me.id, target.id)
     lines: list[str] = []
     if melee and dist <= reach:
-        return lines + attack_text(enc, enc.attack(srd, target.id, melee[0]))
+        return lines + attack_text(enc, attack_with_reactions(enc, srd, target.id, melee[0]))
     if ranged and dist <= ranged[0][2]:
-        return lines + attack_text(enc, enc.attack(srd, target.id, ranged[0][0]))
+        return lines + attack_text(enc, attack_with_reactions(enc, srd, target.id, ranged[0][0]))
     near = [sq for sq in _squares_near(board, board.positions[target.id], reach if melee else ranged[0][1])]
     lines += _approach(enc, srd, me, near)
     if not me.conscious:
         return lines
     target_alive = target.conscious and target.id in board.positions
     if melee and target_alive and _in_reach(enc, me, target, reach):
-        lines += attack_text(enc, enc.attack(srd, target.id, melee[0]))
+        lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, melee[0]))
     elif ranged and target_alive and board.distance_between(me.id, target.id) <= ranged[0][2]:
-        lines += attack_text(enc, enc.attack(srd, target.id, ranged[0][0]))
+        lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, ranged[0][0]))
     elif not lines:
         enc.dodge()
         lines.append(f"🛡️ {me.name} takes the Dodge action.")

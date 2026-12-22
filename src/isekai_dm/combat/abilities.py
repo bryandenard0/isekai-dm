@@ -267,6 +267,10 @@ _INVOKED = {"armor-of-shadows": ("Armor of Shadows", "Wrap yourself in shadow: A
             "fiendish-vigor": ("Fiendish Vigor", "Gain 12 Temporary HP.")}
 
 
+ABILITY_NAMES = {a.key: a.name for a in _CLASS} | {k: m.name for k, m in METAMAGIC.items()} | {
+    k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave"}
+
+
 def _gift_ability(ch: Character) -> Ability | None:
     if not ch.gift_id:
         return None
@@ -391,6 +395,45 @@ def check_timing(srd: Srd, ch: Character, steps: list[dict]) -> None:
         if want and not any(x["kind"] == want for x in steps[i + 1:]):
             what = "an attack" if want == "attack" else "a spell"
             raise ActionError(f"{a.name} changes {what}: put {what} after it in your plan.")
+
+
+def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict]) -> tuple[dict, list[dict], list[tuple[dict, str]]]:
+    """What the plan's changes do to this attack: (flags for Encounter.attack, the changes used, [(change, why not)])."""
+    flags, used, refused = {}, [], []
+    for s in changes:
+        try:
+            if s["name"] == "reckless-attack":
+                enc._check_reckless(me)
+                flags["reckless"] = True
+            elif s["name"] == "sacred-weapon":
+                ranged = enc._attack_shape(srd, me, weapon, None)[0]
+                enc._sacred_weapon_ready(srd, me, weapon, ranged=ranged, reaction=False)
+                flags["sacred_weapon"] = True
+            else:
+                continue
+        except ActionError as e:
+            refused.append((s, str(e)))
+        else:
+            used.append(s)
+    return flags, used, refused
+
+
+def metamagic_of(changes: list[dict], cast: dict) -> dict:
+    """The Metamagic options for one casting, from the changes before it."""
+    out = {}
+    for s in changes:
+        k = s["name"]
+        if k not in METAMAGIC:
+            continue
+        if k == "careful":
+            out[k] = [s["target"]]
+        elif k == "heightened":
+            out[k] = s.get("target") or cast.get("target")
+            if out[k] is None:
+                raise ActionError(f"Heightened Spell needs to know which foe. {WHO}")
+        else:
+            out[k] = s.get("option") or True
+    return out
 
 
 def run_ability(enc, srd: Srd, step: dict) -> list[str]:

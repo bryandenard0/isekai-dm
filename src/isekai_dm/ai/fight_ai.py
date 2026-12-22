@@ -86,8 +86,8 @@ FIGHT_STARTED = ("The fight has started; the board and initiative are posted. De
 
 
 # --- reading a player's plan ---------------------------------------------------------------------
-STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help")
-MAX_STEPS = 4
+STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help", "ability")
+MAX_STEPS = 6
 ACTION_MAX_TOKENS = 400
 _NULLABLE = {"type": ["string", "null"]}
 ACTION_SCHEMA = {

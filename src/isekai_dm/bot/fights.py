@@ -11,14 +11,29 @@ from dataclasses import dataclass, field, replace
 
 from isekai_dm.bot import BotError
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.abilities import (
+    NEXT_ATTACK,
+    NEXT_SPELL,
+    change_attack,
+    check_ability,
+    check_timing,
+    find_ability,
+    fold,
+    hide_lines,
+    metamagic_of,
+    run_ability,
+)
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.encounter import Encounter
+from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, enemy_turn
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
-from isekai_dm.srd import Srd
+from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
+from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
 
 FORMAT = 1
@@ -50,6 +65,10 @@ class Fight:
     plans: dict[str, list[dict]] = field(default_factory=dict)   # character name -> planned steps this round
     attacked: set[str] = field(default_factory=set)   # fighters who attacked or were attacked
     hurt: set[str] = field(default_factory=set)       # fighters who dealt or took damage
+    used: dict[str, list[str]] = field(default_factory=dict)     # fighter -> ability and reaction keys used
+    hinted: dict[str, list[str]] = field(default_factory=dict)   # fighter -> abilities suggested this fight
+    ready_at: float = 0.0    # after a command adds a step, the round waits until then for more steps
+    notes: list[str] = field(default_factory=list)               # what happened as initiative was rolled (not saved)
     kind: str = "tutorial"   # tutorial: characters fall and wake, monsters die; tournament: everyone is knocked out
 
     @property
@@ -65,7 +84,8 @@ class Fight:
                 "fighters": self.fighters, "reason": self.reason, "round": self.round,
                 "announced": self.announced, "deadline": self.deadline,
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
-                "hurt": sorted(self.hurt), "kind": self.kind}
+                "hurt": sorted(self.hurt), "kind": self.kind, "used": self.used, "hinted": self.hinted,
+                "ready_at": self.ready_at}
 
     @classmethod
     def from_doc(cls, doc: dict) -> Fight:
@@ -74,7 +94,8 @@ class Fight:
         enc = pickle.loads(base64.b64decode(doc["encounter"]))
         return cls(doc["party"], doc["thread"], enc, doc["fighters"], doc["reason"], doc["round"], doc["announced"],
                    doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
-                   doc.get("kind", "tutorial"))
+                   used=doc.get("used", {}), hinted=doc.get("hinted", {}), ready_at=doc.get("ready_at", 0.0),
+                   kind=doc.get("kind", "tutorial"))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -191,6 +212,9 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
                     nonlethal=kind == "tournament")
     fight = Fight(party_name, party.get("thread") or "", enc, fighters, str(spec.get("reason", "")),
                   deadline=now + ROUND_SECONDS, kind=kind)
+    off = {n: load_profile(store, server, n).get("reactions_off", []) for n in fighters.values()}
+    fight.notes = start_reactions(enc, srd, off)
+    _note_reactions(fight)
     save_fight(store, server, fight)
     return fight
 
@@ -217,7 +241,8 @@ def board_image(fight: Fight, viewer: str | None = None, *, glow: bool = True, o
 
 def opening_text(fight: Fight) -> str:
     """The fight's first post: the board comes with the round's prompt."""
-    return f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}"
+    return f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}" + "".join(
+        f"\n{n}" for n in fight.notes)
 
 
 def round_prompt(fight: Fight) -> str:
@@ -259,10 +284,12 @@ def fighter_of(fight: Fight, player: str) -> Combatant:
     return c
 
 
-def _target(fight: Fight, text: str | None, *, side: str | None = None) -> str:
+def _target(fight: Fight, text: str | None, *, side: str | None = None, me: Combatant | None = None) -> str:
     if not text:
         raise FightError("That needs a target.")
     want = text.strip().lower()
+    if me is not None and want in ("me", "myself", "self"):
+        return me.id
     for cid, c in fight.enc.combatants.items():
         if want in (cid.lower(), c.name.lower()) and c.id in fight.enc.board.positions:
             if side is not None and c.side != side:
@@ -282,7 +309,7 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
     """The steps as the engine will take them (targets as ids, squares checked). Raises FightError."""
     from isekai_dm.ai.fight_ai import MAX_STEPS, STEP_KINDS
     me = fighter_of(fight, player)
-    ch = me.character
+    ch, enc, srd = me.character, fight.enc, load_srd()
     if not raw:
         raise FightError(UNREADABLE)
     if len(raw) > MAX_STEPS:
@@ -305,8 +332,8 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
                 raise FightError(f"{me.name} has no {weapon}. Weapons: {', '.join(ch.weapons)}.")
             s["weapon"] = found
         elif kind == "cast":
-            spells = [*ch.cantrips, *ch.prepared_spells]
-            spell = next((x for x in spells if x.lower() == str(step.get("spell") or "").lower()), None)
+            spells = castable(srd, ch)
+            spell = next((x for x in spells if fold(x) == fold(step.get("spell") or "")), None)
             if spell is None:
                 raise FightError(f"{me.name} can't cast {step.get('spell')}."
                                  + (f" Spells: {', '.join(spells)}." if spells else ""))
@@ -317,10 +344,30 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
                 s["square"] = _square(fight, step.get("square"))
             if step.get("aim"):
                 s["aim"] = str(step["aim"])
+            slot = step.get("slot") or step.get("amount")
+            if slot is not None and srd.spell(spell)["level"]:
+                if not slots_left(srd, ch).get(slot):
+                    raise FightError(f"{me.name} has no level {slot} spell slots left.")
+                s["slot"] = slot
+        elif kind == "ability":
+            try:
+                s = check_ability(enc, srd, me, step, lambda t: _target(fight, t, me=me), out)
+            except ActionError as e:
+                raise FightError(str(e)) from e
         elif kind in ("search", "help"):
             s["target"] = _target(fight, step.get("target"))
         out.append(s)
+    try:
+        check_timing(srd, ch, out)
+    except ActionError as e:
+        raise FightError(str(e)) from e
     return out
+
+
+def castable(srd: Srd, ch) -> list[str]:
+    """The names of the spells this character can cast in a fight (Divine Smite is an ability, after a hit)."""
+    known = dict.fromkeys([*ch.cantrips, *ch.prepared_spells, *always_prepared(srd, ch)])
+    return [srd.spell(x)["name"] for x in known if x != "divine-smite"]
 
 
 def plan_text(fight: Fight, steps: list[dict]) -> str:
@@ -334,12 +381,26 @@ def plan_text(fight: Fight, steps: list[dict]) -> str:
             parts.append(f"attack {names[s['target']]} with the {s['weapon']}")
         elif k == "cast":
             at = names.get(s.get("target", ""), s.get("square") or s.get("aim") or "")
-            parts.append(f"cast {s['spell']}" + (f" at {at}" if at else ""))
+            parts.append(f"cast {s['spell']}" + (f" at {at}" if at else "")
+                         + (f" with a level {s['slot']} slot" if s.get("slot") else ""))
+        elif k == "ability":
+            parts.append(ability_text(s, names))
         elif k in ("search", "help"):
             parts.append(f"{k} {names[s['target']]}")
         else:
             parts.append(k)
     return ", then ".join(parts)
+
+
+def ability_text(s: dict, names: dict[str, str]) -> str:
+    extra = " ".join(str(s[k]) for k in ("option", "amount") if s.get(k))
+    return ability_name(s["name"]) + (f" ({extra})" if extra else "") + (f" on {names[s['target']]}" if s.get("target") else "")
+
+
+def disengages(s: dict) -> bool:
+    """Whether this step lets the fighter leave reach safely."""
+    return (s["kind"] == "disengage" or s.get("name") == "patient-defense"
+            or (s.get("name"), s.get("option")) in (("cunning-action", "disengage"), ("step-of-the-wind", "focus")))
 
 
 def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
@@ -348,7 +409,7 @@ def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
     me = fighter_of(fight, player)
     kinds = [s["kind"] for s in steps]
     move = next((i for i, k in enumerate(kinds) if k == "move"), None)
-    if move is None or "disengage" in kinds[:move]:
+    if move is None or any(disengages(s) for s in steps[:move]):
         return ""
     board = enc.board
     found = shortest_path(board, board.positions[me.id], board.square(steps[move]["square"]),
@@ -375,9 +436,24 @@ def set_plan(store, server: str, fight: Fight, player: str, steps: list[dict]) -
 def add_step(store, server: str, fight: Fight, player: str, step: dict) -> list[dict]:
     """A slash command adds one step to the player's plan this round."""
     name = fight.fighters[player]
-    steps = check_steps(fight, player, [*fight.plans.get(name, []), step])
+    plan = [*fight.plans.get(name, []), step]
+    if step["kind"] == "ability":
+        plan = _in_place(fighter_of(fight, player), plan)
+    steps = check_steps(fight, player, plan)
     set_plan(store, server, fight, player, steps)
     return steps
+
+
+def _in_place(me: Combatant, plan: list[dict]) -> list[dict]:
+    """An ability added last, moved in front of the attack or spell it changes when that is already planned."""
+    *plan, step = plan
+    try:
+        timing = find_ability(load_srd(), me.character, step.get("name") or "").timing
+    except ActionError:
+        return [*plan, step]                 # check_steps explains
+    kind = {NEXT_ATTACK: "attack", NEXT_SPELL: "cast"}.get(timing)
+    at = next((i for i in reversed(range(len(plan))) if plan[i]["kind"] == kind), len(plan))
+    return [*plan[:at], step, *plan[at:]]
 
 
 def plan_digest(steps: list[dict]) -> str:
@@ -446,8 +522,10 @@ class RoundResult:
     dying: list[str] = field(default_factory=list)   # graduates at 0 HP and rolling death saves
 
 
-def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
-    """One step through the engine. ActionError propagates with the engine's reason."""
+def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | None = None) -> list[str]:
+    """One step through the engine; its refusals propagate with the reason. `changes`: planned abilities that wait for
+    the next attack or spell; the ones used here are taken off it."""
+    changes = [] if changes is None else changes
     enc, names = fight.enc, fight.names
     k = s["kind"]
     if k == "move":
@@ -462,14 +540,23 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
                 fight.hurt.add(me.id)
         return lines
     if k == "attack":
-        a = enc.attack(srd, s["target"], s["weapon"], at=s.get("square"))
+        flags, used, refused = change_attack(enc, srd, me, s["weapon"], changes)
+        a = enc.attack(srd, s["target"], s["weapon"], at=s.get("square"), **flags)
+        _spent(fight, me, changes, used)
         fight.attacked.add(me.id)
         if a.damage and a.damage.taken:
             fight.hurt.add(me.id)
-        return attack_text(enc, a)
+        lines = [f"⛔ {me.name} can't use {ability_text(x, names)}: {why}" for x, why in refused]
+        for x, _ in refused:
+            changes.remove(x)
+        return lines + attack_text(enc, a)
     if k == "cast":
+        free = (fold(s["spell"]) == "huntersmark" and not s.get("slot")
+                and uses_left(srd, me.character).get("favored-enemy", 0) > 0)       # Favored Enemy pays first
+        meta = metamagic_of(changes, s)
         r = enc.cast(srd, s["spell"], targets=[s["target"]] if s.get("target") else None, at=s.get("square"),
-                     aim=s.get("aim"))
+                     aim=s.get("aim"), slot_level=s.get("slot"), free=free, metamagic=meta or None)
+        _spent(fight, me, changes, [x for x in changes if x["name"] in meta])
         if any(o.damage and o.damage.taken for o in r.outcomes):
             fight.hurt.add(me.id)
         if any(o.hit is not None for o in r.outcomes):
@@ -485,10 +572,22 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
         enc.dodge()
         return [f"🛡️ {me.name} takes the Dodge action."]
     if k == "hide":
-        r = enc.hide(srd)
-        verdict = (f"🫥 {me.name} hides (Stealth {r.total})." if r.success
-                   else f"{me.name} tries to hide (Stealth {r.total}) but makes too much noise.")
-        return [*r.notes, verdict]
+        return hide_lines(enc, me, enc.hide(srd))
+    if k == "ability":
+        a = find_ability(srd, me.character, s["name"])
+        if a.timing in (NEXT_ATTACK, NEXT_SPELL):
+            changes.append(s)
+            return []
+        foes = [c for c in enc.combatants.values() if c.side != me.side]
+        hp = sum(c.hp for c in foes)
+        lines = run_ability(enc, srd, s)
+        if not any(line.endswith("so nothing was spent.") for line in lines):
+            _spent(fight, me, [s], [s])
+        if any(line.startswith(f"⚔️ {me.name} attacks ") for line in lines):
+            fight.attacked.add(me.id)
+        if sum(c.hp for c in foes) < hp:
+            fight.hurt.add(me.id)
+        return lines
     if k == "search":
         r = enc.search(srd, s["target"])
         found = "and finds them" if r.success else "but finds no one"
@@ -502,15 +601,42 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict) -> list[str]:
     raise ActionError(f"{k} isn't an action.")
 
 
+def ability_name(key: str) -> str:
+    from isekai_dm.combat.abilities import ABILITY_NAMES
+    return ABILITY_NAMES.get(key, key)
+
+
+def _spent(fight: Fight, me: Combatant, changes: list[dict], used: list[dict]) -> None:
+    """Take the used changes off the list and remember what this fighter has tried."""
+    for s in used:
+        if s in changes:
+            changes.remove(s)
+        _tried(fight, me.id, s["name"])
+
+
+def _tried(fight: Fight, name: str, key: str) -> None:
+    mine = fight.used.setdefault(name, [])
+    if key not in mine:
+        mine.append(key)
+
+
+def _note_reactions(fight: Fight) -> None:
+    for name, key in getattr(fight.enc, "reacted", ()):
+        _tried(fight, name, key)
+    fight.enc.reacted = []
+
+
 def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
-    lines = []
+    lines: list[str] = []
+    changes: list[dict] = []
     for s in fight.plans.get(me.id, []):
         if not me.conscious:
             break
         try:
-            lines += _step(fight, srd, me, s)
-        except (ActionError, BoardError) as e:
-            lines.append(f"⛔ {me.name} can't {plan_text(fight, [s])}: {e}")
+            lines += _step(fight, srd, me, s, changes)
+        except (ActionError, BoardError, SpellError) as e:
+            use = "use " if s["kind"] == "ability" else ""
+            lines.append(f"⛔ {me.name} can't {use}{plan_text(fight, [s])}: {e}")
         lines += auto_opportunities(fight.enc, srd)
     return lines
 
@@ -541,6 +667,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
             fight.attacked.add(name)
         if enc.combatants[name].hp < hp[name] or enc.combatants[name].knocked_out:
             fight.hurt.add(name)
+    _note_reactions(fight)
     private = {p: n for p, n in fight.fighters.items() if n in enc.hide_totals}
     dying = [n for n in fight.fighters.values() if enc.dying(enc.combatants[n])]
     if enc.is_over() is not None and dying:
@@ -553,7 +680,6 @@ def _tender(fight: Fight) -> Combatant | None:
     Medicine bonus (ties go to the earlier fighter)."""
     from isekai_dm.combat.encounter import knows_spare_the_dying
     from isekai_dm.rules.derived import skill_bonus
-    from isekai_dm.srd import load_srd
     standing = [fight.enc.combatants[n] for n in fight.fighters.values() if fight.enc.combatants[n].conscious]
     if not standing:
         return None

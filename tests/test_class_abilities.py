@@ -194,7 +194,7 @@ def test_turn_undead_finds_them(srd, cleric3):
 def test_horde_breaker_out_of_reach_spends_nothing(srd, ranger3):
     ch = replace(ranger3, hunters_prey="horde-breaker", weapons=("shortsword",))
     layout = {**LAYOUT, "positions": {"goblin-1": "B4", "goblin-2": "H8"}}
-    enc, hero, _ = arena(srd, ch, layout=layout)
+    enc, _hero, _ = arena(srd, ch, layout=layout)
     enc.attack(srd, "goblin-1", "shortsword")
     before = _state(enc)
     with pytest.raises(ActionError):
