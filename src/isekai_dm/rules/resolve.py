@@ -168,9 +168,10 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   extra_damage: tuple[tuple[str, str, str | None], ...] = (),
                   flat_damage: tuple[tuple[str, int], ...] = (),
                   martial_arts: str | None = None, damage_type: str | None = None,
-                  rescue_die: str | None = None, attack_hook=None) -> AttackResult:
+                  rescue_die: str | None = None, attack_hook=None, weapon_die: str | None = None) -> AttackResult:
     """One weapon attack. `extra_damage` (label, dice, type or None for the weapon's type) and `flat_damage`
-    (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit."""
+    (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit. `weapon_die` replaces the
+    weapon's own damage die if it's better (an Iai Blade, a Pugilist's fists)."""
     ref = resolve_weapon(srd, weapon)
     record = srd.equipment(ref.rules_index)
     ability = _attack_ability(ch, record)
@@ -205,8 +206,9 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     if two_handed and record.get("two_handed_damage"):
         damage_info = record["two_handed_damage"]
     damage_type = damage_type or (ch.pact_damage if pact else None) or damage_info["damage_type"]["index"]
-    if martial_arts and _average(martial_arts) > _average(str(damage_info["damage_dice"])):
-        damage_info = {**damage_info, "damage_dice": martial_arts}
+    for die in (martial_arts, weapon_die):
+        if die and _average(die) > _average(str(damage_info["damage_dice"])):
+            damage_info = {**damage_info, "damage_dice": die}
     damage_mod = ability_mod if add_ability_to_damage else min(0, ability_mod)
     damage_roll = None
     twice = None

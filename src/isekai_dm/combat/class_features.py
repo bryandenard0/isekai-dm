@@ -13,6 +13,7 @@ from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.druid import DruidFeatures
 from isekai_dm.combat.grapple import GrappleFeatures
 from isekai_dm.combat.hp import apply_hit, heal
+from isekai_dm.combat.iaijutsu import IaijutsuFeatures, blade_die
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
 from isekai_dm.combat.movement import GeometryFeatures, MovementFeatures
 from isekai_dm.combat.paladin import PaladinFeatures
@@ -127,10 +128,11 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
                       savage=savage,
                       advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage),
                       sneak_dice=sneak_dice, ally_adjacent=ally_adjacent,
-                      martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
+                      martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type,
+                      weapon_die=blade_die(srd, attacker, record["index"]))
 
 
-class ClassFeatures(MovementFeatures, GeometryFeatures, GrappleFeatures, ReachFeatures, BardFeatures, ClericFeatures,
+class ClassFeatures(MovementFeatures, GeometryFeatures, GrappleFeatures, IaijutsuFeatures, ReachFeatures, BardFeatures, ClericFeatures,
                     DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, RogueFeatures, SorcererFeatures,
                     WarlockFeatures):
     """Per-class actions, mixed into Encounter."""
@@ -229,6 +231,8 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, GrappleFeatures, ReachFe
         c = self._get(self.current)
         if c.kind == "monster" and what in ("disengage", "hide") and _has_bonus_action(srd_for(c), c, "Nimble Escape"):
             return  # a goblin's Nimble Escape: Disengage or Hide as a Bonus Action
+        if what == "hide" and "school-of-silence-quiet-steps" in c.features:
+            return
         if "rogue-cunning-action" not in c.features:
             raise ActionError(f"{c.name} doesn't have Cunning Action, so this takes an Action.")
 

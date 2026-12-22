@@ -26,6 +26,7 @@ from isekai_dm.combat.conditions import (
 )
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
+from isekai_dm.combat.iaijutsu import FOCUS, doubled
 from isekai_dm.combat.lasting import EFFECT_WORDS, SLOW, SPIRITS, LastingSpellFeatures
 from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.sight import LightFeatures
@@ -170,6 +171,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         self.staggers: dict[str, str] = {}   # one that saved against it -> the Monk
         self._hit_weapon: dict[str, str | None] = {}  # this turn: attacker -> the weapon of their latest hit
         self._cunning: dict[str, str] = {}   # this turn: Rogue -> the Cunning Strike option chosen
+        self.focus: dict[str, bool] = {}     # Concentrated Blow: who -> its next turn is over at the next turn end
+        self._drew: dict[str, tuple[str | None, bool]] = {}  # this turn: who drew -> (target, hit)
         self._turn_attacks: dict[str, list[tuple[str, str | None, bool]]] = {}  # this turn: (target, weapon, hit)
         self.saps: dict[str, str] = {}                 # sapped creature -> who sapped it
         self.vexes: dict[tuple[str, str], bool] = {}   # (attacker, target) -> armed (expires at attacker's turn end)
@@ -185,7 +188,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
 
     def __setstate__(self, state: dict) -> None:
         """A fight saved by an older version lacks what was added since."""
-        for name in ("stuns", "staggers", "_hit_weapon", "_cunning"):
+        for name in ("stuns", "staggers", "_hit_weapon", "_cunning", "focus", "_drew"):
             state.setdefault(name, {})
         self.__dict__.update(state)
 
@@ -237,7 +240,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
     def _new_turn(self) -> None:
         """Forget what happened "this turn"."""
         for seen in (self._slot_spent, self._quickened, self._once_per_turn, self._turn_attacks, self._melee_hits,
-                     self._gift_hits, self._hit_weapon, self._cunning):
+                     self._gift_hits, self._hit_weapon, self._cunning, self._drew):
             seen.clear()
 
     def _until_next_turn(self, who: str) -> None:
@@ -315,6 +318,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         lingering = self._spirits_linger(self.current)
         self._new_turn()
         self.end_turn_notes = (lingering + self._repeat_saves(self.current) + self._expire_timed(self.current)
+                               + self._focus_fades(self.current)
                                + self._gift_turn_end(self.current) + self._grapple_lapses())
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
@@ -569,6 +573,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         if attacker.id in self.hide_totals:  # it was still an attack roll
             self._end_hiding(attacker.id)
         notes = [f"{attacker.name} attacks {sq}: nothing there."]
+        if attacker.character is not None and self._drawing(srd, attacker, weapon):
+            self._draw(attacker, None, False)
         tip = self.teach("guess")
         if tip:
             notes.append(tip)
@@ -591,7 +597,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                         add_ability_to_damage: bool = True, attack_action: bool = True,
                         damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = (),
                         advantage_from: tuple[str, ...] = (), cover_bonus: int = 0,
-                        board_notes: tuple[str, ...] = ()) -> CombatAttack:
+                        board_notes: tuple[str, ...] = (),
+                        flat_damage: tuple[tuple[str, int], ...] = ()) -> CombatAttack:
         """Roll one attack whose action cost is already paid, then run everything that follows it."""
         hp_before = target.hp
         disadvantage_from = (*disadvantage_from, *self._gift_attack_disadvantage(attacker))
@@ -615,6 +622,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         if cover_bonus:
             kwargs["cover_bonus"] = cover_bonus
         beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
+        drawing = attacker.character is not None and self._drawing(srd, attacker, weapon_or_action)
+        if drawing and attacker.focused_blow:
+            kwargs["damage_hook"] = doubled if damage_hook is None else _chain(doubled, damage_hook)
         if beast is not None:
             result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, **kwargs)
         elif attacker.kind == "character":
@@ -622,11 +632,17 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
             if not add_ability_to_damage:
                 mods = replace(mods, add_ability_to_damage=False)
-            mods = replace(mods, rescue_die=self._held_die(attacker.id))
+            mods = replace(mods, rescue_die=self._held_die(attacker.id),
+                           flat_damage=(*mods.flat_damage, *(x for x in flat_damage if x[1])))
+            if drawing:
+                mods = self._draw_mods(srd, attacker, mods)
             result = character_attack(srd, attacker, target, weapon_or_action, two_handed=two_handed, mods=mods,
                                       **kwargs)
         else:
             result = monster_attack(srd, attacker, target, weapon_or_action, **kwargs)
+        if drawing:
+            result = replace(result, notes=(self._draw_note(attacker, result), *result.notes))
+            self._draw(attacker, target.id, result.hit)
         if board_notes:
             result = replace(result, notes=(*board_notes, *result.notes))
         if result.rescue_used:
@@ -969,6 +985,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         conc = self.concentration.pop(caster_id, None)
         if conc is None:
             return []
+        if conc.spell == FOCUS:
+            self._lose_focus(self.combatants[caster_id])
         if conc.spell == "hunters-mark":
             self.marks.pop(caster_id, None)
         for target_id, cond in conc.effects:

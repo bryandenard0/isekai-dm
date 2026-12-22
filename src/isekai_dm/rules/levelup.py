@@ -26,6 +26,7 @@ PREPARES_ON_LEVEL_UP = ("paladin", "ranger")
 
 
 DRACONIC_HP_AT_3 = 3
+QUICK_HANDS_LEVEL = 5
 
 
 def hp_gain(srd: Srd, ch: Character) -> int:
@@ -117,6 +118,11 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
         bonus = DRACONIC_HP_AT_3 if ch.subclass is None else 1
         new = replace(new, max_hp=new.max_hp + bonus, current_hp=new.current_hp + bonus)
 
+    if new.subclass == "school-of-silence" and ch.subclass is None:                  # Quiet Steps
+        new = replace(new, skill_proficiencies=new.skill_proficiencies | {"stealth"})
+    if ch.class_index == "iaijutsu-practitioner" and level == QUICK_HANDS_LEVEL:
+        new = train_or_double(new, "sleight-of-hand")
+
     if "hunters_prey" in grants:
         key = normalize(hunters_prey or "")
         if key not in HUNTERS_PREY:
@@ -133,6 +139,13 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     new = _spell_growth(srd, ch, new, prepared=prepared, cantrips=cantrips, spellbook_add=spellbook_add,
                         savant=list(savant))
     return new
+
+
+def train_or_double(ch: Character, skill: str) -> Character:
+    """Proficiency in a skill, or Expertise for someone already proficient."""
+    if skill in ch.skill_proficiencies:
+        return replace(ch, expertise=ch.expertise | {skill})
+    return replace(ch, skill_proficiencies=ch.skill_proficiencies | {skill})
 
 
 def _lore_skills(srd: Srd, ch: Character, names: list[str]) -> Character:

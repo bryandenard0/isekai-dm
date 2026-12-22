@@ -43,6 +43,7 @@ class Ability:
     options: tuple[str, ...] = ()
     option_needed: bool = False
     amount: bool = False                     # takes a number
+    square: bool = False                     # its option is a board square; a target means the square past them
     uses: str | None = None                  # the resource it draws on
     free_too: bool = False                   # it also works with nothing left to spend
 
@@ -153,6 +154,10 @@ def _cunning(enc, srd, me, s):
     return f"🦶 {me.name} disengages as a Bonus Action."
 
 
+def _passing_cut(enc, srd, me, s):
+    return enc.passing_cut(srd, s.get("option") or enc.past(s["target"]))
+
+
 def _convert(enc, srd, me, s):
     level = s.get("amount") or next((n for n, left in slots_left(srd, me.character).items() if left), 1)
     return enc.convert_slot(srd, level)
@@ -255,6 +260,15 @@ _CLASS = (
             NEXT_ATTACK, options=CUNNING_STRIKES, option_needed=True),
     Ability("steady-aim", "Steady Aim", B, "Don't move this turn, and your next attack has Advantage.",
             lambda enc, srd, me, s: enc.steady_aim(), "rogue-steady-aim"),
+    Ability("sheathe", "Sheathe", B, "Put the blade back in its scabbard, so your next attack is a draw again.",
+            lambda enc, srd, me, s: enc.sheathe(srd), "iaijutsu-draw"),
+    Ability("concentrated-blow", "Concentrated Blow", "the whole turn",
+            "Sheathe and focus. Your next draw has Advantage and double damage.",
+            lambda enc, srd, me, s: enc.concentrated_blow(srd), "school-of-patience-concentrated-blow"),
+    Ability("passing-cut", "Passing Cut", F, "After a draw, dash 10 feet in a line and cut each other foe you pass.",
+            _passing_cut, "school-of-persistence-passing-cut", square=True),
+    Ability("quiet-steps", "Quiet Steps", B, "Hide without using your action.",
+            lambda enc, srd, me, s: hide_lines(enc, me, enc.hide(srd, bonus=True)), "school-of-silence-quiet-steps"),
     Ability("innate-sorcery", "Innate Sorcery", B, "For 1 minute your spells are harder to resist and hit better.",
             lambda enc, srd, me, s: enc.innate_sorcery(srd), "sorcerer-innate-sorcery", uses="innate-sorcery"),
     Ability("create-spell-slot", "Create Spell Slot", B, "Turn Sorcery Points into a spell slot (level 1: 2 points).",
@@ -391,7 +405,13 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         s["target"] = last
     elif a.target == "needed":
         raise ActionError(WHO)
-    if raw.get("option"):
+    if a.square:
+        where = raw.get("option") or raw.get("square")
+        if not where and "target" not in s:
+            raise ActionError(f"Where to? {a.name} needs a square, or the foe to dash past.")
+        if where:
+            s["option"] = str(where).upper()
+    elif raw.get("option"):
         s["option"] = _match_option(ch, a, raw["option"])
     elif a.option_needed:
         raise ActionError(f"Which one? {a.name}'s options: {', '.join(a.options)}.")
@@ -402,6 +422,8 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         s["amount"] = n
     if a.timing == ON_HIT and not any(x["kind"] == "attack" for x in before):
         raise ActionError(f"{a.name} needs a hit: add an attack first.")
+    if a.key == "passing-cut" and not any(x["kind"] == "attack" for x in before):
+        raise ActionError(f"{a.name} follows a draw: add the attack first.")
     left = ability_uses(srd, ch, a)
     going = a.key == "rage" and me.id in enc.rage_added
     refilled = any(REFILLS.get((x.get("name"), x.get("option"))) == a.uses for x in before if x["kind"] == "ability")

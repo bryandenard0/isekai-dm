@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 
 from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier, normalize_ability
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.derived import armor_class, initiative_bonus, save_bonus, speed
+from isekai_dm.rules.derived import armor_class, blade_sheathed, initiative_bonus, save_bonus, speed
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, roll
 from isekai_dm.rules.features import feature_indexes
 from isekai_dm.srd import Srd
@@ -47,6 +47,8 @@ class Combatant:
     weak_saves: frozenset[str] = frozenset()       # Gift drawback: Disadvantage on these save abilities
     weak_save_types: frozenset[str] = frozenset()  # Gift drawback: Disadvantage on saves against these damage types
     grappling: str | None = None    # the id of the creature this one is holding
+    sheathed: bool = False          # an Iai Blade in its scabbard, with a hand free to draw it
+    focused_blow: bool = False      # Concentrated Blow: the next draw has Advantage and double damage
 
     @property
     def conscious(self) -> bool:
@@ -76,6 +78,7 @@ def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: b
         exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
         features=feature_indexes(srd, ch), effects=set(gift.get("effects", ())),
         weak_saves=gift.get("weak_saves", frozenset()), weak_save_types=gift.get("weak_save_types", frozenset()),
+        sheathed=blade_sheathed(srd, ch),            # every fight starts with the blade in its scabbard
     )
 
 
