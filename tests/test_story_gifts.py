@@ -127,6 +127,7 @@ def test_a_fight_gift_and_an_always_on_one(store):
 
 def test_the_tool_is_offered_only_where_it_helps(store):
     _give(store, "u1", "Ember Veins")
+    _give(store, "u2", "Paper Double")
     _, _, client = _run(store, _use())
     assert "use_gift" not in [t["name"] for t in client.requests[0].tools]
 

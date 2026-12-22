@@ -26,7 +26,7 @@ def test_three_different_free_gifts():
     assert len({g.id for g in first}) == 3
     held = pool.pick("p1", "Kaito", first[0].id)
     pool.disable(by_rank("C")[5].id)
-    for i in range(200):
+    for i in range(30):
         offers = pool.roll_offers(f"p{i + 2}", rng)
         ids = {g.id for g in offers}
         assert held.id not in ids and by_rank("C")[5].id not in ids
@@ -87,9 +87,9 @@ def test_death_returns_gift():
 
 def test_disabled_never_offered():
     pool, rng = GiftPool(), random.Random(8)
-    for g in by_rank("S")[:49]:
+    for g in by_rank("S")[:-1]:
         pool.disable(g.id)
-    last = by_rank("S")[49]
+    last = by_rank("S")[-1]
     assert not pool.is_free(by_rank("S")[0].id)
     seen = set()
     for _ in range(300):

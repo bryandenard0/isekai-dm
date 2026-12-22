@@ -1,11 +1,11 @@
 """Ready-made level-1 characters, a stand-in for the reincarnation scene (Plan 7). Each takes a Gift from the server's
-pool: three offers rolled, the highest rank kept, the other two returned."""
+pool: three offers rolled, the highest rank kept (a fight Gift, on a tie), the other two returned."""
 from __future__ import annotations
 
 from dataclasses import replace
 
 from isekai_dm.bot import BotError
-from isekai_dm.gifts.model import Gift
+from isekai_dm.gifts.model import AnyGift, for_the_story
 from isekai_dm.gifts.parts import RANKS
 from isekai_dm.rules.character import Character, build_character
 from isekai_dm.rules.dice import Rng
@@ -62,7 +62,7 @@ def build_pregen(srd: Srd, key: str) -> Character:
     return ch
 
 
-def take_pregen(srd: Srd, store, server: str, player: str, name: str, rng: Rng) -> tuple[Character, tuple[Gift, ...]]:
+def take_pregen(srd: Srd, store, server: str, player: str, name: str, rng: Rng) -> tuple[Character, tuple[AnyGift, ...]]:
     """Give the player a ready-made character with a Gift from the server's pool, and save both."""
     current = store.character_of(server, player)
     if current is not None:
@@ -72,7 +72,7 @@ def take_pregen(srd: Srd, store, server: str, player: str, name: str, rng: Rng) 
         raise BotError(f"{ch.name} is already played by someone on this server. Choose another.")
     pool = store.load_pool(server)
     offers = pool.roll_offers(player, rng)
-    best = max(offers, key=lambda g: RANKS.index(g.rank))
+    best = max(offers, key=lambda g: (RANKS.index(g.rank), not for_the_story(g)))
     pool.pick(player, ch.name, best.id)
     ch = replace(ch, gift_id=best.id)
     from isekai_dm.bot.death import lost_a_graduate

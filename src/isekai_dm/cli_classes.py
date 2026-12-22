@@ -10,7 +10,7 @@ from isekai_dm.bot.store import SqliteStore
 from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to
 from isekai_dm.srd import load_srd
 
-CLASSES_SEED = 225
+CLASSES_SEED = 8
 FISTS = "Unarmed Strike"
 WEEK = 7 * 86_400
 

@@ -104,6 +104,18 @@ class UniqueGift:
 AnyGift = Gift | UniqueGift
 
 
+def for_the_story(g: AnyGift) -> bool:
+    """A unique Gift that works outside fights only."""
+    return isinstance(g, UniqueGift) and g.where == "story"
+
+
+def where_text(g: AnyGift) -> str | None:
+    """Where a unique Gift works, for the offer card. The old ones are all for fights."""
+    if not isinstance(g, UniqueGift):
+        return None
+    return "📖 In the story" if g.where == "story" else "⚔️ In a fight"
+
+
 def text_at(g: UniqueGift, level: int = 1) -> str:
     """What it does at this level, without its limit."""
     text = g.text.replace("{x}", str(g.number(level)))

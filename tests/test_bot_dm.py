@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -19,6 +20,7 @@ from isekai_dm.bot.parties import create_party, invite, join
 from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.sessions import active_session, here, start_session
 from isekai_dm.bot.store import SqliteStore
+from isekai_dm.gifts.library import find
 from isekai_dm.srd import load_srd
 
 NOW = datetime(2027, 1, 10, 20, tzinfo=UTC).timestamp()
@@ -37,6 +39,8 @@ def world(srd):
     take_pregen(srd, store, "g", "u1", "kaito", rng)
     take_pregen(srd, store, "g", "u2", "mira", rng)
     take_pregen(srd, store, "g", "u3", "goro", rng)
+    for p, name in (("u1", "Kindled Blade"), ("u2", "Paper Double"), ("u3", "Long Arm")):      # Gifts for fights
+        store.save_character("g", p, replace(store.character_of("g", p), gift_id=find(name).id))
     create_party(store, "g", "u1", "Lanterns")
     for p in ("u2", "u3"):
         invite(store, "g", "u1", p)

@@ -9,7 +9,7 @@ from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.generate import DATA_PATH, Library
 from isekai_dm.gifts.model import AnyGift, Gift, UniqueGift
 
-OFFERED = "old"                 # which library new offers come from: "old" | "unique"
+OFFERED = "unique"                 # which library new offers come from: "old" | "unique"
 
 
 @lru_cache(maxsize=1)
