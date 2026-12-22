@@ -204,3 +204,38 @@ def test_the_attacker_dropping_stops_it(fighter3):
     from isekai_dm.bot.fights import _fighter_turn
     enc.start_turn()
     assert len(swings("\n".join(_fighter_turn(f, SRD, me)))) == 1
+
+
+def _named(f, name):
+    return f.enc.combatants[next(i for i, n in f.names.items() if n == name)]
+
+
+def test_a_knocked_out_foe_is_left_alone(fighter3):
+    """A tournament match knocks out: 1 HP and Unconscious."""
+    for steps in ([attack()], [attack("Goblin Warrior 1"), attack("Goblin Warrior 1")]):
+        _, f, _ = fight_with(at5(fighter3), "B4", "B5")
+        f.enc.nonlethal = True
+        _named(f, "Goblin Warrior 1").hp = 1
+        first, second = swings(play(f, *steps, ac=1))
+        assert _named(f, "Goblin Warrior 1").knocked_out
+        assert "Goblin Warrior 1" in first and "Goblin Warrior 2" in second
+
+
+def test_stunning_strike_isnt_spent_on_a_knocked_out_foe(lin3):
+    _, f, me = fight_with(at5(lin3))
+    f.enc.nonlethal = True
+    _named(f, "Goblin Warrior 1").hp = 1
+    play(f, attack(weapon="Unarmed Strike"), ability("Stunning Strike"), ac=1)
+    assert _named(f, "Goblin Warrior 1").knocked_out and not me.character.resources_spent.get("focus")
+
+
+@pytest.mark.parametrize("how", ["hypnotized", "turned"])
+def test_the_second_swing_doesnt_wake_a_dazed_foe(fighter3, how):
+    _, f, me = fight_with(at5(fighter3), "B4", "B5")
+    _named(f, "Goblin Warrior 1").hp = 1
+    dazed = _named(f, "Goblin Warrior 2")
+    if how == "hypnotized":
+        dazed.effects.add("hypnotized")
+    else:
+        f.enc.turned[dazed.id] = me.id
+    assert len(swings(play(f, attack(), ac=1))) == 1

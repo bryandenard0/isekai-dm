@@ -206,3 +206,11 @@ def test_an_awakening_at_3_is_not_repeated_at_4():
 def test_the_suggested_mastery_is_named_as_the_player_knows_it():
     ch = replace(hero("Mira"), weapon_masteries=("greatsword", "longbow", "flail"))
     assert ch.weapons == ("Katana",) and suggested_choices(SRD, ch).kwargs["weapon_mastery"] == "Katana"
+
+
+def test_a_paladins_level_5_spell_is_a_useful_one(paladin3):
+    ch, _ = apply_level_up(SRD, paladin3)
+    before = set(ch.prepared_spells)
+    ch, _ = apply_level_up(SRD, ch)
+    new = set(ch.prepared_spells) - before
+    assert new and "gentle-repose" not in new and "aid" not in new

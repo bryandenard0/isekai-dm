@@ -29,6 +29,7 @@ from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
+from isekai_dm.combat.lasting import HYPNOTIZED
 from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
@@ -44,7 +45,7 @@ from isekai_dm.srd.spell_profiles import spell_profile
 FORMAT = 1
 ROUND_SECONDS = 120.0
 EXTEND_SECONDS = 120.0
-XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP per fighter, by the top level
+XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP for each fighter, by their own level
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
@@ -194,10 +195,9 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
         xp += m["xp"] * count
     if not enemies:
         raise FightError("A fight needs at least one enemy.")
-    budget = XP_PER_FIGHTER[level] * len(fighters)
-    if xp > budget:
-        raise FightError(f"Those enemies are worth {xp} XP; {len(fighters)} level-{level} fighter(s) can face "
-                         f"{budget} at most.")
+    budget = sum(XP_PER_FIGHTER[min(ch.level, max(XP_PER_FIGHTER))] for ch in characters.values())
+    if kind in ("tutorial", "adventure") and xp > budget:
+        raise FightError(f"Those enemies are worth {xp} XP; this party can face {budget} at most.")
     light = LIGHT.get(spec.get("light", "bright"))
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
@@ -734,14 +734,16 @@ def _waits_for_hit(srd: Srd, me: Combatant, s: dict) -> bool:
 def _landed(fight: Fight, me: Combatant) -> bool:
     """The latest attack hit, and its target is still up."""
     last = fight.enc._turn_attacks.get(me.id, [])[-1:]
-    return bool(last) and last[0][2] and fight.enc.combatants[last[0][0]].hp > 0
+    return bool(last) and last[0][2] and not fight.enc.combatants[last[0][0]].down
 
 
 def next_target(enc, srd: Srd, me: Combatant, weapon: str, last: str) -> str | None:
     """Whom an extra attack goes to: the same target while it's up, else the nearest foe the weapon can reach from
-    here (then the most hurt). None: no one."""
+    here (then the most hurt), leaving alone those a blow would wake or free. None: no one."""
     def reachable(c: Combatant) -> bool:
-        if c.side == me.side or c.hp <= 0 or c.dead or enc._hidden_from(me, c):
+        if c.side == me.side or c.down or enc._hidden_from(me, c):
+            return False
+        if c.id != last and (not c.conscious or HYPNOTIZED in c.effects or c.id in enc.turned):
             return False
         try:
             enc._geometry(srd, me, c, weapon, None)
@@ -771,7 +773,7 @@ def _extra_attacks(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list
 def _still_standing(fight: Fight, srd: Srd, me: Combatant, s: dict, before: list[dict]) -> dict | None:
     """A planned second attack on a foe this turn's first attack felled goes to the next one, or is let go."""
     enc = fight.enc
-    if (enc.turns[me.id].extra_attacks < 1 or enc.combatants[s["target"]].hp > 0
+    if (enc.turns[me.id].extra_attacks < 1 or not enc.combatants[s["target"]].down
             or not any(x["kind"] == "attack" and x["target"] == s["target"] for x in before)):
         return s
     target = next_target(enc, srd, me, s["weapon"], s["target"])

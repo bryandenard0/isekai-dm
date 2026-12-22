@@ -333,3 +333,11 @@ def test_discord_casts(cleric3, hana3, paladin3):
         assert slots(me)[3] == 1 and "no new slot" in text
     _, f, me = fight_with(replace(paladin3, level=5), "F4")
     assert "⛔" not in play(f, cast("Find Steed")) and slots(me)[2] == 2
+
+
+def test_only_the_first_ray_gains_from_a_resisted_stunning_strike(wizard3):
+    enc, _me, gobs = battle(replace(at5(wizard3), prepared_spells=("scorching-ray",)))
+    gobs[0].effects.add("staggered")
+    out = enc.cast(SRD, "scorching-ray", targets=[gobs[0].id])
+    reeling = [any("reeling" in r for r in o.notes) for o in out.outcomes]
+    assert reeling == [True, False, False] and "staggered" not in gobs[0].effects

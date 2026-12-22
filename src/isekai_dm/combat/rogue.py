@@ -54,7 +54,7 @@ class RogueFeatures:
         return replace(result, notes=(*result.notes, note))
 
     def _trip(self: Encounter, attacker: Combatant, target: Combatant) -> str:
-        if target.dead or target.hp == 0:
+        if target.down:
             return f"Trip: {target.name} is already down."
         ch = attacker.character
         dc = 8 + modifier(ch.ability_scores["dex"]) + proficiency_bonus(ch.level)

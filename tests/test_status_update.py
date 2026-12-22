@@ -67,3 +67,25 @@ def test_the_awakening_section():
     after, picks = apply_level_up(SRD, ch)
     text = status_update(SRD, ch, after, picks.reasons, awakening="🌀 Your Gift awakens: Ember Fang")
     assert "🌀 Your Gift awakens: Ember Fang" in text.split("\n")
+
+
+def test_armor_class_is_credited_to_the_ability_that_gave_it():
+    from dataclasses import replace
+
+    from isekai_dm.rules.levelup import level_up
+    ch = build_pregen(SRD, "kaito")
+    while ch.level < 3:
+        ch, _ = apply_level_up(SRD, ch)
+    ch = replace(ch, ability_scores={**ch.ability_scores, "dex": 17, "con": 15})
+    dex, con = [x for x in status_update(SRD, ch, level_up(SRD, ch, increase={"dex": 1, "con": 1})).split("\n")
+                if x.startswith("💪")]
+    assert "+1 Armor Class" in dex and "Armor Class" not in con
+
+
+def test_memorize_spell_says_it_isnt_in_discord_yet():
+    ch = build_pregen(SRD, "rin")
+    while ch.level < 5:
+        before = ch
+        ch, _ = apply_level_up(SRD, ch)
+    line = next(x for x in status_update(SRD, before, ch).split("\n") if "Memorize Spell" in x)
+    assert line.endswith("(Not in Discord yet.)")

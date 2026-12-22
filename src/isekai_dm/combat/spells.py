@@ -135,6 +135,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 rescue = rescue_roll(rescue_die, rng)
                 rescue_die = None
                 hit = d20.total + bonus + rescue >= ac
+            target.effects.discard("staggered")  # Stunning Strike, resisted: only the next attack roll
             critical = hit and (d20.natural == 20 or ctx.auto_crit)
             report = None
             reasons = ctx.reasons

@@ -52,6 +52,11 @@ class Combatant:
         return not self.dead and self.hp > 0 and "unconscious" not in self.conditions
 
     @property
+    def down(self) -> bool:
+        """Out of the fight: dead, at 0 HP, or knocked out (a nonlethal knockout leaves 1 HP)."""
+        return self.dead or self.hp <= 0 or self.knocked_out
+
+    @property
     def bloodied(self) -> bool:
         return self.hp <= self.max_hp // 2
 

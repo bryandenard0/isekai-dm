@@ -151,7 +151,7 @@ class MonkFeatures:
         if not is_monk_weapon(srd.equipment(weapon)):
             raise ActionError("Stunning Strike needs a hit with a Monk weapon or an Unarmed Strike.")
         target = self._get(hit[0])
-        if target.dead or target.hp == 0:
+        if target.down:
             raise ActionError(f"{target.name} is already down.")
         c = self._focus_user(srd, "Stunning Strike", 1)
         self._once_per_turn.add((c.id, "stunning-strike"))

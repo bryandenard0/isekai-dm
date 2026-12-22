@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
@@ -10,6 +11,8 @@ from isekai_dm.rules.features import feature_indexes
 from isekai_dm.rules.resolve import attack_ability
 from isekai_dm.rules.spellcasting import casting_ability
 from isekai_dm.srd import Srd, SrdLookupError
+
+NOT_YET = {"Memorize Spell"}         # real features the bot has no command for
 
 
 def _first_sentence(text: str) -> str:
@@ -27,7 +30,8 @@ def _features(srd: Srd, indexes) -> list[tuple[str, str]]:
             continue
         if record["name"].lower().endswith(("subclass", "ability score improvement")):    # "choose one" placeholders
             continue
-        out.append((record["name"], _first_sentence(record.get("description", ""))))
+        later = " (Not in Discord yet.)" if record["name"] in NOT_YET else ""
+        out.append((record["name"], _first_sentence(record.get("description", "")) + later))
     return out
 
 
@@ -48,8 +52,10 @@ def _raised(srd: Srd, before: Character, after: Character) -> list[str]:
             what.append(f"+{up} to your spells' attacks and save DC")
         if ability == "con":
             what.append(f"+{up * after.level} hit points, one for each level")
-        if armor_class(srd, after) > armor_class(srd, before) and ability in ("dex", "con", "wis"):
-            what.append(f"+{armor_class(srd, after) - armor_class(srd, before)} Armor Class")
+        alone = replace(before, ability_scores={**before.ability_scores, ability: score})
+        armor = armor_class(srd, alone) - armor_class(srd, before)
+        if armor > 0:
+            what.append(f"+{armor} Armor Class")
         effect = ", ".join(what or [f"+{up} to its checks and saves"]) if up else "one more point raises its bonus"
         lines.append(f"💪 {ABILITY_NAMES[ability]} {old} → {score}: {effect}.")
     return lines
