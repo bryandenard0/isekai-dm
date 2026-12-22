@@ -114,7 +114,7 @@ Every class ability and Gift the rules engine knows works in Discord fights, up 
 - **Your list:** **`/ability`** on its own shows, privately, each ability with its cost, uses left and one plain line. It works outside fights too.
 - **After a hit:** plan Divine Smite, Cleave or a Gift that waits for a hit after an attack. If the attack misses, nothing is spent.
 - **With an attack or a spell:** Reckless Attack, Sacred Weapon and Metamagic change the attack or spell that follows them. **`/cast slot:2`** casts a spell with a bigger slot.
-- **Reactions fire by themselves,** because the round doesn't stop to ask. At most one answers each attack, in this order: a Gift that reacts, Deflect Attacks, then Cutting Words (it keeps one Bardic Inspiration back). Uncanny Metabolism fires when a fight starts with no Focus left. **`/ability deflect attacks option:off`** switches one off, and `on` brings it back.
+- **Reactions fire by themselves,** because the round doesn't stop to ask. At most one answers each attack, in this order: a Gift that reacts, Deflect Attacks, then Cutting Words (it keeps one Bardic Inspiration back). Uncanny Metabolism fires when a fight starts with no Focus left. **`/ability name:Deflect Attacks option:off`** switches one off, and `on` brings it back.
 - **Time to finish typing:** when a slash command completes everyone's plans, the round waits 15 seconds for more steps.
 - **Learning by doing:** using an ability passes its lesson. Once a round the bot may privately suggest one you haven't tried; **`/tips off`** stops that.
 

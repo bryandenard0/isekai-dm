@@ -3,6 +3,7 @@ purpose: every move and roll goes through the same Encounter calls a player's tu
 from __future__ import annotations
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.board import Square, shortest_path, step_cost
 from isekai_dm.combat.movement import RANGE_RE, reach_of
 from isekai_dm.combat.reactions import attack_with_reactions
@@ -71,15 +72,24 @@ def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
     return lines + auto_opportunities(enc, srd)
 
 
+def beast_attacks(srd: Srd, beast: str) -> list[str]:
+    """The names of a Beast's attacks, for a Druid in Wild Shape."""
+    return [a["name"] for a in srd.monster(beast).get("actions", []) if "attack_bonus" in a]
+
+
 def auto_opportunities(enc, srd: Srd) -> list[str]:
-    """Characters offered an opportunity attack take it with their first weapon (choosing comes later)."""
+    """Characters offered an opportunity attack take it with their first weapon, or a Beast's attack in Wild Shape."""
     lines = []
     for reactor_id in list(enc.offers):
         reactor = enc.combatants[reactor_id]
-        if reactor.character is None or not reactor.character.weapons:
+        if reactor.character is None:
+            continue
+        form = enc.wild_forms.get(reactor_id)
+        weapons = beast_attacks(srd, form.beast) if form else reactor.character.weapons
+        if not weapons:
             continue
         try:
-            a = enc.take_opportunity(srd, reactor_id, reactor.character.weapons[0])
+            a = enc.take_opportunity(srd, reactor_id, weapons[0])
         except ActionError:
             continue
         lines.append(f"↩️ {reactor.name} takes an opportunity attack.")
@@ -96,6 +106,10 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
     me = enc.actor
     if not me.conscious:
         return []
+    try:
+        require_can_act(me)
+    except ActionError as e:             # turned, asleep or held: the turn is lost
+        return [f"💫 {e}"]
     board = enc.board
     foes = [c for c in enc.combatants.values()
             if c.side != me.side and c.conscious and c.id in board.positions and can_see(enc, srd, me.id, c.id)]

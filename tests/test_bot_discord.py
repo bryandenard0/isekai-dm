@@ -447,3 +447,21 @@ def test_the_void_channel_setting():
     assert Settings().void_home == "adventures"
     assert Settings.from_env({"ADVENTURES_CHANNEL": "quests"}).void_home == "quests"
     assert Settings.from_env({"VOID_CHANNEL": "white-void"}).void_home == "white-void"
+
+
+def test_closed_dms_and_a_failed_turn_dont_stop_the_rest(core, caplog):
+    from isekai_dm.bot.discord_app import tick_once
+    t9 = FakeChannel(9)
+
+    class Closed:
+        async def send(self, *a, **kw):
+            raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "closed")
+
+    def run(turn):
+        if turn == "bad":
+            raise RuntimeError("boom")
+        return [Reply("a hint", dm="1"), Reply("Round 2", channel="9")]
+    client = SimpleNamespace(core=SimpleNamespace(due=lambda ids: (["bad", "good"], []), run=run),
+                             get_channel=lambda cid: t9, get_user=lambda uid: Closed())
+    asyncio.run(tick_once(client, ["7"]))
+    assert t9.sent == ["Round 2"] and "boom" in caplog.text

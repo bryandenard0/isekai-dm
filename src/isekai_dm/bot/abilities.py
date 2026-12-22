@@ -23,9 +23,9 @@ def abilities_text(srd: Srd, ch: Character, off: list[str]) -> str:
         out += ["", "REACTIONS (they fire by themselves)"]
         for r in reactions:
             out += [f"{r.name} · {'off' if r.key in off else 'on'}", f"  {r.line}"]
-    out += ["", "In a fight, say it in your plan or use /ability <name>."]
+    out += ["", "In a fight, say it in your plan or use /ability name:<name>."]
     if reactions:
-        out.append("/ability <reaction> off or on switches a reaction.")
+        out.append("/ability name:<reaction> option:off (or on) switches a reaction.")
     return "\n".join(out)
 
 
@@ -35,8 +35,9 @@ def ability_lines(srd: Srd, ch: Character) -> list[str]:
             for a in abilities_for(srd, ch)]
 
 
-def switch_reaction(store, server: str, ch: Character, r: Reaction, option: str | None, fight) -> str:
-    """Turn a reaction on or off for good, and in the fight that is on. Without an option, say how it stands."""
+def switch_reaction(store, server: str, ch: Character, r: Reaction, option: str | None) -> str:
+    """Turn a reaction on or off for good; a fight reads the switches at the start of each round. Without an option,
+    say how it stands."""
     choice = (option or "").strip().lower()
     if choice not in ("", "on", "off"):
         raise BotError(f"{r.name} takes on or off.")
@@ -45,10 +46,6 @@ def switch_reaction(store, server: str, ch: Character, r: Reaction, option: str 
         p["reactions_off"] = [k for k in p["reactions_off"] if k != r.key] + ([r.key] if choice == "off" else [])
     off = (change_profile(store, server, ch.name, change) if choice
            else load_profile(store, server, ch.name))["reactions_off"]
-    if choice and fight is not None and fight.enc.auto_reactions is not None:
-        from isekai_dm.bot.fights import save_fight
-        fight.enc.auto_reactions[ch.name] = list(off)
-        save_fight(store, server, fight)
     if r.key in off:
-        return f"{r.name} is off. /ability {r.name} on brings it back."
-    return f"{r.name} is on: it fires by itself. /ability {r.name} off stops it."
+        return f"{r.name} is off. /ability name:{r.name} option:on brings it back."
+    return f"{r.name} is on: it fires by itself. /ability name:{r.name} option:off stops it."

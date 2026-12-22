@@ -329,8 +329,8 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
             return a
     r = find_reaction(srd, ch, text)
     if r is not None:
-        raise ActionError(f"{r.name} is a reaction: it fires by itself. /ability {r.name} off stops it, and on "
-                          "brings it back.")
+        raise ActionError(f"{r.name} is a reaction: it fires by itself. /ability name:{r.name} option:off "
+                          "stops it, and option:on brings it back.")
     if ch.gift_id and want in ("gift", fold(gift(ch.gift_id).name)):
         g = gift(ch.gift_id)
         raise ActionError(f"{g.name} fires by itself ({TRIGGERS[g.trigger].text[0].lower()}{TRIGGERS[g.trigger].text[1:]}).")
@@ -396,7 +396,13 @@ def check_timing(srd: Srd, ch: Character, steps: list[dict]) -> None:
         want = {NEXT_ATTACK: "attack", NEXT_SPELL: "cast"}.get(a.timing)
         if want and not any(x["kind"] == want for x in steps[i + 1:]):
             what = "an attack" if want == "attack" else "a spell"
-            raise ActionError(f"{a.name} changes {what}: put {what} after it in your plan.")
+            how = "/attack" if want == "attack" else "/cast"
+            raise ActionError(f"{a.name} changes {what}: add {'the attack' if want == 'attack' else 'the spell'} first "
+                              f"with {how}, or say both in one message.")
+    points = sum(METAMAGIC[s["name"]].cost for s in steps if s.get("name") in METAMAGIC)
+    left = uses_left(srd, ch).get("sorcery-points", 0)
+    if points > left and not any(s.get("name") == "convert-spell-slot" for s in steps):
+        raise ActionError(f"That Metamagic costs {points} Sorcery Points; {ch.name} has {left}.")
 
 
 def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict]) -> tuple[dict, list[dict], list[tuple[dict, str]]]:

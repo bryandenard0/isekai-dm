@@ -55,6 +55,7 @@ from isekai_dm.bot.fights import (
     UNREADABLE,
     FightError,
     add_step,
+    attack_names,
     board_image,
     board_text,
     castable,
@@ -835,7 +836,7 @@ class BotCore:
                       and not fight.enc._hidden_from(me, c)]
             request = action_request(model=self.settings.helper_model, name=me.name, text=turn.lines[0],
                                      square=fight.enc.position(me.id), board=board_text(fight, me.id),
-                                     weapons=list(ch.weapons), spells=castable(self.srd, ch), others=others,
+                                     weapons=attack_names(fight, me, []), spells=castable(self.srd, ch), others=others,
                                      abilities=ability_lines(self.srd, ch))
             result = self.dm.helper(turn.server, request, f"fight plan {turn.party}")
             if result is None:
@@ -858,6 +859,8 @@ class BotCore:
         fight = load_fight(self.store, server, party, self.clock())
         if fight is None:
             return []
+        fight.enc.auto_reactions = {n: list(load_profile(self.store, server, n)["reactions_off"])
+                                    for n in fight.fighters.values()}        # switches flipped since last round
         result = resolve_round(fight, self.srd)
         now = self.clock()
         lines = result.lines
@@ -1169,7 +1172,7 @@ class BotCore:
         try:
             reaction = find_reaction(self.srd, ch, name)
             if reaction is not None:
-                return [Reply(switch_reaction(self.store, server, ch, reaction, option, fight), ephemeral=True)]
+                return [Reply(switch_reaction(self.store, server, ch, reaction, option), ephemeral=True)]
             if fight is None:
                 return [Reply(f"{find_ability(self.srd, ch, name).name} is for fights. Nothing was spent.",
                               ephemeral=True)]

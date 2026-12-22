@@ -4,6 +4,7 @@ fight survives a restart."""
 from __future__ import annotations
 
 import base64
+import logging
 import pickle
 import random
 import re
@@ -27,7 +28,7 @@ from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.reactions import start_reactions
-from isekai_dm.combat.tactics import attack_text, auto_opportunities, enemy_turn
+from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
@@ -45,6 +46,9 @@ MAX_PER_MONSTER = 8
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
 FIGHT_WON = "🏁 The fight is over: the party wins."
 FIGHT_LOST = "🏁 The fight is over: the party falls."
+
+
+log = logging.getLogger("isekai_dm.bot")
 
 
 class FightError(BotError):
@@ -326,10 +330,11 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             s["target"] = _target(fight, step.get("target"))
             if step.get("square"):
                 s["square"] = _square(fight, step.get("square"))     # a guess at a hidden target
-            weapon = step.get("weapon") or ch.weapons[0]
-            found = next((w for w in ch.weapons if w.lower() == weapon.lower()), None)
+            weapons = attack_names(fight, me, out)
+            weapon = step.get("weapon") or weapons[0]
+            found = next((w for w in weapons if w.lower() == weapon.lower()), None)
             if found is None:
-                raise FightError(f"{me.name} has no {weapon}. Weapons: {', '.join(ch.weapons)}.")
+                raise FightError(f"{me.name} has no {weapon}. Weapons: {', '.join(weapons)}.")
             s["weapon"] = found
         elif kind == "cast":
             spells = castable(srd, ch)
@@ -345,7 +350,10 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             if step.get("aim"):
                 s["aim"] = str(step["aim"])
             slot = step.get("slot") or step.get("amount")
-            if slot is not None and srd.spell(spell)["level"]:
+            level = srd.spell(spell)["level"]
+            if slot is not None and level:
+                if slot < level:
+                    raise FightError(f"{spell} is a level {level} spell; it needs a slot of that level or higher.")
                 if not slots_left(srd, ch).get(slot):
                     raise FightError(f"{me.name} has no level {slot} spell slots left.")
                 s["slot"] = slot
@@ -362,6 +370,20 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
     except ActionError as e:
         raise FightError(str(e)) from e
     return out
+
+
+def attack_names(fight: Fight, me: Combatant, before: list[dict]) -> list[str]:
+    """What this fighter can attack with after the plan's earlier steps: a Beast's attacks in Wild Shape, else the
+    weapons carried and an Unarmed Strike."""
+    srd = load_srd()
+    form = fight.enc.wild_forms.get(me.id)
+    beast = form.beast if form else None
+    for s in before:
+        if s.get("name") == "wild-shape":
+            beast = next(f for f in me.character.wild_forms if srd.monster(f)["name"] == s["option"])
+        elif s.get("name") == "leave-wild-shape":
+            beast = None
+    return beast_attacks(srd, beast) if beast else [*me.character.weapons, "Unarmed Strike"]
 
 
 def castable(srd: Srd, ch) -> list[str]:
@@ -644,10 +666,30 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         try:
             lines += _step(fight, srd, me, s, changes)
         except (ActionError, BoardError, SpellError) as e:
-            use = "use " if s["kind"] == "ability" else ""
-            lines.append(f"⛔ {me.name} can't {use}{plan_text(fight, [s])}: {e}")
-        lines += auto_opportunities(fight.enc, srd)
+            lines.append(_refusal(fight, me, s, str(e)))
+        except (ValueError, LookupError):
+            log.exception("A step failed in %s's fight: %s", fight.party, s)
+            lines.append(_refusal(fight, me, s, "something went wrong."))
+        try:
+            lines += auto_opportunities(fight.enc, srd)
+        except (ValueError, LookupError):
+            log.exception("An opportunity attack failed in %s's fight", fight.party)
     return lines
+
+
+def _refusal(fight: Fight, me: Combatant, s: dict, why: str) -> str:
+    use = "use " if s["kind"] == "ability" else ""
+    return f"⛔ {me.name} can't {use}{plan_text(fight, [s])}: {why}"
+
+
+def _enemy_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
+    """An enemy's turn. An engine error costs it the turn, never the round: a round that can't finish would be
+    replayed, and fail, forever."""
+    try:
+        return enemy_turn(fight.enc, srd)
+    except (ValueError, LookupError):
+        log.exception("An enemy's turn failed in %s's fight", fight.party)
+        return [f"{me.name} hesitates."]
 
 
 def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
@@ -664,7 +706,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
                 lines += _death_lines(me, n) if n.startswith(f"{me.name} makes a death saving throw:") else [n]
         dead |= {me.name} if me.dead else set()
         if me.conscious:
-            lines += enemy_turn(enc, srd) if me.side == "enemy" else _fighter_turn(fight, srd, me)
+            lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me)
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
         for n in fight.fighters.values():                  # killed outright, or by a hit while dying

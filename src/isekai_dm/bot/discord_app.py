@@ -147,7 +147,10 @@ async def tick_once(client, server_ids: list[str]) -> None:
     turns, notices = client.core.due(server_ids)
     await post_replies(client, notices)
     for turn in turns:
-        await post_replies(client, await asyncio.to_thread(client.core.run, turn))
+        try:
+            await post_replies(client, await asyncio.to_thread(client.core.run, turn))
+        except Exception:  # one party's trouble must not drop the other parties' turns
+            log.exception("A turn failed for %s", getattr(turn, "party", turn))
 
 
 def admin_channel(guild, settings: Settings):
@@ -170,11 +173,15 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
 
 
 async def send_dm(client, player: str, reply: Reply | str) -> None:
-    user = client.get_user(int(player)) or await client.fetch_user(int(player))
-    if isinstance(reply, str):
-        await user.send(reply)
-    else:
-        await user.send(reply.text or None, **attach(reply))
+    """A direct message. A player who doesn't take them (DMs closed) misses it; nothing else is held up."""
+    try:
+        user = client.get_user(int(player)) or await client.fetch_user(int(player))
+        if isinstance(reply, str):
+            await user.send(reply)
+        else:
+            await user.send(reply.text or None, **attach(reply))
+    except discord.HTTPException as e:
+        log.warning("Couldn't send a direct message: %s", e)
 
 
 async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> None:

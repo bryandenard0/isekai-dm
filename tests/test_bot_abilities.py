@@ -248,7 +248,6 @@ def test_reactions_switch_off_and_on(lin3):
     core, _, _ = core_with(lin3)
     [r] = core.command("g", "u1", "ability", name="deflect attacks", option="off")
     assert r.ephemeral and "Deflect Attacks is off" in r.text
-    assert now_fight(core).enc.auto_reactions["Lin"] == ["deflect-attacks"]
     assert "Deflect Attacks · off" in core.command("g", "u1", "ability")[0].text
     core.store.delete_fight("g", "Lanterns")
     core.command("g", "u1", "ability", name="deflect attacks", option="on")
@@ -403,3 +402,108 @@ def test_teachable_features(srd, barbarian3):
     got = {x.key: x.teachable for x in lessons_for(srd, barbarian3)}
     assert got["feature:barbarian-rage"] and got["feature:barbarian-reckless-attack"]
     assert not got["feature:barbarian-danger-sense"]
+
+
+# --- Final review ------------------------------------------------------------------------------------------
+def test_a_turned_enemy_loses_its_turn_and_the_round_goes_on(cleric3):
+    held = False
+    for seed in range(8):
+        _, f, _ = fight_with(cleric3, "C4", monster="Skeleton", seed=seed)
+        text = play(f, ability("turn undead"))
+        play(f, {"kind": "dodge"})
+        held = held or "Skeleton 1 is Incapacitated and can't take actions." in text
+    assert held
+
+
+def test_an_engine_error_in_one_turn_doesnt_stop_the_round(fighter1, monkeypatch, caplog):
+    from isekai_dm.bot import fights
+
+    def broken(enc, srd):
+        raise KeyError("oops")
+    monkeypatch.setattr(fights, "enemy_turn", broken)
+    _, f, _ = fight_with(fighter1)
+    assert "Goblin Warrior 1 hesitates." in play(f, {"kind": "dodge"}) and "oops" in caplog.text
+    monkeypatch.undo()
+
+    def lost(*a, **kw):
+        raise IndexError("list index out of range")
+    monkeypatch.setattr(fights, "_step", lost)
+    _, f, _ = fight_with(fighter1)
+    text = play(f, {"kind": "dodge"})
+    assert "⛔ Mira can't dodge: something went wrong." in text
+
+
+def test_a_shifted_druid_fights_with_the_beasts_attacks(hana2):
+    bare = replace(hana2, weapons=())
+    _, f, _ = fight_with(bare)
+    steps = check_steps(f, "u1", [ability("wild-shape", option="Wolf"), attack(weapon="bite")])
+    assert steps[1]["weapon"] == "Bite"
+    text = play(f, ability("wild-shape", option="Wolf"), attack())
+    assert "Hana attacks Goblin Warrior 1 with Bite" in text
+    f.round = f.enc.round
+    first_turn = play(f, attack())
+    assert "with Bite" in first_turn
+    with pytest.raises(FightError, match=r"no Katana\. Weapons: Bite"):
+        check_steps(f, "u1", [attack(weapon="Katana")])
+
+
+def test_a_shifted_druid_makes_opportunity_attacks_with_the_beast(hana2):
+    from isekai_dm.combat.tactics import auto_opportunities
+    _, f, _ = fight_with(replace(hana2, weapons=("quarterstaff",)))
+    f.enc.start_turn()
+    f.enc.wild_shape(SRD, "Wolf")
+    f.enc.end_turn()
+    f.enc.start_turn()
+    f.enc.move(SRD, "H4", confirm=True)
+    assert "with Bite" in "\n".join(auto_opportunities(f.enc, SRD))
+
+
+def test_no_weapon_means_an_unarmed_strike(wizard3):
+    _, f, _ = fight_with(replace(wizard3, weapons=()))
+    assert "with Unarmed Strike" in play(f, attack())
+
+
+def test_a_switch_during_the_round_holds(lin3):
+    core, _, _ = core_with(lin3)
+    narrate = core.dm.narrate_round
+
+    def meanwhile(*a, **kw):
+        core.command("g", "u1", "ability", name="deflect attacks", option="off")
+        return narrate(*a, **kw)
+    core.dm.narrate_round = meanwhile
+    play_round(core)
+    core.dm.narrate_round = narrate
+    play_round(core)
+    assert now_fight(core).enc.auto_reactions["Lin"] == ["deflect-attacks"]
+
+
+def test_a_fight_saved_by_the_old_bot_takes_a_switch(lin3):
+    core, _, _ = core_with(lin3)
+    f = now_fight(core)
+    del f.enc.auto_reactions, f.enc.reacted
+    core.store.save_fight("g", "Lanterns", f.to_doc())
+    [r] = core.command("g", "u1", "ability", name="deflect attacks", option="off")
+    assert "is off" in r.text
+    play_round(core)
+    assert now_fight(core).enc.auto_reactions["Lin"] == ["deflect-attacks"]
+
+
+def test_plans_that_cant_work_are_refused_at_once(ren2, wizard3):
+    from isekai_dm.rules.features import spend
+    _, f, _ = fight_with(spend(SRD, ren2, "sorcery-points", 1), "D4")
+    bolt = {"kind": "cast", "spell": "Fire Bolt", "target": "Goblin Warrior 1"}
+    with pytest.raises(FightError, match="costs 2 Sorcery Points; Ren has 1"):
+        check_steps(f, "u1", [ability("quickened"), bolt])
+    check_steps(f, "u1", [ability("convert-spell-slot"), ability("quickened"), bolt])
+    ch = replace(wizard3, prepared_spells=(*wizard3.prepared_spells, "scorching-ray"))
+    _, f, _ = fight_with(ch, "D4")
+    with pytest.raises(FightError, match="Scorching Ray is a level 2 spell"):
+        check_steps(f, "u1", [{"kind": "cast", "spell": "Scorching Ray", "target": "Goblin Warrior 1", "slot": 1}])
+
+
+def test_the_advice_works_in_discord(ren2, lin3):
+    core, _, _ = core_with(ren2)
+    assert "add the spell first with /cast" in core.command("g", "u1", "ability", name="quickened")[0].text
+    core, _, _ = core_with(lin3)
+    assert "/ability name:Deflect Attacks option:off" in core.command(
+        "g", "u1", "ability", name="deflect attacks")[0].text
