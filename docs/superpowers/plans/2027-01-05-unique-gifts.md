@@ -132,7 +132,7 @@ All but Quirk are the prices Gifts have now. A and S Gifts keep their quest, whi
 | **Seed Pocket** | Grow a vine that climbs 20 ft and holds one person at a time. | 1 / Long Rest | +1 use | Next check |
 | **Feather Bones** | A fall of up to 60 ft doesn't hurt you. | 1 / Long Rest | +1 use | Next check |
 | **Stone's Opinion** | Ask a wall how many passed today, and which way they went. | 1 / Long Rest | +1 use | Next check |
-| **Kind Word** | After a failed Persuasion check with a minor character, try once more. | 1 / Long Rest | +1 use | Next check |
+| **Kind Word** | After a failed Persuasion check with a minor character, try once more. | 1 / Long Rest | +1 use | Quirk: Intimidation |
 
 ### B rank: a useful trick (36)
 

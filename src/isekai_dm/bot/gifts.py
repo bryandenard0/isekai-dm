@@ -53,9 +53,24 @@ def _feed(store, server: str, session: dict, amount: int) -> str:
     return f" {', '.join(names)}: {amount} Temporary HP."
 
 
+def _owed(session: dict, name: str) -> bool:
+    return name in session.get("gifts_owed", [])
+
+
+def told(store, server: str, party_name: str) -> None:
+    """The DM narrated: every use so far has been told, so none is owed any more."""
+    if (store.load_session(server, party_name) or {}).get("gifts_owed"):
+        store.update_session(server, party_name, lambda s: s.pop("gifts_owed", None))
+
+
+def _at_the_fire(session: dict) -> int:
+    return (session.get("rests") or {}).get("short", 0)
+
+
 def story_use(store, server: str, party_name: str, call: dict, *, batch: list[str], used: set[str], rng) -> StoryUse:
     """One use_gift call. `batch`: the new messages, one `Name: text` each, so the DM can't spend a Gift for someone who
-    didn't write. `used`: who already used theirs this turn; it is added to."""
+    didn't write. `used`: who already used theirs this turn; it is added to. A use is owed until the DM narrates: if the
+    model fails in between, asking again costs nothing."""
     missing = [k for k in GIFT_TOOL["input_schema"]["required"] if k not in call]
     if missing:
         return _refuse(f"The request is missing {', '.join(missing)}.")
@@ -80,13 +95,21 @@ def story_use(store, server: str, party_name: str, call: dict, *, batch: list[st
         return _refuse(f"{ch.name} already used their Gift this turn.")
     if call["refused"]:
         return StoryUse(REFUSED)
+    works = used_result(ch.name, text_at(g, ch.level))
+    if _owed(session, ch.name):
+        used.add(ch.name)
+        return StoryUse(works)
     if not gift_uses_left(ch):
         return _refuse(f"{g.name} has no uses left until a {gift_recharge(ch)}.")
+    if g.trick == "iron-supper" and _at_the_fire(session) <= session.get("suppers_at", 0):
+        return _refuse(f"{g.name} is cooked on a Short Rest: call rest with kind short first, then use_gift again.")
     new, price = price_outside(spend_gift_use(ch), rng)
     store.save_character(server, player, new)
     used.add(ch.name)
+    store.update_session(server, party_name, lambda s: s.setdefault("gifts_owed", []).append(ch.name))
     line = f"🌀 {ch.name} uses {g.name} ({_left(new)})."
     if g.trick == "iron-supper":
         amount = sum(rng.randint(1, 6) for _ in range(g.number(ch.level))) + proficiency_bonus(ch.level)
+        store.update_session(server, party_name, lambda s: s.update(suppers_at=_at_the_fire(s)))
         line += _feed(store, server, session, amount)
-    return StoryUse(used_result(ch.name, text_at(g, ch.level)), line=line + (f" Drawback: {price}" if price else ""))
+    return StoryUse(works, line=line + (f" Drawback: {price}" if price else ""))

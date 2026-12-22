@@ -46,12 +46,12 @@ def test_healing_is_the_smallest_group():
 def test_every_gift_has_a_price_of_its_rank():
     for g in ALL:
         if g.price == "quirk":
-            assert g.rank == "C" and g.per == "always", g
+            assert g.rank == "C", g
         else:
             assert DRAWBACKS[g.price].rank == g.rank, g
         assert "{" not in drawback_text(g) and "None" not in drawback_text(g), g
         assert bool(g.quest) == (g.rank in "AS"), g
-        assert (g.per == "always" and g.rank == "C") == (g.price == "quirk"), g
+        assert (g.rank == "C" and (g.per == "always" or g.name == "Kind Word")) == (g.price == "quirk"), g
 
 
 def test_story_prices_make_sense_outside_a_fight():

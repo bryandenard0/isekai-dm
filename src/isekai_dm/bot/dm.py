@@ -26,14 +26,15 @@ from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.fights import FightError, opening_text, start_fight
-from isekai_dm.bot.gifts import gift_note, story_gift, story_use
+from isekai_dm.bot.fights import FightError, load_fight, opening_text, save_fight, start_fight
+from isekai_dm.bot.gifts import gift_note, story_gift, story_use, told
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
+from isekai_dm.gifts.use import NEXT_CHECK
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
@@ -144,6 +145,7 @@ class DM:
             text = trim_to_sentence(result.text) if result.stop_reason == "max_tokens" else result.text
             if text:
                 posts += self._post(server, party_name, ["dm"], [text])
+                told(self.store, server, party_name)
             if not calls or rounds > MAX_TOOL_ROUNDS:
                 return posts
             rounds += 1
@@ -192,7 +194,7 @@ class DM:
                 roll_party = self._as_stored(server, roll_party)
                 outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng,
                                         quiet=self._no_swagger(server, party_name, roll_party))
-                self._keep_spent(server, roll_party, outcome)
+                self._keep_spent(server, party_name, roll_party, outcome)
                 if outcome.line:
                     posts += self._post(server, party_name, ["roll"], [outcome.line])
                 if outcome.check is not None:
@@ -233,11 +235,17 @@ class DM:
             return f"The engine refused that layout: {e} Fix it and call start_fight again.", True
         return opening_text(fight), False
 
-    def _keep_spent(self, server: str, roll_party: dict, outcome) -> None:
-        """Save what a check spent (Swagger Streak)."""
+    def _keep_spent(self, server: str, party_name: str, roll_party: dict, outcome) -> None:
+        """Save what a check spent (Swagger Streak, a Gift's price). A fight that is on holds its own copy."""
         ch = outcome.character
-        if ch is not None and ch != roll_party[ch.name.lower()][0]:
-            self.store.save_character(server, self.store.character_named(server, ch.name)[0], ch)
+        if ch is None or ch == roll_party[ch.name.lower()][0]:
+            return
+        self.store.save_character(server, self.store.character_named(server, ch.name)[0], ch)
+        if roll_party[ch.name.lower()][0].gift_unsteady and not ch.gift_unsteady:
+            fight = load_fight(self.store, server, party_name)
+            if fight is not None and ch.name in fight.enc.combatants:
+                fight.enc.combatants[ch.name].effects.discard(NEXT_CHECK)
+                save_fight(self.store, server, fight)
 
     def _as_stored(self, server: str, roll_party: dict) -> dict:
         """The party as it is now: a rest, a level or an earlier check in this same turn may have changed it."""
