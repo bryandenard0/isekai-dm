@@ -193,7 +193,7 @@ All but Quirk are the prices Gifts have now. A and S Gifts keep their quest, whi
 | **Spare Moment** | Take one more Bonus Action this turn. | 2 / Long Rest | +1 use | Blood price |
 | **Answering Steel** | Bonus Action: until your next turn, each foe that misses you in melee takes your weapon's damage, once. | 1 / Long Rest | +1 use | Exhaustion |
 | **Mirror Wound** | Reaction: a Critical Hit on you becomes an ordinary hit, and its extra dice hurt the attacker. | 1 / Long Rest | +1 use | Blood price |
-| **Blade Orchard** | Bonus Action: for a minute, a floating blade strikes a foe within 30 ft each turn, for 1d4 force damage. | 1 / Long Rest | +1 die | Exhaustion |
+| **Blade Orchard** | Bonus Action: for 3 rounds, a floating blade strikes a foe within 30 ft each turn, for 1d4 force damage. | 1 / Long Rest | +1 die | Exhaustion |
 | **Gate Step** | Bonus Action: you and one willing ally beside you appear up to 60 ft away. | 1 / Long Rest | +1 use | Poisoned |
 | **Storm's Ledger** | Each hit on you stores a charge, up to 4. Bonus Action: a 30-ft line deals 1d8 lightning damage per charge (Dexterity save for half). | 1 / Long Rest | one more charge | Blood price |
 | **Traded Fate** | Reaction: a foe's attack roll on an ally becomes the last number you rolled. | 2 / Long Rest | +1 use | Poisoned |

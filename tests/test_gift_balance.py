@@ -23,7 +23,7 @@ DAMAGE = {
     "ricochet": lambda n: WEAPON / 2, "nail-rain": lambda n: 2 * n * 3.5 * 0.75, "kindled-blade": lambda n: 2 * n * 3.5,
     "bramble-pelt": lambda n: 3 * n * 3.5, "debt-of-ash": lambda n: 10, "last-word": lambda n: WEAPON * 0.6,
     "second-glance": lambda n: WEAPON * 0.6, "lucky-thirteen": lambda n: WEAPON * 0.05 * 6,
-    "answering-steel": lambda n: 2 * WEAPON, "mirror-wound": lambda n: 4.5, "blade-orchard": lambda n: 5 * n * 2.5,
+    "answering-steel": lambda n: 2 * WEAPON, "mirror-wound": lambda n: 4.5, "blade-orchard": lambda n: 3 * n * 2.5,
     "storms-ledger": lambda n: 2 * n * 4.5 * 0.75, "giants-minute": lambda n: 5 * 0.6 * n * 2.5,
     "pyre-oath": lambda n: 3 * 0.6 * n * 4.5, "captains-breath": lambda n: WEAPON * 0.6, "hollow-point": lambda n: WEAPON / 2,
     "falling-star": lambda n: n * 3.5, "rising-shadow": lambda n: 3 * 0.6 * WEAPON / 2,

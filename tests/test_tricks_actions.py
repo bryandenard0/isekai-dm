@@ -628,3 +628,11 @@ def test_pyre_oath_ends_when_its_foe_falls(srd, mira):
     apply_damage(gobs[0], gobs[0].hp, "fire")
     enc.rng = FixedRng([15] + [3] * 9)
     assert enc.attack(srd, "goblin-2", "Katana").damage.taken == 3 + 3
+
+
+def test_blade_orchard_lasts_three_rounds(srd, mira):
+    enc, me, gobs = on_board(srd, mira, "Blade Orchard")
+    enc.use_gift(srd)
+    for _ in range(5):
+        next_turn_of(enc, me.id)
+    assert gobs[0].hp == 60 - 3 * 3

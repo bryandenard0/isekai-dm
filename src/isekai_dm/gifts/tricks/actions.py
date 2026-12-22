@@ -283,8 +283,8 @@ def answering_steel(enc, srd, me, g, s):
 def blade_orchard(enc, srd, me, g, s):
     def go():
         text = f"{g.number(me.character.level)}d4"
-        enc._last("blade-orchard", me.id, "start", left=MINUTE, dice=text)
-        return [(f"for a minute, a floating blade strikes a foe within 30 ft at the end of each of {me.name}'s turns "
+        enc._last("blade-orchard", me.id, "start", left=3, dice=text)
+        return [(f"for 3 rounds, a floating blade strikes a foe within 30 ft at the end of each of {me.name}'s turns "
                 f"({text} force damage).")]
     return go
 
