@@ -118,3 +118,21 @@ def test_outside_discord_nothing_fires_by_itself(srd, lin3):
     enc, hero, gobs = fight(srd, lin3, [])
     assert reactions_for(enc, srd, gobs[0], hero) == ({}, None)
     assert attack()["kind"] == "attack"
+
+
+def test_the_order_puts_uncanny_dodge_after_deflect_and_before_cutting_words(rogue3, mei3):
+    from isekai_dm.combat.combatant import from_character
+    rogue = replace(rogue3, level=5, gift_id=gift_for("hurt").id)
+    _, f, me = fight_with(rogue)
+    bard = from_character(SRD, mei3)
+    f.enc.combatants[bard.id] = bard
+    f.enc.turns[bard.id] = type(f.enc.turns[me.id])()
+    f.enc.board.positions[bard.id] = f.enc.board.square("A6")
+    f.enc.auto_reactions[bard.id] = []
+    foe = f.enc.combatants["goblin-warrior-1"]
+    order = []
+    for _ in range(3):
+        _, who = reactions_for(f.enc, SRD, foe, me)
+        order.append(who[1])
+        f.enc.auto_reactions[who[0]].append(who[1])
+    assert order == ["gift", "uncanny-dodge", "cutting-words"]

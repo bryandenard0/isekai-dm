@@ -27,6 +27,7 @@ from isekai_dm.combat.abilities import (
 )
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
+from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
@@ -441,7 +442,9 @@ def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
         return ""
     saved = enc.turns[me.id].disengaged
     enc.turns[me.id].disengaged = False
-    provoked = enc._provocations(srd, me, board.positions[me.id], found[1])
+    shift = "fighter-tactical-shift" in me.features and any(s.get("name") == "second-wind" for s in steps[:move])
+    free = effective_speed(me, me.speed) // 2 if shift else 0
+    provoked = enc._provocations(srd, me, board.positions[me.id], found[1], free)
     enc.turns[me.id].disengaged = saved
     if not provoked:
         return ""
@@ -568,7 +571,7 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
                 fight.hurt.add(me.id)
         return lines
     if k == "attack":
-        flags, used, refused = change_attack(enc, srd, me, s["weapon"], changes)
+        flags, used, refused = change_attack(enc, srd, me, s["weapon"], changes, s["target"])
         a = enc.attack(srd, s["target"], s["weapon"], at=s.get("square"), **flags)
         _spent(fight, me, changes, used)
         fight.attacked.add(me.id)

@@ -71,7 +71,8 @@ class MovementFeatures:
         if found is None:
             raise ActionError(f"There's no path to {goal}.")
         cost, path = found
-        left = self.turns[mover.id].movement
+        turn = self.turns[mover.id]
+        left = turn.movement + turn.free_move
         if cost > left:
             raise ActionError(f"{goal} is {cost} ft away by the shortest path; {mover.name} has {left} ft of "
                               "movement left.")
@@ -85,14 +86,20 @@ class MovementFeatures:
         cost, path, goal = self._plan_move(mover, to)
         return self._walk(srd, mover, cost, path, goal, confirm=confirm)
 
-    def _provocations(self, srd: Srd, mover, start: Square, path: tuple[Square, ...]) -> list[tuple[int, str]]:
-        """(step index, enemy id) for each enemy whose reach the mover leaves along `path` (each enemy once)."""
+    def _provocations(self, srd: Srd, mover, start: Square, path: tuple[Square, ...],
+                      free: int = 0) -> list[tuple[int, str]]:
+        """(step index, enemy id) for each enemy whose reach the mover leaves along `path` (each enemy once). The first
+        `free` feet provoke nothing (Withdraw, Tactical Shift)."""
         if self.turns[mover.id].disengaged:
             return []
         out: list[tuple[int, str]] = []
         seen: set[str] = set()
-        prev = start
+        prev, walked = start, 0
         for i, sq in enumerate(path):
+            walked += step_cost(self.board, sq)
+            if walked <= free:
+                prev = sq
+                continue
             for cid, at in self.board.positions.items():
                 e = self.combatants[cid]
                 if (cid in seen or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
@@ -111,17 +118,17 @@ class MovementFeatures:
         start = self.board.positions[mover.id]
         self.offers.clear()
         self.offer_squares.clear()
-        provoked = self._provocations(srd, mover, start, path)
+        turn = self.turns[mover.id]
+        provoked = self._provocations(srd, mover, start, path, turn.free_move)
         if provoked and not confirm:
             names = [self.combatants[cid].name for _, cid in provoked]
             if len(names) == 1:
                 warn = f"{names[0]}'s reach, so it can make an opportunity attack"
             else:
                 warn = f"{' and '.join(n + "'s" for n in names)} reach, so they can make opportunity attacks"
-            return MoveResult(False, tuple(str(s) for s in path), cost, self.turns[mover.id].movement,
+            return MoveResult(False, tuple(str(s) for s in path), cost, turn.movement,
                               provoked=tuple(cid for _, cid in provoked),
                               notes=(f"⚠️ Moving to {goal} leaves {warn}. Move anyway, or Disengage first?",))
-        turn = self.turns[mover.id]
         turn.moved = True
         attacks, offers, walked = [], [], []
         spotted: list[str] = []
@@ -138,10 +145,14 @@ class MovementFeatures:
             if mover.hp == 0 or mover.dead:
                 break
             walked.append(sq)
-            turn.movement -= step_cost(self.board, sq)
+            step = step_cost(self.board, sq)
+            free = min(step, turn.free_move)
+            turn.free_move -= free
+            turn.movement -= step - free
             self.board.positions[mover.id] = sq
             if self.hide_totals and sq != path[-1]:  # crossing open ground gives a hider away on the spot
                 spotted += self._reveal_hidden(srd)
+        turn.free_move = 0  # it was one move, right away
         spent = sum(step_cost(self.board, sq) for sq in walked)
         where = self.board.positions[mover.id]
         notes = [f"🏃 {mover.name} moves to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []

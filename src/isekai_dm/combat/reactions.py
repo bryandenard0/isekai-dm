@@ -1,5 +1,6 @@
 """Reactions that fire by themselves in a Discord fight, where nobody can be asked mid-round. Each has a fixed rule for
-when it helps, and at most one answers an attack: the target's Gift, then Deflect Attacks, then Cutting Words."""
+when it helps, and at most one answers an attack: the target's Gift, then Deflect Attacks, then Uncanny Dodge, then
+Cutting Words."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -24,6 +25,8 @@ class Reaction:
 REACTIONS = (
     Reaction("deflect-attacks", "Deflect Attacks", "When a weapon hits you, turn some of the blow aside.",
              "monk-deflect-attacks"),
+    Reaction("uncanny-dodge", "Uncanny Dodge", "When a foe you can see hits you, take half the damage.",
+             "rogue-uncanny-dodge"),
     Reaction("cutting-words", "Cutting Words", "When an enemy would hit, mock it into missing (keeps 1 Inspiration).",
              "lore-cutting-words"),
     Reaction("uncanny-metabolism", "Uncanny Metabolism", "If a fight starts with no Focus left, get it all back.",
@@ -62,6 +65,8 @@ def _answers(enc, srd: Srd, attacker, target, opportunity: bool):
             if uses_left(srd, target.character).get("focus", 0):
                 kw["redirect_to"] = attacker.id
             yield "deflect-attacks", target, kw, lambda: enc._deflect_ready(srd, target, kw.get("redirect_to"), melee=True)
+        if "uncanny-dodge" in mine:
+            yield "uncanny-dodge", target, {"uncanny_dodge": True}, lambda: enc._uncanny_ready(srd, target, attacker)
     for bard in enc.combatants.values():
         if (bard.side != target.side or bard.id not in off or "lore-cutting-words" not in bard.features
                 or "cutting-words" in off[bard.id] or uses_left(srd, bard.character).get("bardic-inspiration", 0) < 2):

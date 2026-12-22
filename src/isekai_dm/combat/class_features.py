@@ -17,6 +17,7 @@ from isekai_dm.combat.movement import GeometryFeatures, MovementFeatures
 from isekai_dm.combat.paladin import PaladinFeatures
 from isekai_dm.combat.ranger import RangerFeatures
 from isekai_dm.combat.reach import ReachFeatures
+from isekai_dm.combat.rogue import RogueFeatures
 from isekai_dm.combat.sorcerer import SorcererFeatures
 from isekai_dm.combat.spells import PUSHABLE, _size
 from isekai_dm.combat.warlock import WarlockFeatures
@@ -102,7 +103,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     if ("rogue-sneak-attack" in f and ("finesse" in props or not _is_melee(record))
             and (attacker.id, "sneak-attack") not in enc._once_per_turn):
         sa = class_specific(srd, ch).get("sneak_attack", {})
-        sneak_dice = f"{sa.get('dice_count', 1)}d{sa.get('dice_value', 6)}"
+        count = sa.get("dice_count", 1) - (attacker.id in enc._cunning)       # a Cunning Strike costs one die
+        sneak_dice = f"{count}d{sa.get('dice_value', 6)}"
     if "reckless" in attacker.effects and strength:
         advantage.append(f"Advantage: {attacker.name} attacks recklessly.")
     if "rage" in attacker.effects and strength:
@@ -125,8 +127,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
 
 
-class ClassFeatures(MovementFeatures, GeometryFeatures, ReachFeatures, BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, SorcererFeatures,
-                    WarlockFeatures):
+class ClassFeatures(MovementFeatures, GeometryFeatures, ReachFeatures, BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, RogueFeatures,
+                    SorcererFeatures, WarlockFeatures):
     """Per-class actions, mixed into Encounter."""
 
     # helpers ------------------------------------------------------------
@@ -155,7 +157,10 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, ReachFeatures, BardFeatu
         amount = roll(DiceExpr(1, 10), self.rng).total + c.character.level
         gained = heal(c, amount)
         left = uses_left(srd, c.character)["second-wind"]
-        return f"💨 {c.name} uses Second Wind and regains {gained} HP. ({left} use{'' if left == 1 else 's'} left)"
+        shift = ""
+        if "fighter-tactical-shift" in c.features:
+            shift = f" Tactical Shift: move up to {self._grant_free_move(c)} feet now without provoking."
+        return f"💨 {c.name} uses Second Wind and regains {gained} HP. ({left} use{'' if left == 1 else 's'} left){shift}"
 
     def action_surge(self: Encounter, srd: Srd) -> str:
         c = self._feature_user("fighter-action-surge", "Action Surge")
@@ -229,6 +234,7 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, ReachFeatures, BardFeatu
             raise ActionError(f"{c.name} has already moved this turn, so can't take Steady Aim.")
         self.use("bonus_action")
         self.turns[c.id].movement = 0
+        self._once_per_turn.add((c.id, "steady-aim"))
         c.effects.add("steady-aim")
         return f"🎯 {c.name} takes Steady Aim."
 

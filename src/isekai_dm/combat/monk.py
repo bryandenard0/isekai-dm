@@ -140,6 +140,37 @@ class MonkFeatures:
         add_condition(target, "prone")
         return f"Topple: {t} {shown} and falls Prone."
 
+    def stunning_strike(self: Encounter, srd: Srd) -> str:
+        """After a hit with a Monk weapon or an Unarmed Strike, once a turn, 1 Focus Point: a Constitution save or
+        Stunned until the Monk's next turn. A success still halves its Speed and opens it to the next attack."""
+        c = self._feature_user("monk-stunning-strike", "Stunning Strike")
+        self._once(c, "stunning-strike", "Stunning Strike")
+        hit, weapon = self._gift_hits.get(c.id), self._hit_weapon.get(c.id)
+        if hit is None or weapon is None:
+            raise ActionError(f"Stunning Strike needs a hit by {c.name} this turn first.")
+        if not is_monk_weapon(srd.equipment(weapon)):
+            raise ActionError("Stunning Strike needs a hit with a Monk weapon or an Unarmed Strike.")
+        target = self._get(hit[0])
+        if target.dead or target.hp == 0:
+            raise ActionError(f"{target.name} is already down.")
+        c = self._focus_user(srd, "Stunning Strike", 1)
+        self._once_per_turn.add((c.id, "stunning-strike"))
+        c.character = spend(srd, c.character, "focus")
+        dc = focus_dc(srd, c.character)
+        save = combatant_save(target, "con", dc, self.rng)
+        t = target.name
+        shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+        if save.success:
+            target.effects |= {"halved", "staggered"}
+            self.staggers[target.id] = c.id
+            return (f"👊 {c.name}'s Stunning Strike: {t} {shown} and reels. Its Speed is halved, and the next attack on it "
+                    "has Advantage.")
+        stunned, why = add_condition(target, "stunned")
+        if not stunned:
+            return f"👊 {c.name}'s Stunning Strike: {why}"
+        self.stuns[target.id] = c.id
+        return f"👊 {c.name}'s Stunning Strike: {t} {shown} and is Stunned until {c.name}'s next turn."
+
     def patient_defense(self: Encounter, srd: Srd, focus: bool = False) -> str:
         c = self._focus_user(srd, "Patient Defense", 1 if focus else 0)
         self.use("bonus_action")

@@ -53,7 +53,13 @@ def speed(srd: Srd, ch: Character) -> int:
     base = ch.speed
     if ch.class_index == "monk" and ch.armor is None and not ch.shield:
         base += (srd.level(ch.class_index, ch.level).get("class_specific") or {}).get("unarmored_movement_bonus", 0)
+    if ch.class_index == "barbarian" and ch.level >= 5 and not _heavy(srd, ch.armor):       # Fast Movement
+        base += 10
     return base
+
+
+def _heavy(srd: Srd, armor: str | None) -> bool:
+    return bool(armor) and "heavy-armor" in {c["index"] for c in srd.equipment(armor).get("equipment_categories", [])}
 
 
 def passive_perception(srd: Srd, ch: Character) -> int:
