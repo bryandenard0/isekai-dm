@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+from isekai_dm.combat.combatant import from_character
 from isekai_dm.present.explain import explain_attack, explain_save
 from isekai_dm.present.status import render_status, status_lines
 from isekai_dm.rules.derived import armor_class
@@ -82,7 +83,9 @@ def test_status_shows_moxie_and_the_blade(srd):
             ch = to_five(kit(cls))[0] if level_5 else kit(cls)
             text = render_status(srd, ch)
             assert (shown in text) == (level_5 or cls != "Pugilist") and all(_width(x) <= WIDTH for x in text.split("\n"))
-    drawn = render_status(srd, ch, sheathed=False)                                       # School of Resilience
+    out = from_character(srd, ch)                                                        # School of Resilience
+    out.sheathed, out.ac = False, out.ac - 1
+    drawn = render_status(srd, ch, fighter=out)
     assert "Iai Blade: drawn" in drawn and f"AC {armor_class(srd, ch) - 1}" in drawn
     assert "Iai Blade" not in render_status(srd, kit("Fighter"))
     assert "Iai Blade: no free hand" in render_status(srd, replace(ch, shield=True))

@@ -141,7 +141,7 @@
    {
     "name": "Passing Cut",
     "level": 3,
-    "description": "Draw and dash up to 10 feet in a straight line, right through your foes, cutting each one you pass. No one gets an opportunity attack."
+    "description": "Draw and dash up to 10 feet in a straight line, right through your foes. Any foe you pass, other than the one you drew on, is cut. No one gets an opportunity attack."
    }
   ]
  },

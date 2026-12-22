@@ -332,17 +332,17 @@ class BotCore:
                         *_replies(render_status(self.srd, fallen, fallen=True), ephemeral=True, code=True)]
             raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
                            "with /character pregen.")
-        ch, sheathed = self._in_the_fight(server, player, ch)
-        return _replies(render_status(self.srd, ch, sheathed=sheathed), ephemeral=True, code=True)
+        fighter = self._in_the_fight(server, player)
+        ch = sync_to_character(fighter) if fighter else ch
+        return _replies(render_status(self.srd, ch, fallen=ch.dead, fighter=fighter), ephemeral=True, code=True)
 
-    def _in_the_fight(self, server: str, player: str, ch):
-        """The character as the fight they are in has them, and whether their blade is sheathed there."""
+    def _in_the_fight(self, server: str, player: str):
+        """The player's combatant in the fight they are in, or None."""
         party = party_of(self.store, server, player)
         fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
         if fight is None or player not in fight.fighters:
-            return ch, None
-        c = fight.enc.combatants[fight.fighters[player]]
-        return sync_to_character(c), c.sheathed
+            return None
+        return fight.enc.combatants[fight.fighters[player]]
 
     def _last_fallen(self, server: str, player: str):
         """The player's most recent character to die (not retire), if any."""

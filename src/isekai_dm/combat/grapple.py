@@ -47,6 +47,16 @@ def _escape_skill(srd: Srd, c: Combatant) -> tuple[str, str]:
     return max(options, key=lambda o: listed.get(f"skill-{o[1]}", modifier(c.ability_scores[o[0]])))
 
 
+def two_handed(srd: Srd, weapon: str) -> bool:
+    record = srd.equipment(resolve_weapon(srd, weapon).rules_index)
+    return any(p["index"] == "two-handed" for p in record.get("properties", []))
+
+
+def one_handed(srd: Srd, c: Combatant) -> str:
+    """What someone holding a creature attacks with: their first weapon that leaves a hand free, else a fist."""
+    return next((w for w in c.character.weapons if not two_handed(srd, w)), FISTS)
+
+
 class GrappleFeatures:
     """Mixed into Encounter."""
 
@@ -93,8 +103,7 @@ class GrappleFeatures:
         """A two-handed weapon can't be used by someone holding a creature."""
         if c.grappling is None or c.character is None or c.id in self.wild_forms:
             return
-        record = srd.equipment(resolve_weapon(srd, weapon).rules_index)
-        if any(p["index"] == "two-handed" for p in record.get("properties", [])):
+        if two_handed(srd, weapon):
             raise ActionError(f"The {weapon} needs two hands, and {c.name} is holding "
                               f"{self.combatants[c.grappling].name}. Let go first.")
 
@@ -229,7 +238,7 @@ class GrappleFeatures:
             apart = (self.board is not None and {c.id, t.id} <= self.board.positions.keys()
                      and self.board.distance_between(c.id, t.id) > REACH)
             lost = c.down or "incapacitated" in c.conditions
-            if not (apart or lost or t.dead):
+            if not (apart or lost or t.down):
                 continue
             self._release(c)
             if not t.down:

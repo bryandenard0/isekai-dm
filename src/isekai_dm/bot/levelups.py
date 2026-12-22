@@ -222,7 +222,10 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
         sub = next(s for s in srd.subclasses() if s["class"]["index"] == cls)
         reasons = [f"Subclass, {sub['name']}: {SUBCLASS_WHY[sub['index']]}."] if sub["index"] in SUBCLASS_WHY else []
         pick("subclass", sub["name"], *reasons)
-        new = replace(new, subclass=srd.subclass(kw["subclass"])["index"])
+        try:
+            new = replace(new, subclass=srd.subclass(kw["subclass"])["index"])
+        except SrdLookupError:
+            pass                                     # level_up refuses it, with the class's own list
     if "fighting_style" in grants:
         name, reason = FIGHTING_STYLE[cls]
         pick("fighting_style", name, f"Fighting Style, {reason}")

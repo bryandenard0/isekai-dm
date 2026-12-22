@@ -5,6 +5,7 @@ from __future__ import annotations
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.board import Square, shortest_path, step_cost
+from isekai_dm.combat.grapple import one_handed
 from isekai_dm.combat.movement import RANGE_RE, reach_of
 from isekai_dm.combat.reactions import attack_with_reactions
 from isekai_dm.combat.sight import can_see
@@ -89,7 +90,8 @@ def auto_opportunities(enc, srd: Srd) -> list[str]:
         if not weapons:
             continue
         try:
-            a = enc.take_opportunity(srd, reactor_id, weapons[0])
+            held = reactor.grappling is not None and form is None
+            a = enc.take_opportunity(srd, reactor_id, one_handed(srd, reactor) if held else weapons[0])
         except ActionError:
             continue
         lines.append(f"↩️ {reactor.name} takes an opportunity attack.")

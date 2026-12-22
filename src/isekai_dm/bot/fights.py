@@ -29,6 +29,7 @@ from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
+from isekai_dm.combat.grapple import one_handed, two_handed
 from isekai_dm.combat.lasting import HYPNOTIZED
 from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.reactions import start_reactions
@@ -37,7 +38,6 @@ from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
 from isekai_dm.rules.features import uses_left
-from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -336,10 +336,14 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             if step.get("square"):
                 s["square"] = _square(fight, step.get("square"))     # a guess at a hidden target
             weapons = attack_names(fight, me, out)
-            weapon = step.get("weapon") or weapons[0]
+            holding = _holding(me, out) and me.id not in enc.wild_forms
+            weapon = step.get("weapon") or (one_handed(srd, me) if holding else weapons[0])
             found = next((w for w in weapons if w.lower() == weapon.lower()), None)
             if found is None:
                 raise FightError(f"{me.name} has no {weapon}. Weapons: {', '.join(weapons)}.")
+            if holding and me.grappling and two_handed(srd, found):
+                raise FightError(f"The {found} needs two hands, and {me.name} is holding "
+                                 f"{fight.names[me.grappling]}. Let go first, or attack with the {one_handed(srd, me)}.")
             s["weapon"] = found
         elif kind == "cast":
             spells = castable(srd, ch)
@@ -703,7 +707,8 @@ def _note_reactions(fight: Fight) -> None:
     fight.enc.reacted = []
 
 
-def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
+def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = None) -> list[str]:
+    """`gripped`: whom they held as the turn began. That grip may have felled them already (Bone Bender)."""
     lines: list[str] = []
     changes: list[dict] = []
     swing: dict | None = None            # the attack whose extra attack the plan leaves to the engine
@@ -715,8 +720,11 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         if not me.conscious:
             break
         if s["kind"] == "attack":
-            s = _still_standing(fight, srd, me, s, plan[:i])
+            s = _still_standing(fight, srd, me, s, plan[:i], gripped)
             if s is None:
+                continue
+            if s["target"] == gripped and fight.enc.combatants[gripped].down:
+                lines.append(_refusal(fight, me, s, f"{fight.names[s['target']]} is already down."))
                 continue
         try:
             lines += _step(fight, srd, me, s, changes)
@@ -729,7 +737,7 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
             if s["kind"] == "attack" and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
                 swing = s
         if s["kind"] in GRIPS and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
-            swing = {"kind": "attack", "target": s["target"], "weapon": _one_handed(srd, me)}
+            swing = {"kind": "attack", "target": s["target"], "weapon": one_handed(srd, me)}
         lines += _opportunities(fight, srd)
     return lines + (_extra_attacks(fight, srd, me, swing, changes) if swing is not None else [])
 
@@ -753,12 +761,12 @@ def _attacks_ahead(steps: list[dict]) -> int:
     return n
 
 
-def _one_handed(srd: Srd, me: Combatant) -> str:
-    """What someone follows a grapple or shove with: their first weapon that leaves a hand free, else a fist."""
-    def two_hands(w: str) -> bool:
-        record = srd.equipment(resolve_weapon(srd, w).rules_index)
-        return any(p["index"] == "two-handed" for p in record.get("properties", []))
-    return next((w for w in me.character.weapons if not two_hands(w)), "Unarmed Strike")
+def _holding(me: Combatant, before: list[dict]) -> bool:
+    """Whether the fighter has, or is about to have, someone in their grip after the plan's earlier steps."""
+    grip = me.grappling is not None
+    for s in before:
+        grip = s["kind"] == "grapple" or (grip and s["kind"] != "release")
+    return grip
 
 
 def _waits_for_hit(srd: Srd, me: Combatant, s: dict) -> bool:
@@ -804,14 +812,19 @@ def _extra_attacks(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list
     return lines
 
 
-def _still_standing(fight: Fight, srd: Srd, me: Combatant, s: dict, before: list[dict]) -> dict | None:
-    """A planned second attack on a foe this turn's first attack felled goes to the next one, or is let go."""
+def _still_standing(fight: Fight, srd: Srd, me: Combatant, s: dict, before: list[dict],
+                    gripped: str | None) -> dict | None:
+    """A planned attack on a foe this turn's own grip or first attack felled goes to the next one in reach. With none,
+    a second attack is let go (None) and a first one comes back as it is."""
     enc = fight.enc
-    if (enc.turns[me.id].extra_attacks < 1 or not enc.combatants[s["target"]].down
-            or not any(x["kind"] == "attack" and x["target"] == s["target"] for x in before)):
+    second = (enc.turns[me.id].extra_attacks > 0
+              and any(x["kind"] == "attack" and x["target"] == s["target"] for x in before))
+    if not enc.combatants[s["target"]].down or not (second or s["target"] == gripped):
         return s
     target = next_target(enc, srd, me, s["weapon"], s["target"])
-    return None if target is None else {"kind": "attack", "target": target, "weapon": s["weapon"]}
+    if target is None:
+        return None if second else s
+    return {"kind": "attack", "target": target, "weapon": s["weapon"]}
 
 
 def _refusal(fight: Fight, me: Combatant, s: dict, why: str) -> str:
@@ -838,12 +851,13 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     start = enc.round
     while enc.round == start and enc.is_over() is None:
         me = enc.actor
+        gripped = me.grappling
         for n in enc.start_turn():
             if n:
                 lines += _death_lines(me, n) if n.startswith(f"{me.name} makes a death saving throw:") else [n]
         dead |= {me.name} if me.dead else set()
-        if me.conscious:
-            lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me)
+        if me.conscious and enc.is_over() is None:            # the start of a turn can end the fight
+            lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me, gripped)
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
         for n in fight.fighters.values():                  # killed outright, or by a hit while dying

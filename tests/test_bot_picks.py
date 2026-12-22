@@ -195,3 +195,9 @@ def test_the_squared_circle_brings_a_skill():
     assert lines == ["Ring Training: Athletics → Acrobatics"] and "acrobatics" in me(store).skill_proficiencies
     change(store, "subclass", "Sweet Science")
     assert me(store).skill_proficiencies == before.skill_proficiencies and me(store).expertise == before.expertise
+
+
+def test_a_mistyped_subclass_lists_the_real_ones():
+    store = levelled("Bard", 3)
+    with pytest.raises(CreationError, match="isn't a Bard subclass. Choose: College of Lore."):
+        change(store, "subclass", "nonsense")
