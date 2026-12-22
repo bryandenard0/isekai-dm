@@ -103,6 +103,7 @@ from isekai_dm.bot.parties import (
 )
 from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
+from isekai_dm.bot.rests import rest_between_sessions
 from isekai_dm.bot.sessions import (
     active_session,
     check_pauses,
@@ -543,8 +544,9 @@ class BotCore:
             save_fight(self.store, server, fight)
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
-        return _replies(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
-                        "the DM opens the scene there.")
+        rested = rest_between_sessions(self.store, server, party["name"])
+        return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
+                                    "the DM opens the scene there."), *rested]))
 
     def _cmd_session_end(self, server, player):
         text = end_session(self.store, server, player, self.clock())

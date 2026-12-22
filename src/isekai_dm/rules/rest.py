@@ -24,15 +24,16 @@ def _alive(ch: Character) -> None:
         raise ValueError(f"{ch.name} is dead and can't rest.")
 
 
-def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng) -> RestResult:
-    """Spend up to `dice` Hit Point Dice, each healing its roll + Con modifier (minimum 0), stopping at full HP."""
+def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng, *, keep_below: int = 1) -> RestResult:
+    """Spend up to `dice` Hit Point Dice, each healing its roll + Con modifier (minimum 0), stopping at full HP, or
+    once fewer than `keep_below` hit points are missing."""
     _alive(ch)
     die = srd.cls(ch.class_index)["hit_die"]
     con = modifier(ch.ability_scores["con"])
     available = max(0, ch.level - ch.hit_dice_spent)
     hp, spent, rolls = ch.current_hp, ch.hit_dice_spent, []
     for _ in range(min(max(0, dice), available)):
-        if hp >= ch.max_hp:
+        if ch.max_hp - hp < keep_below:
             break
         roll = rng.randint(1, die)
         rolls.append(roll)

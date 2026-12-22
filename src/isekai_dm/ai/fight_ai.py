@@ -56,6 +56,26 @@ MILESTONE_TOOL = {
 }
 
 
+REST_TOOL = {
+    "name": "rest",
+    "description": (
+        "Let the whole party rest, when the story gives them a safe place and the time. short: about an hour, to "
+        "catch their breath and patch wounds. long: a night's sleep, everything restored. At most two short rests and "
+        "one long rest a session, never during a fight. The engine works out and posts what each character regains; "
+        "you narrate the quiet moment."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"kind": {"type": "string", "enum": ["short", "long"]},
+                       "reason": {"type": "string", "description": "Where and why they rest, in one sentence."}},
+        "required": ["kind", "reason"],
+        "additionalProperties": False,
+    },
+}
+RESTED = ("The party has rested; what each regained is posted. Narrate the quiet moment in a sentence or two, without "
+          "numbers.")
+
+
 TOURNAMENT_TOOL = {
     "name": "start_tournament",
     "description": (
