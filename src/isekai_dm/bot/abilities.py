@@ -5,28 +5,35 @@ from isekai_dm.bot import BotError
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.combat.abilities import abilities_for, ability_uses
 from isekai_dm.combat.reactions import Reaction, reactions_of
+from isekai_dm.present.status import WIDTH, wrap_line
 from isekai_dm.rules.character import Character
 from isekai_dm.srd import Srd
 
 
+def _entry(name: str, facts: str, line: str) -> list[str]:
+    """One ability on the card. Facts that don't fit beside the name go under it, never split."""
+    head = f"{name} · {facts}"
+    return [*([head] if len(head) <= WIDTH else [name, f"  {facts}"]), f"  {line}", ""]
+
+
 def abilities_text(srd: Srd, ch: Character, off: list[str]) -> str:
-    """The private list: each ability with its cost, uses left and one line; then the reactions, on or off."""
+    """The private list, sized for a phone like the status card: each ability with its cost, uses left and one line;
+    then the reactions, on or off."""
     out = [f"ABILITIES ─ {ch.name}", ""]
     mine, reactions = abilities_for(srd, ch), reactions_of(srd, ch)
     for a in mine:
         left = ability_uses(srd, ch, a)
-        out.append(f"{a.name} · {a.cost}" + ("" if left is None else f" · {left} left"))
-        out.append(f"  {a.line}")
+        out += _entry(a.name, a.cost + ("" if left is None else f" · {left} left"), a.line)
     if not mine:
-        out.append("None to use in a fight yet.")
+        out += ["None to use in a fight yet.", ""]
     if reactions:
-        out += ["", "REACTIONS (they fire by themselves)"]
+        out += ["REACTIONS (they fire by themselves)", ""]
         for r in reactions:
-            out += [f"{r.name} · {'off' if r.key in off else 'on'}", f"  {r.line}"]
-    out += ["", "In a fight, say it in your plan or use /ability name:<name>."]
+            out += _entry(r.name, "off" if r.key in off else "on", r.line)
+    out += ["In a fight, say it in your plan, or:", "/ability name:<name>"]
     if reactions:
-        out.append("/ability name:<reaction> option:off (or on) switches a reaction.")
-    return "\n".join(out)
+        out += ["", "To switch a reaction off (or on):", "/ability name:<name> option:off"]
+    return "\n".join(part for line in out for part in wrap_line(line))
 
 
 def ability_lines(srd: Srd, ch: Character) -> list[str]:

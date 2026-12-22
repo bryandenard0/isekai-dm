@@ -244,8 +244,8 @@ def test_void_dry_run_is_reproducible(capsys):
              "Kept. When portraits arrive", "Who were you in your old life?", "How did you die?",
              "What do you miss, or still want?", "[Keep it] · [Redraft (once)] · [I'll write my own]",
              "Goal: Keep the promises you make here, every one.", "[Keep it] · [I'll write my own]",
-             "STATUS · Haru Sato · Lv 1 Rogue", ("Saves: the ★ marks the two you're trained in, Dexterity and "
-             "Intelligence"), "Haru Sato opens their eyes in Aetheris."]
+             "STATUS · Haru Sato · Lv 1 Rogue", "📖 How to read your Status",
+             "the two you're trained in: **Dexterity** and **Intelligence**.", "Haru Sato opens their eyes in Aetheris."]
     at = 0
     for step in steps:
         found = out.find(step, at)

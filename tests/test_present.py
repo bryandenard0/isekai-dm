@@ -89,3 +89,10 @@ def test_status_shows_moxie_and_the_blade(srd):
     assert "Iai Blade: drawn" in drawn and f"AC {armor_class(srd, ch) - 1}" in drawn
     assert "Iai Blade" not in render_status(srd, kit("Fighter"))
     assert "Iai Blade: no free hand" in render_status(srd, replace(ch, shield=True))
+
+
+def test_a_long_title_puts_the_class_on_its_own_line(srd):
+    from test_bot_levelups import kit
+    xero = replace(kit("Iaijutsu Practitioner"), name="Xero")
+    assert render_status(srd, xero).splitlines()[:3] == ["STATUS · Xero", "Lv 1 Iaijutsu Practitioner", "═" * 36]
+    assert render_status(srd, xero, fallen=True).splitlines()[0] == "STATUS · Xero ✝"

@@ -227,10 +227,10 @@ def test_the_list_fits_in_one_message(request, fixture):
 def test_the_list_shows_costs_uses_and_reactions(lin3):
     core, _, _ = core_with(lin3)
     [r] = core.command("g", "u1", "ability")
-    assert "Flurry of Blows · bonus action · 3 left" in r.text and "Deflect Attacks · on" in r.text
+    assert "Flurry of Blows\n  bonus action · 3 left" in r.text and "Deflect Attacks · on" in r.text
     core.store.delete_fight("g", "Lanterns")
     [r] = core.command("g", "u1", "ability")
-    assert "Flurry of Blows · bonus action · 3 left" in r.text
+    assert "Flurry of Blows\n  bonus action · 3 left" in r.text
     [r] = core.command("g", "u1", "ability", name="flurry")
     assert r.ephemeral and r.text == "Flurry of Blows is for fights. Nothing was spent."
 
@@ -629,3 +629,31 @@ def test_status_in_a_fight_shows_a_beast_temporary_hp_and_a_death(hana3, rocco):
     me.hp, me.dead = 0, True
     save_fight(core.store, "g", f)
     assert "✝" in core.command("g", "u1", "status")[0].text
+
+
+@pytest.mark.parametrize("cls", ["Iaijutsu Practitioner", "Pugilist", "Monk", "Barbarian", "Sorcerer"])
+def test_the_ability_card_fits_a_phone(cls):
+    from test_bot_levelups import kit, to_five
+
+    from isekai_dm.bot.abilities import abilities_text
+    from isekai_dm.present.status import WIDTH, _width
+    for ch in (kit(cls), to_five(kit(cls))[0]):
+        lines = abilities_text(SRD, ch, []).splitlines()
+        assert all(_width(line) <= WIDTH for line in lines)
+        assert "/ability name:<name>" in lines                        # a command is never split
+        assert not any(line.strip() in ("left", "off", "on") for line in lines)     # nor is a count
+        if "REACTIONS (they fire by themselves)" in lines:
+            assert "/ability name:<name> option:off" in lines
+
+
+def test_the_ability_card_indents_what_it_wraps():
+    from test_bot_levelups import kit
+
+    from isekai_dm.bot.abilities import abilities_text
+    from isekai_dm.combat.abilities import abilities_for
+    lines = abilities_text(SRD, kit("Iaijutsu Practitioner"), []).splitlines()
+    at = lines.index("Sheathe · bonus action")
+    assert lines[at + 1].startswith("  Put the blade back") and lines[at + 2].startswith("  ")
+    lines = abilities_text(SRD, kit("Pugilist"), []).splitlines()
+    assert len(abilities_for(SRD, kit("Pugilist"))) > 1 and lines[lines.index(
+        next(x for x in lines[4:] if " · " in x)) - 1] == ""                       # a gap between abilities

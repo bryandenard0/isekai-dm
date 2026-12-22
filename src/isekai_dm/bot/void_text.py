@@ -10,8 +10,9 @@ from isekai_dm.bot.void import QUESTIONS, skill_choice
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.model import drawback_text, heat_text, power_text
 from isekai_dm.gifts.parts import RANK_WORDS
-from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier
+from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.derived import armor_class, speed
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd
 
@@ -211,12 +212,24 @@ def screen(srd: Srd, c: dict) -> Screen:
 
 
 def status_tour(srd: Srd, ch: Character) -> str:
+    """How to read the card, one idea to a line, with the character's own numbers."""
     saves = sorted(ch.save_proficiencies, key=ABILITIES.index)
-    trained = " and ".join(ABILITY_NAMES[a] for a in saves)
-    return ("The top line is your name, level and class. STR to CHA: your six scores, each with its modifier. HP: how "
-            "much harm you can take. AC: what an attack must reach to hit you. Prof: your proficiency bonus, added to "
-            f"what you're trained in. Saves: the ★ marks the two you're trained in, {trained}; when the DM asks for a "
-            "save, that's the line you roll. 🌀 marks your Gift, this world's house rule.")
+    trained = " and ".join(f"**{ABILITY_NAMES[a]}**" for a in saves)
+    best = max(ABILITIES, key=ch.ability_scores.get)
+    return "\n".join([
+        "### 📖 How to read your Status",
+        "**⚔️ IN A FIGHT**",
+        f"> ❤️ **HP {ch.max_hp}**: how much harm you can take. At 0, you fall.",
+        f"> 🛡️ **AC {armor_class(srd, ch)}**: what an attack must reach to hit you.",
+        f"> 👟 **Speed {speed(srd, ch)} ft**: how far you can move on your turn.",
+        "**🎲 WHEN YOU ROLL**",
+        ("> 💪 **STR to CHA**: your six abilities. The number in brackets is what you add to the roll. Your best is "
+         f"**{best.upper()} {modifier(ch.ability_scores[best]):+d}**."),
+        f"> 🎓 **Prof {proficiency_bonus(ch.level):+d}**: a bonus on top, for anything you're trained in.",
+        f"> ★ **Saves**: rolls to resist danger. The star marks the two you're trained in: {trained}.",
+        "**✨ ONLY IN THIS WORLD**",
+        "> 🌀 **Gift**: your own power, and its drawback. It's a house rule, not standard D&D.",
+    ])
 
 
 def arrival_text(ch: Character) -> str:
