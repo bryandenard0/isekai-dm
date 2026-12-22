@@ -40,7 +40,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10 and 10b are built. Next come 11, 11b and 11c, in that order; Plan 12 depends on none of them and can slot in anywhere. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10, 10b, 11, 11b and [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way) are built. Next comes 11c, then 12, which depends on none of them. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -96,6 +96,7 @@ What graduation changes, at its core: a graduate's fights are real.
 The Pugilist's other two subclasses. Each needs something the engine doesn't have yet:
 - **Dog and Hound:** a companion that acts on its owner's turn, takes orders, can be hurt and can be brought back;
 - **Hand of Dread:** a class with no spell slots that casts Warlock spells with Constitution, and a limb that changes for a minute.
+- The full plan: [2027-01-06-hound-and-dread-hand.md](plans/2027-01-06-hound-and-dread-hand.md). It also makes Hex add its damage, for Warlocks too.
 
 ### Plan 12: Monsters that cast spells
 
