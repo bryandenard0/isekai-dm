@@ -758,7 +758,7 @@ class FightClient:
         return self.dm.pop(0)
 
 
-FIGHT_SEED = 96
+FIGHT_SEED = 7
 
 
 def fight_dry_run(seed: int = FIGHT_SEED, boards: str | None = None) -> None:
@@ -1025,7 +1025,7 @@ def tournament_dry_run(seed: int = DM_SEED) -> None:
     cmd("u1", "bracket", "bracket")
 
 
-DEATH_SEED = 3
+DEATH_SEED = 4
 DEATH_SPEC = {
     "enemies": [{"monster": "Hobgoblin Warrior", "count": 1, "squares": ["K4"]}], "size": [12, 8],
     "terrain": [{"kind": "wall", "squares": [f"H{row}" for row in range(1, 9)]}],

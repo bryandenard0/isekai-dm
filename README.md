@@ -98,7 +98,7 @@ New players make their own character in the White Void, guided by the goddess.
 - **Going back:** **← Back** on every step after the first goes one step back, as often as the player likes. Earlier choices are kept: buttons already picked are green, and a typed answer can be kept or rewritten. A new class or background resets the ability scores and skills that hang on it. New answers use up the one redraft; after that they go into the story as written.
 - **Questions:** at any button step the player can type a question, and the goddess (Haiku) answers before they choose; up to 10 per character.
 - **Name, look and story:** the player types a name and a description of how they look (kept for portraits later), then answers three questions. The goddess drafts the backstory, goal and unfinished thing from the answers; the player keeps it, asks for one redraft, or writes their own later with `/character story`.
-- **The Gift, last:** three offers, and picking one finishes the character. The other two go back to the pool. Going back doesn't roll new ones.
+- **The Gift, last:** three offers from the 120 Gifts, at least one of them for fights, and picking one finishes the character. The other two go back to the pool. Going back doesn't roll new ones.
 - **Arrival:** the Status screen with a guided tour, then the character steps into Aetheris and the thread is archived.
 - **`/reincarnate cancel`** abandons a creation; the offered Gifts go back to the pool. **`/character retire`** retires a living character for good (after a confirm button), returns its Gift to the world, and lets the player start over.
 
@@ -134,6 +134,18 @@ Every class ability and Gift the rules engine knows works in Discord fights, up 
 - **Learning by doing:** using an ability passes its lesson. Once a round the bot may privately suggest one you haven't tried; **`/tips off`** stops that.
 
 `isekai-dm bot --dry-run abilities` shows a Barbarian, a Paladin and a Monk doing all of this offline.
+
+### Gifts
+
+Every character holds one Gift: a power of their own, with a price. Gifts are this world's house rule, never official D&D.
+
+- **120 Gifts, each different:** 70 for fights and 50 for the story, in ranks C, B, A and S. One character holds each Gift on a server, apart from siblings. `isekai-dm gifts list` prints them all, and `isekai-dm gifts` shows three offers and a short fight with five Gifts in it.
+- **On your turn, after a hit, or on a miss:** add the Gift to your plan by its name, or with **`/ability name:gift`**. If it can't work (no target, too far, the attack missed), it says why and nothing is spent.
+- **By themselves:** Gifts that answer an attack, a fall or an ally in trouble fire the first time they help. The Gift goes first, and one reaction answers each attack. Switch it off with **`/ability name:<Gift> option:off`**.
+- **Allies' Gifts** may move you or have you attack. **`/ability name:Allies' Gifts option:off`** says no to all of them.
+- **Always on:** some Gifts need nothing from you.
+- **Healing is rare:** only three Gifts heal, all rank S.
+- **Older characters keep theirs:** Gifts from the earlier library of 1,000 still work and can pass to a sibling, but aren't offered any more.
 
 ### Levels and the tutorial's tournament
 

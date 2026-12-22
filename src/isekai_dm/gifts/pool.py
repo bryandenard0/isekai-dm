@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.library import by_rank, gift
-from isekai_dm.gifts.model import Gift
+from isekai_dm.gifts.model import AnyGift, for_the_story
 from isekai_dm.gifts.parts import RANK_ODDS, RANKS
 from isekai_dm.rules.dice import Rng
 
@@ -76,15 +76,18 @@ class GiftPool:
         if self._open_claim(player) is not None:
             raise GiftError("This player has a sibling claim waiting: withdraw it first to take three offers.")
 
-    def roll_offers(self, player: str, rng: Rng) -> tuple[Gift, ...]:
-        """Three different free Gifts, each rank rolled separately; reserved for this player until they pick."""
+    def roll_offers(self, player: str, rng: Rng) -> tuple[AnyGift, ...]:
+        """Three different free Gifts, each rank rolled separately; reserved for this player until they pick. Never three
+        story Gifts: when the first two are, the third is one for fights (while any is free)."""
         self._check_free_player(player)
         reserved = self._reserved()
-        chosen: list[Gift] = []
-        for _ in range(OFFER_COUNT):
-            for rank in _fallbacks(roll_rank(rng)):
+        chosen: list[AnyGift] = []
+        for n in range(1, OFFER_COUNT + 1):
+            ranks = _fallbacks(roll_rank(rng))
+            fight = n == OFFER_COUNT and all(for_the_story(g) for g in chosen)
+            for rank, only_fight in [*((r, True) for r in ranks if fight), *((r, False) for r in ranks)]:
                 free = [g for g in by_rank(rank) if g.id not in self.holders and g.id not in self.disabled
-                        and g.id not in reserved and g not in chosen]
+                        and g.id not in reserved and g not in chosen and not (only_fight and for_the_story(g))]
                 if free:
                     chosen.append(rng.choice(free))
                     break
@@ -97,7 +100,7 @@ class GiftPool:
         """The player turns all three down (or leaves): they go back to the pool."""
         self.offers.pop(player, None)
 
-    def pick(self, player: str, character: str, gift_id: str) -> Gift:
+    def pick(self, player: str, character: str, gift_id: str) -> AnyGift:
         """The character takes the Gift for the whole server; the other two return to the pool."""
         offered = self.offers.get(player, ())
         if gift_id not in offered:
@@ -155,7 +158,7 @@ class GiftPool:
             raise GiftError(f"There's no open claim '{claim_id}'.")
         return self.claims.pop(claim_id)
 
-    def approve(self, claim_id: str) -> Gift:
+    def approve(self, claim_id: str) -> AnyGift:
         """The admin approves: the sibling inherits the same Gift and drawback. The cap and the holder are checked
         again, since things may have changed while the goddess considered."""
         claim = self.claims.get(claim_id)

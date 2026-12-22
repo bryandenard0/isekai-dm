@@ -63,7 +63,7 @@ class MonkFeatures:
         """Check before the attack roll that the target can Deflect; return the damage hook."""
         if "monk-deflect-attacks" not in target.features:
             raise ActionError(f"{target.name} doesn't have Deflect Attacks.")
-        if not self.turns[target.id].reaction:
+        if not self.may_react(target.id):
             raise ActionError(f"{target.name} has already used their reaction.")
         require_can_act(target)
         if redirect_to is not None:
@@ -134,11 +134,11 @@ class MonkFeatures:
                 return f"Push: {t} {shown} and holds its ground."
             if self.board is not None:
                 return f"Push: {t} {shown}. {self.push(target.id, monk.id, 15)}"
-            return f"Push: {t} {shown} and is pushed up to 15 feet away."
+            return f"Push: {self._unmoved(target) or f'{t} {shown} and is pushed up to 15 feet away.'}"
         if save.success:
             return f"Topple: {t} {shown} and stays up."
-        add_condition(target, "prone")
-        return f"Topple: {t} {shown} and falls Prone."
+        fell, why = add_condition(target, "prone")
+        return f"Topple: {t} {shown} and falls Prone." if fell else f"Topple: {why}"
 
     def stunning_strike(self: Encounter, srd: Srd) -> str:
         """After a hit with a Monk weapon or an Unarmed Strike, once a turn, 1 Focus Point: a Constitution save or

@@ -31,7 +31,7 @@ class Light:
 
 @dataclass
 class Zone:
-    """A spell's effect on squares: 'fog' (Fog Cloud) or 'magical-darkness' (Darkness)."""
+    """A spell's or a Gift's effect on squares: 'fog', 'magical-darkness', 'stones' or 'ice'."""
     kind: str
     squares: frozenset[Square] = field(default_factory=frozenset)
     caster_id: str = ""
@@ -39,8 +39,12 @@ class Zone:
     name: str = ""   # the spell's name, for the legend
 
 
-def in_zone(enc, sq: Square, kind: str) -> bool:
-    return any(z.kind == kind and sq in z.squares for z in getattr(enc, "zones", ()))
+OWN_DARK = "gift:black-tide"  # Darkness its maker can see through
+
+
+def in_zone(enc, sq: Square, kind: str, observer_id: str | None = None) -> bool:
+    return any(z.kind == kind and sq in z.squares and not (z.spell == OWN_DARK and z.caster_id == observer_id)
+               for z in getattr(enc, "zones", ()))
 
 
 def is_fog(enc, sq: Square) -> bool:
@@ -55,6 +59,7 @@ def torch(carrier: str | None = None, square: Square | None = None) -> Light:
     return Light(*TORCH, carrier=carrier, square=square)
 
 
+CANDLE = "candle"          # Pocket Candle: it can't be dropped or passed on
 LIGHT_SPELL = ("light", 20, 20)  # 2024 Light: Bright Light in a 20-foot radius and Dim Light for 20 feet more
 
 
@@ -75,12 +80,12 @@ def light_source_square(enc, light: Light) -> Square | None:
     return light.square
 
 
-def light_at(enc, sq: Square) -> str:
+def light_at(enc, sq: Square, observer_id: str | None = None) -> str:
     """The light level of a square: its base (the board's ambient light, or darkness on a darkness square),
     raised by any light source that reaches it. Walls block light. Magical darkness stays dark except where a
     magical light reaches it."""
     board = enc.board
-    magic_dark = in_zone(enc, sq, "magical-darkness")
+    magic_dark = in_zone(enc, sq, "magical-darkness", observer_id)
     level = "darkness" if magic_dark or board.terrain_at(sq) == "darkness" else board.ambient
     for light in getattr(enc, "lights", ()):
         src = light_source_square(enc, light)
@@ -118,10 +123,10 @@ def seen_level(enc, srd: Srd, observer_id: str, sq: Square) -> str:
     """How a square looks to this observer: 'bright', 'dim', 'darkness', or 'obscured' (fog)."""
     if is_fog(enc, sq):
         return "obscured"
-    level = light_at(enc, sq)
+    level = light_at(enc, sq, observer_id)
     observer = enc.combatants[observer_id]
     reach = darkvision(srd, observer)
-    if reach and level != "bright" and not in_zone(enc, sq, "magical-darkness") and enc.board.distance(enc.board.positions[observer_id], sq) <= reach:
+    if reach and level != "bright" and not in_zone(enc, sq, "magical-darkness", observer_id) and enc.board.distance(enc.board.positions[observer_id], sq) <= reach:
         level = LEVELS[LEVELS.index(level) + 1]
     return level
 
@@ -195,7 +200,7 @@ class LightFeatures:
     def drop_light(self, srd: Srd) -> str:
         """The current combatant drops a light it carries: free, once per turn (the free object interaction)."""
         me = self.combatants[self.current]
-        light = next((x for x in self.lights if x.carrier == me.id), None)
+        light = next((x for x in self.lights if x.carrier == me.id and x.kind != CANDLE), None)
         if light is None:
             raise ActionError(f"{me.name} isn't carrying a light.")
         if (me.id, "object-interaction") in self._once_per_turn:

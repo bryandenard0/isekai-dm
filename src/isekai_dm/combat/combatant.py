@@ -48,6 +48,8 @@ class Combatant:
     weak_save_types: frozenset[str] = frozenset()  # Gift drawback: Disadvantage on saves against these damage types
     grappling: str | None = None    # the id of the creature this one is holding
     sheathed: bool = False          # an Iai Blade in its scabbard, with a hand free to draw it
+    last_d20: int | None = None     # the last number they rolled on a d20 test (Traded Fate)
+    fight: object = field(default=None, repr=False, compare=False)   # the Encounter they are in, for Gifts that answer
     focused_blow: bool = False      # Concentrated Blow: the next draw has Advantage and double damage
 
     @property
@@ -74,7 +76,7 @@ def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: b
         speed=speed(srd, ch) + gift.get("speed", 0),
         ability_scores=dict(ch.ability_scores),
         save_bonuses={a: save_bonus(ch, a) for a in ABILITIES},
-        initiative_bonus=initiative_bonus(srd, ch),
+        initiative_bonus=initiative_bonus(srd, ch) + gift.get("initiative", 0),
         exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
         features=feature_indexes(srd, ch), effects=set(gift.get("effects", ())),
         weak_saves=gift.get("weak_saves", frozenset()), weak_save_types=gift.get("weak_save_types", frozenset()),
@@ -162,4 +164,7 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
         from isekai_dm.rules.resolve import rescue_roll
         rescue = rescue_roll(rescue_die, rng)
         total += rescue
+    c.last_d20 = d20.natural
+    if total < dc and c.fight is not None:
+        total += c.fight._lend(c, ability, dc, total)
     return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue)

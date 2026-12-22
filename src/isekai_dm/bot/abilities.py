@@ -4,8 +4,10 @@ from __future__ import annotations
 from isekai_dm.bot import BotError
 from isekai_dm.bot.gifts import story_gift
 from isekai_dm.bot.profiles import change_profile, load_profile
-from isekai_dm.combat.abilities import abilities_for, ability_uses
+from isekai_dm.combat import ActionError
+from isekai_dm.combat.abilities import abilities_for, ability_uses, find_ability
 from isekai_dm.combat.reactions import Reaction, reactions_of
+from isekai_dm.gifts.library import gift
 from isekai_dm.present.status import WIDTH, wrap_line
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.gift_uses import gift_uses_left
@@ -45,8 +47,26 @@ def abilities_text(srd: Srd, ch: Character, off: list[str]) -> str:
 
 def ability_lines(srd: Srd, ch: Character) -> list[str]:
     """One line per ability for the AI that reads plans."""
-    return [f"{a.name} ({a.cost}): {a.line}" + (f" Options: {', '.join(a.options)}." if a.options else "")
-            for a in abilities_for(srd, ch)]
+    mine = abilities_for(srd, ch)
+    lines = [f"{a.name} ({a.cost}): {a.line}" + (f" Options: {', '.join(a.options)}." if a.options else "")
+             for a in mine]
+    if ch.gift_id and not any(a.key == "gift" for a in mine):
+        lines.append(f"(Their Gift, {gift(ch.gift_id).name}, can't be planned: leave it out of the steps.)")
+    return lines
+
+
+def gift_answer(srd: Srd, ch: Character, text: str) -> str | None:
+    """What to say when a message that became no steps was about a Gift that can't be planned."""
+    if not ch.gift_id:
+        return None
+    name = gift(ch.gift_id).name
+    if "gift" not in text.lower().split() and name.lower() not in text.lower():
+        return None
+    try:
+        find_ability(srd, ch, name)
+    except ActionError as e:
+        return str(e)
+    return None
 
 
 def switch_reaction(store, server: str, ch: Character, r: Reaction, option: str | None) -> str:

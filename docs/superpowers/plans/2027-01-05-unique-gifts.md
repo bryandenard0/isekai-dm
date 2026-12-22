@@ -144,7 +144,7 @@ All but Quirk are the prices Gifts have now. A and S Gifts keep their quest, whi
 | **Paper Double** | Bonus Action: leave a paper copy of yourself. The next attack on you before your next turn hits it instead. | 1 / Long Rest | +1 use | Weak to fire |
 | **Red String** | Bonus Action: pull a willing ally within 60 ft to a free square beside you, safely. | 2 / Long Rest | +1 use | Slow |
 | **Heavy Shadow** | Bonus Action: a foe within 30 ft can't move until the end of its next turn (Strength save). | 1 / Long Rest | +1 use | Slow |
-| **Second Glance** | When you miss, roll the attack again and keep the new roll. | 2 / Long Rest | +1 use | Weak Wisdom saves |
+| **Second Glance** | When you miss, roll the attack again and keep the new roll. | 1 / Long Rest | +1 use | Weak Wisdom saves |
 | **Ricochet** | After you hit, another foe within 10 ft of the first takes half as much damage. | 1 / Short Rest | +1 use | Thin guard |
 | **Coward's Door** | After an attack hurts you, vanish and appear up to 15 ft away. | 1 / Short Rest | +5 ft | Weak Charisma saves |
 | **Nail Rain** | Bonus Action: 2d6 piercing damage in a 10-ft square within 60 ft (Dexterity save for half). | 1 / Long Rest | +1 die | Slow |
@@ -193,13 +193,13 @@ All but Quirk are the prices Gifts have now. A and S Gifts keep their quest, whi
 | **Spare Moment** | Take one more Bonus Action this turn. | 2 / Long Rest | +1 use | Blood price |
 | **Answering Steel** | Bonus Action: until your next turn, each foe that misses you in melee takes your weapon's damage, once. | 1 / Long Rest | +1 use | Exhaustion |
 | **Mirror Wound** | Reaction: a Critical Hit on you becomes an ordinary hit, and its extra dice hurt the attacker. | 1 / Long Rest | +1 use | Blood price |
-| **Blade Orchard** | Bonus Action: for a minute, a floating blade strikes a foe within 30 ft each turn, for 1d8 force damage. | 1 / Long Rest | +1 die | Exhaustion |
+| **Blade Orchard** | Bonus Action: for 3 rounds, a floating blade strikes a foe within 30 ft each turn, for 1d4 force damage. | 1 / Long Rest | +1 die | Exhaustion |
 | **Gate Step** | Bonus Action: you and one willing ally beside you appear up to 60 ft away. | 1 / Long Rest | +1 use | Poisoned |
 | **Storm's Ledger** | Each hit on you stores a charge, up to 4. Bonus Action: a 30-ft line deals 1d8 lightning damage per charge (Dexterity save for half). | 1 / Long Rest | one more charge | Blood price |
 | **Traded Fate** | Reaction: a foe's attack roll on an ally becomes the last number you rolled. | 2 / Long Rest | +1 use | Poisoned |
 | **Giant's Minute** | Bonus Action: for a minute you are Large, and your weapon hits deal +1d4 damage. | 1 / Long Rest | +1 die | Exhaustion |
 | **Hollow Point** | Your next attack ignores cover and Resistance. | 2 / Long Rest | +1 use | Blood price |
-| **Pyre Oath** | Bonus Action: name a foe. For this fight your hits on it deal +1d8 fire damage, and your hits on others deal half. | 1 / Long Rest | +1 die | Blood price |
+| **Pyre Oath** | Bonus Action: name a foe. Until it falls, your hits on it deal +1d8 fire damage, and your hits on others deal half. | 1 / Long Rest | +1 die | Blood price |
 | **Rewound Step** | At the end of your turn, be back where it began, free of any condition you gained during it. | 1 / Short Rest | +1 use | Poisoned |
 | **Captain's Breath** | Bonus Action: an ally who can hear you uses their Reaction to make one weapon attack. | 1 / Long Rest | +1 use | Exhaustion |
 | **Living Wall** | Bonus Action: for a minute you can't be moved, and allies beside you have Half Cover. | 1 / Long Rest | +1 use | Poisoned |
@@ -224,11 +224,11 @@ All but Quirk are the prices Gifts have now. A and S Gifts keep their quest, whi
 
 | Gift | What it does | Limit | Grows | Price |
 |---|---|---|---|---|
-| **Returning Tide** | Healing. When an ally within 30 ft drops to 0 HP, they regain 2d8 + your Proficiency Bonus HP. | 1 / Long Rest | +1 die | Deep Exhaustion |
+| **Returning Tide** | Healing. When an ally within 30 ft drops to 0 HP, they regain 1d8 + your Proficiency Bonus HP. | 1 / Long Rest | +1 die | Deep Exhaustion |
 | **Heart's Exchange** | Healing. Bonus Action: give an ally within 5 ft any number of your own HP. You can't go below 1. | 1 / Long Rest | +1 use at level 5 | Vulnerable to necrotic |
-| **Green Hour** | Healing. Bonus Action: for 3 rounds, a Bloodied ally who starts a turn within 10 ft of you regains 1d6 HP. | 1 / Long Rest | +1 die | Binding risk |
+| **Green Hour** | Healing. Bonus Action: for 3 rounds, a Bloodied ally still standing who starts a turn within 10 ft of you regains 2d6 HP. | 1 / Long Rest | +1 die | Binding risk |
 | **Stopped Clock** | Take another turn right after this one. In it you can't attack or deal damage. | 1 / Long Rest | +1 use at level 5 | Deep Exhaustion |
-| **Falling Star** | Bonus Action: mark a 20-ft square. At the start of your next turn a star lands there for 8d6 radiant damage (Dexterity save for half). It spares no one. | 1 / Long Rest | +1 die | Blinding risk |
+| **Falling Star** | Bonus Action: mark a 20-ft square. At the start of your next turn a star lands there for 3d6 radiant damage (Dexterity save for half). It spares no one. | 1 / Long Rest | +1 die | Blinding risk |
 | **Rising Shadow** | Bonus Action: your shadow stands up and fights for 3 rounds. It copies your weapon attack for half damage. | 1 / Long Rest | +1 use at level 5 | Vulnerable to radiant |
 | **Struck from the Book** | Bonus Action: name a damage type. Until your next turn it can't harm anyone in the fight. | 1 / Long Rest | +1 use at level 5 | Blinding risk |
 | **All Eyes** | Bonus Action: until your next turn, foes within 60 ft can attack only you (Wisdom save), and you take half damage. | 1 / Long Rest | +1 use at level 5 | Binding risk |

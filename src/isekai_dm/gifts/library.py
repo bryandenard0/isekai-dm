@@ -9,7 +9,7 @@ from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.generate import DATA_PATH, Library
 from isekai_dm.gifts.model import AnyGift, Gift, UniqueGift
 
-OFFERED = "old"                 # which library new offers come from: "old" | "unique"
+OFFERED = "unique"                 # which library new offers come from: "old" | "unique"
 
 
 @lru_cache(maxsize=1)
@@ -34,6 +34,18 @@ def gift(gift_id: str) -> AnyGift:
         return _by_id()[gift_id]
     except KeyError:
         raise GiftError(f"There's no Gift '{gift_id}' in the library.") from None
+
+
+@lru_cache(maxsize=1)
+def _tricks() -> dict[str, str]:
+    return {g.id: g.trick for g in unique_library()}
+
+
+def holds(ch, trick: str) -> UniqueGift | None:
+    """This character's Gift, when it is the unique one with this trick ("cats-landing"). `ch` may be None."""
+    if ch is None or not ch.gift_id or _tricks().get(ch.gift_id) != trick:
+        return None
+    return gift(ch.gift_id)
 
 
 def by_rank(rank: str) -> tuple[AnyGift, ...]:

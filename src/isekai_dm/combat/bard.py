@@ -95,7 +95,7 @@ class BardFeatures:
         if bard.character is None or CUTTING_WORDS not in bard.features:
             raise ActionError(f"{bard.name} doesn't have Cutting Words (College of Lore, Bard level 3).")
         require_can_act(bard)
-        if not self.turns[bard.id].reaction:
+        if not self.may_react(bard.id):
             raise ActionError(f"{bard.name} has already used their reaction.")
         if uses_left(srd, bard.character).get("bardic-inspiration", 0) == 0:
             raise ActionError(f"{bard.name} has no Bardic Inspiration left for Cutting Words.")

@@ -60,7 +60,7 @@ def core(srd):
     return BotCore(SqliteStore(), srd, Settings(), clock=lambda: ts(2027, 1, 10), rng=_random.Random(1))
 
 
-ADMIN_COMMANDS = [("admin_gift_off", {"name": "Spark Bloom"}), ("admin_gift_on", {"name": "Spark Bloom"}),
+ADMIN_COMMANDS = [("admin_gift_off", {"name": "Heart's Exchange"}), ("admin_gift_on", {"name": "Heart's Exchange"}),
                   ("admin_gifts", {}), ("admin_spend", {}), ("admin_claims", {})]
 
 
@@ -71,19 +71,19 @@ def test_non_admins_are_refused(core, command, args):
 
 
 def test_switch_a_gift_off_and_on(core):
-    core.command("g", "u1", "pregen", name="Kaito")                 # seed 1: Kaito takes Spark Bloom
-    [r] = core.command("g", "a1", "admin_gift_off", is_admin=True, name="spark bloom")
+    core.command("g", "u1", "pregen", name="Kaito")                 # seed 1: Kaito takes Heart's Exchange
+    [r] = core.command("g", "a1", "admin_gift_off", is_admin=True, name="heart's exchange")
     assert r.ephemeral
-    assert r.text == ("⛔ Spark Bloom (Rank S) is switched off: no new offers or sibling claims. "
+    assert r.text == ("⛔ Heart's Exchange (Rank S) is switched off: no new offers or sibling claims. "
                       "Its holders keep it for now: Kaito.")
     from isekai_dm.gifts.library import find
-    assert find("Spark Bloom").id in core.store.load_pool("g").disabled
-    [r] = core.command("g", "a1", "admin_gift_off", is_admin=True, name="Spark Bloom")
-    assert r.text == "Spark Bloom is already switched off."
+    assert find("Heart's Exchange").id in core.store.load_pool("g").disabled
+    [r] = core.command("g", "a1", "admin_gift_off", is_admin=True, name="Heart's Exchange")
+    assert r.text == "Heart's Exchange is already switched off."
     [r] = core.command("g", "a1", "admin_gifts", is_admin=True)
-    assert r.text == "⛔ Switched off: Spark Bloom (Rank S, held by Kaito)"
-    [r] = core.command("g", "a1", "admin_gift_on", is_admin=True, name="Spark Bloom")
-    assert r.text == "✅ Spark Bloom is back in the pool."
+    assert r.text == "⛔ Switched off: Heart's Exchange (Rank S, held by Kaito)"
+    [r] = core.command("g", "a1", "admin_gift_on", is_admin=True, name="Heart's Exchange")
+    assert r.text == "✅ Heart's Exchange is back in the pool."
     [r] = core.command("g", "a1", "admin_gifts", is_admin=True)
     assert r.text == "No Gifts are switched off."
 
@@ -115,11 +115,11 @@ def test_spend_command(core):
 # --- Task 4: sibling claims ---------------------------------------------------------------------
 
 def test_a_sibling_claim_goes_to_the_admins(core):
-    core.command("g", "u1", "pregen", name="Kaito")                 # Spark Bloom, Rank S
+    core.command("g", "u1", "pregen", name="Kaito")                 # Heart's Exchange, Rank S
     private, request = core.command("g", "u2", "sibling", name="Mei", of="kaito")
     assert private.ephemeral and private.text.startswith("The goddess considers the claim.")
     assert request.admin and not request.ephemeral
-    assert request.text == ("🩸 Sibling claim: <@u2> wants to play Mei as Kaito's sibling and inherit Spark Bloom "
+    assert request.text == ("🩸 Sibling claim: <@u2> wants to play Mei as Kaito's sibling and inherit Heart's Exchange "
                             "(Rank S). Bloodline: 1 of 3 living.")
     assert [(b.label, b.custom_id, b.style) for b in request.buttons] == [
         ("Approve", "isekai:approve:g:claim-1", "success"), ("Deny", "isekai:deny:g:claim-1", "danger")]
@@ -185,16 +185,16 @@ def test_approve_builds_the_sibling(core):
     edit, dm = core.button("g", "a1", "isekai:approve:g:claim-1", is_admin=True)
     assert edit.edit and edit.buttons == () and edit.text.endswith("\n✅ Approved by <@a1>.")
     assert dm.dm == "u2"
-    assert dm.text.startswith("The goddess agrees: Mei is Kaito's sibling and carries Spark Bloom. Check /status.")
+    assert dm.text.startswith("The goddess agrees: Mei is Kaito's sibling and carries Heart's Exchange. Check /status.")
     mei = core.store.character_of("g", "u2")
     kaito = core.store.character_of("g", "u1")
     assert mei.name == "Mei" and mei.gift_id == kaito.gift_id
     pool = core.store.load_pool("g")
     assert pool.holders_of(kaito.gift_id) == ("Kaito", "Mei")
-    assert "🩸 Family quest, shared with Kaito:" in dm.text           # Spark Bloom is Rank S
+    assert "🩸 Family quest, shared with Kaito:" in dm.text           # Heart's Exchange is Rank S
     assert core.store.load_request("g", "claim-1")["status"] == "approved"
     [r] = core.command("g", "u2", "status")
-    assert "STATUS · Mei" in r.text and "Spark Bloom" in r.text
+    assert "STATUS · Mei" in r.text and "Heart's Exchange" in r.text
 
 
 def test_no_family_quest_below_rank_a(core):

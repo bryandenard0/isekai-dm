@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.sight import can_see
 from isekai_dm.gifts.library import gift
+from isekai_dm.gifts.model import UniqueGift, power_text
+from isekai_dm.gifts.tricks import trick
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.features import feature_indexes, uses_left
 from isekai_dm.srd import Srd
@@ -42,13 +44,19 @@ REACTIONS = (
 )
 
 
+ALLIES_GIFTS = Reaction("allies-gifts", "Allies' Gifts", "Allies' Gifts may move you, or make you attack.")
+
+
 def reactions_of(srd: Srd, ch: Character) -> list[Reaction]:
     has = feature_indexes(srd, ch)
     out = [r for r in REACTIONS if r.feature in has]
     if ch.gift_id:
         g = gift(ch.gift_id)
         when = g.when
-        if when in ("hurt", "attacked"):
+        if isinstance(g, UniqueGift):
+            if g.where == "fight" and g.uses is not None and trick(g.trick).run is None and not trick(g.trick).next_attack:
+                out.insert(0, Reaction("gift", g.name, f"Your Gift. {power_text(g, ch.level)}"))
+        elif when in ("hurt", "attacked"):
             what = "an attack hits you" if when == "hurt" else "an attack would hit you"
             out.insert(0, Reaction("gift", g.name, f"Your Gift answers when {what}. It has a price."))
     return out
@@ -57,7 +65,7 @@ def reactions_of(srd: Srd, ch: Character) -> list[Reaction]:
 def find_reaction(srd: Srd, ch: Character, text: str) -> Reaction | None:
     from isekai_dm.combat.abilities import fold
     want = fold(text)
-    return next((r for r in reactions_of(srd, ch) if want in (fold(r.key), fold(r.name))), None)
+    return next((r for r in (*reactions_of(srd, ch), ALLIES_GIFTS) if want in (fold(r.key), fold(r.name))), None)
 
 
 def _answers(enc, srd: Srd, attacker, target, opportunity: bool, ranged: bool):
@@ -65,7 +73,7 @@ def _answers(enc, srd: Srd, attacker, target, opportunity: bool, ranged: bool):
     off = enc.auto_reactions
     if target.character is not None and target.id in off:
         mine = {r.key for r in reactions_of(srd, target.character)} - set(off[target.id])
-        if "gift" in mine:
+        if "gift" in mine and not isinstance(gift(target.character.gift_id), UniqueGift):
             near = opportunity or enc.board is None or enc.board.distance_between(attacker.id, target.id) <= 5
             yield "gift", target, {"target_gift": True}, lambda: enc._gift_reaction_ready(target, attacker, near)
         if "deflect-attacks" in mine:
@@ -95,7 +103,7 @@ def reactions_for(enc, srd: Srd, attacker, target, *, opportunity: bool = False,
     if getattr(enc, "auto_reactions", None) is None or attacker.side == target.side:
         return {}, None
     for key, who, kwargs, ready in _answers(enc, srd, attacker, target, opportunity, ranged):
-        if not enc.turns[who.id].reaction:
+        if not enc.may_react(who.id):
             continue
         try:
             ready()

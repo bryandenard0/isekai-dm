@@ -2,6 +2,8 @@
 purpose: every move and roll goes through the same Encounter calls a player's turn does."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.board import Square, shortest_path, step_cost
@@ -12,17 +14,27 @@ from isekai_dm.combat.sight import can_see
 from isekai_dm.present.combat_explain import explain_attack_line, explain_damage
 from isekai_dm.srd import Srd
 
+AFTER_A_FALL = tuple(f"🌀 {name}:" for name in ("Returning Tide", "Not Yet", "Last Word", "Bitter Aftertaste"))
+
 
 def attack_text(enc, a) -> list[str]:
     """The lines for one attack, as the engine reports it."""
     if a.target_id is None:
         return list(a.notes)
     attacker, target = enc.combatants[a.attacker_id], enc.combatants[a.target_id]
+    # What a Gift does because someone fell, and the HP it costs whoever was hit, read after the damage
+    notes, after = list(a.notes), []
+    if a.damage:
+        later = (*(AFTER_A_FALL if a.damage.dropped_to_zero or a.damage.knocked_out else ()),
+                 f"Drawback: {target.name} loses ")
+        at = next((i for i, n in enumerate(notes) if n.startswith(later)), len(notes))
+        notes, after = notes[:at], notes[at:]
+        a = replace(a, notes=tuple(notes))
     lines = [f"⚔️ {attacker.name} attacks {target.name} with {a.name}.",
              explain_attack_line(a, {cid: c.name for cid, c in enc.combatants.items()}, target.ac)]
     if a.damage:
         lines.append(explain_damage(a.damage, target.name, kind=target.kind))
-    return lines
+    return [*lines, *after]
 
 
 def _actions(srd: Srd, monster) -> tuple[list[str], list[tuple[str, int, int]]]:
@@ -112,14 +124,26 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
         require_can_act(me)
     except ActionError as e:             # turned, asleep or held: the turn is lost
         return [f"💫 {e}"]
+    up = enc.stand_up()
+    if up:
+        return [*up, *_act(enc, srd, me)]
+    return _act(enc, srd, me)
+
+
+def _act(enc, srd: Srd, me) -> list[str]:
     board = enc.board
     source = enc.fear_source(me)
     if source is not None:
         return _flee(enc, srd, me, source)
-    foes = [c for c in enc.combatants.values()
-            if c.side != me.side and c.conscious and c.id in board.positions and can_see(enc, srd, me.id, c.id)]
+    standing = [c for c in enc.combatants.values() if c.side != me.side and c.conscious and c.id in board.positions]
+    foes = [c for c in standing if can_see(enc, srd, me.id, c.id)]
+    only = enc.drawn_to(me.id)
+    if only is not None:                                      # All Eyes: no one else will do
+        foes = [c for c in foes if c.id == only]
     if not foes and enc.grapplers_of(me.id):
         return enc.escape_grapple(srd)[1]
+    if not foes and only is None:            # in Darkness or fog, whoever isn't hiding is still heard: Disadvantage
+        foes = [c for c in standing if c.id not in enc.hide_totals and enc._cover(me, c).level != "total"]
     if not foes:
         known = list(enc.known.get(me.side, {}).values())
         lines = _approach(enc, srd, me, [sq for s in known for sq in _squares_near(board, s, 5)])

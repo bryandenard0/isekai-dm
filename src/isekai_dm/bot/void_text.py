@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from isekai_dm.bot.kits import KITS
 from isekai_dm.bot.void import QUESTIONS, TYPED, skill_choice, typed_so_far
 from isekai_dm.gifts.library import gift
-from isekai_dm.gifts.model import drawback_text, heat_text, power_text
+from isekai_dm.gifts.model import drawback_text, heat_text, power_text, where_text
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
@@ -125,7 +125,8 @@ def kit_lines(srd: Srd, cls: str) -> list[str]:
 
 def gift_offer_text(gift_id: str) -> str:
     g = gift(gift_id)
-    lines = [f"{g.name} · Rank {g.rank} ({RANK_WORDS[g.rank]})", f"   {power_text(g)}",
+    where = where_text(g)
+    lines = [f"{g.name} · Rank {g.rank} ({RANK_WORDS[g.rank]})", f"   {where + ': ' if where else ''}{power_text(g)}",
              f"   Drawback: {drawback_text(g)}"]
     heat = heat_text(g)
     if heat:

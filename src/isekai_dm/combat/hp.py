@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import add_condition, remove_condition
+from isekai_dm.gifts.library import holds
+from isekai_dm.gifts.model import growth_steps
 from isekai_dm.rules.dice import Rng
 
 
@@ -35,14 +37,22 @@ class DeathSaveResult:
     regained_hp: bool
 
 
-def _adjust(c: Combatant, amount: int, damage_type: str, notes: list[str]) -> int:
+def _adjust(c: Combatant, amount: int, damage_type: str, notes: list[str], pierce: bool = False) -> int:
     kind = damage_type.strip().lower()
     if kind in c.immunities:
         notes.append(f"{c.name} is immune to {kind} damage.")
         return 0
-    if kind in c.resistances:
+    if c.fight is not None and amount and c.fight._struck_out(kind):
+        notes.append(f"{kind.title()} is struck from the book: it harms no one.")
+        return 0
+    if kind in c.resistances and not pierce:
         amount //= 2
         notes.append("resistant: halved")
+    elif c.fight is not None and c.fight._takes_half(c):
+        amount //= 2
+        notes.append("their Gift: halved")
+    if c.fight is not None and amount and c.fight._weathered(c, kind):
+        amount //= 2
     if kind in c.vulnerabilities:
         amount *= 2
         notes.append("vulnerable: doubled")
@@ -72,7 +82,7 @@ def apply_damage(c: Combatant, amount: int, damage_type: str, *, critical: bool 
 
 
 def apply_hit(c: Combatant, parts: list[tuple[int, str]], *, critical: bool = False,
-              nonlethal: bool = False) -> DamageReport:
+              nonlethal: bool = False, pierce: bool = False) -> DamageReport:
     """Apply one hit's damage (one or more damage types) as a single damage event."""
     notes: list[str] = []
     raw = sum(max(0, amount) for amount, _ in parts)
@@ -92,12 +102,15 @@ def apply_hit(c: Combatant, parts: list[tuple[int, str]], *, critical: bool = Fa
     for amount, kind in parts:
         key = kind.strip().lower()
         by_type[key] = by_type.get(key, 0) + max(0, amount)
-    taken_by_type = [(_adjust(c, amount, kind, notes), kind) for kind, amount in by_type.items()]
+    taken_by_type = [(_adjust(c, amount, kind, notes, pierce), kind) for kind, amount in by_type.items()]
     taken = sum(t for t, _ in taken_by_type)
     kinds = " and ".join(dict.fromkeys(k for t, k in taken_by_type if t > 0)) or types
     absorbed = min(c.temp_hp, taken)
     c.temp_hp -= absorbed
     remaining = taken - absorbed
+    if c.fight is not None and c.hp > 0:
+        spared = c.fight._debt_of_ash(c, remaining) or c.fight._not_yet_fallen(c, remaining)
+        taken, remaining = taken - spared, remaining - spared
     if remaining <= 0:
         return report(taken, absorbed, kinds=kinds)
 
@@ -105,7 +118,7 @@ def apply_hit(c: Combatant, parts: list[tuple[int, str]], *, critical: bool = Fa
         if c.protected or c.kind == "monster":
             return report(taken, absorbed, kinds=kinds)
         c.stable = False
-        added = 2 if critical else 1
+        added = 2 if critical and holds(c.character, "possums-mercy") is None else 1
         c.death_failures += added
         if remaining >= c.max_hp or c.death_failures >= 3:
             _die(c)
@@ -134,6 +147,17 @@ def apply_hit(c: Combatant, parts: list[tuple[int, str]], *, critical: bool = Fa
     return report(taken, absorbed, dropped=True, kinds=kinds)
 
 
+def collapse(c: Combatant, *, nonlethal: bool = False) -> DamageReport:
+    """Someone who should have fallen already falls now (Not Yet)."""
+    if nonlethal:
+        c.hp, c.knocked_out = 1, True
+        add_condition(c, "unconscious")
+    else:
+        _fall(c)
+        c.stable = c.protected
+    return DamageReport(c.id, 0, 0, 0, c.hp, not nonlethal, False, nonlethal, 0, ())
+
+
 def heal(c: Combatant, amount: int) -> int:
     if c.dead or amount <= 0:
         return 0
@@ -159,6 +183,9 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
         raise ValueError(f"{c.name} doesn't need to make a death saving throw.")
     roll = rng.randint(1, 20)
     grace = rng.randint(1, 4) if "street-grace" in c.effects else 0       # Street Blessing helps every save
+    c.last_d20 = roll
+    if holds(c.character, "possums-mercy"):
+        grace += growth_steps(c.character.level)
     regained = False
     if roll == 20:
         c.hp = 1

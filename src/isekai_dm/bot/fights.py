@@ -34,10 +34,13 @@ from isekai_dm.combat.lasting import HYPNOTIZED
 from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
+from isekai_dm.gifts.library import holds
+from isekai_dm.gifts.tricks.hooks import FROZEN
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
 from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -447,7 +450,8 @@ def disengages(s: dict) -> bool:
     """Whether this step lets the fighter leave reach safely."""
     return (s["kind"] == "disengage" or s.get("name") == "patient-defense"
             or (s.get("name"), s.get("option")) in (("cunning-action", "disengage"), ("step-of-the-wind", "focus"),
-                                                       ("stick-and-move", "disengage")))
+                                                       ("stick-and-move", "disengage"))
+            or s.get("label") == "Wall Walker")
 
 
 def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
@@ -611,7 +615,10 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
         return lines
     if k == "attack":
         flags, used, refused = change_attack(enc, srd, me, s["weapon"], changes, s["target"])
+        before = gift_uses_left(me.character) if flags.get("gift") else None
         a = enc.attack(srd, s["target"], s["weapon"], at=s.get("square"), **flags)
+        if before is not None and gift_uses_left(me.character) == before:       # it wasn't needed: the next attack may
+            used = [x for x in used if x["name"] != "gift"]
         _spent(fight, me, changes, used)
         fight.attacked.add(me.id)
         if a.damage and a.damage.taken:
@@ -709,10 +716,10 @@ def _note_reactions(fight: Fight) -> None:
 
 def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = None) -> list[str]:
     """`gripped`: whom they held as the turn began. That grip may have felled them already (Bone Bender)."""
-    lines: list[str] = []
+    lines = fight.enc.stand_up()
     changes: list[dict] = []
     swing: dict | None = None            # the attack whose extra attack the plan leaves to the engine
-    plan = fight.plans.get(me.id, [])
+    plan = _this_turn(fight, me, fight.plans.get(me.id, []))
     for i, s in enumerate(plan):
         if swing is not None and not (_waits_for_hit(srd, me, s) and _landed(fight, me)):
             lines += _extra_attacks(fight, srd, me, swing, changes)
@@ -740,6 +747,16 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = N
             swing = {"kind": "attack", "target": s["target"], "weapon": one_handed(srd, me)}
         lines += _opportunities(fight, srd)
     return lines + (_extra_attacks(fight, srd, me, swing, changes) if swing is not None else [])
+
+
+def _this_turn(fight: Fight, me: Combatant, plan: list[dict]) -> list[dict]:
+    """Stopped Clock: what the plan says after it belongs to the extra turn."""
+    if not holds(me.character, "stopped-clock"):
+        return plan
+    cut = next((i + 1 for i, s in enumerate(plan) if s.get("name") == "gift"), None)
+    if cut is None:
+        return plan
+    return plan[cut:] if FROZEN in me.effects else plan[:cut]
 
 
 def _opportunities(fight: Fight, srd: Srd) -> list[str]:
@@ -858,6 +875,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         dead |= {me.name} if me.dead else set()
         if me.conscious and enc.is_over() is None:            # the start of a turn can end the fight
             lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me, gripped)
+        lines += enc._drain_gifts()
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
         for n in fight.fighters.values():                  # killed outright, or by a hit while dying

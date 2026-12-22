@@ -44,7 +44,8 @@ def standing_drawback(ch) -> dict:
     return {"weak-type": {"weak_save_types": frozenset({g.opposite})},
             "weak-ability": {"weak_saves": frozenset({g.weak_save})},
             "slow": {"speed": -5}, "thin-guard": {"ac": -1},
-            "slow-start": {"effects": {SLOW_START}}}.get(g.drawback, unsteady)
+            "slow-start": {"effects": {SLOW_START}}}.get(g.drawback, unsteady) | (
+                {"initiative": g.number(ch.level)} if getattr(g, "trick", "") == "first-to-the-door" else {})
 
 
 def not_in_a_fight(g: UniqueGift) -> str:
@@ -216,13 +217,17 @@ class GiftFeatures:
         return []
 
     # --- using a Gift ------------------------------------------------------------
-    def use_gift(self: Encounter, srd: Srd, target_id: str | None = None) -> str:
+    def use_gift(self: Encounter, srd: Srd, target_id: str | None = None, *, option: str | None = None,
+                 amount: int | None = None) -> str:
         """Use the current creature's Gift: an on-hit Gift right after a hit this turn (no action, once per turn), or a
-        Bonus Action Gift. Reaction Gifts go through attack(target_gift=True); last-stand Gifts fire by themselves."""
+        Bonus Action Gift. Reaction Gifts go through attack(target_gift=True); last-stand Gifts fire by themselves. A unique Gift
+        (gifts/tricks) takes whatever it needs: a target, a square or another option, an amount."""
         c = self.actor
         g = self._holder(c)
         if isinstance(g, UniqueGift):
-            raise ActionError(not_in_a_fight(g))
+            if g.where != "fight":
+                raise ActionError(not_in_a_fight(g))
+            return "\n".join(self._use_trick(srd, c, g, {"target": target_id, "option": option, "amount": amount}))
         trigger = TRIGGERS[g.trigger]
         if trigger.when in ("hurt", "attacked"):
             raise ActionError(f"{g.name} is a Reaction: use it with target_gift=True when {c.name} is attacked.")
@@ -283,7 +288,7 @@ class GiftFeatures:
         if when not in ("hurt", "attacked"):
             raise ActionError(f"{g.name} isn't a Reaction Gift.")
         self._check_gift_uses(target, g)
-        if not self.turns[target.id].reaction:
+        if not self.may_react(target.id):
             raise ActionError(f"{target.name} has already used their reaction this round.")
         require_can_act(target)
         effect, theme = EFFECTS[g.effect], THEMES[g.theme]

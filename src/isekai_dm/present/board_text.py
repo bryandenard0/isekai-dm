@@ -5,10 +5,12 @@ from collections import Counter
 
 from isekai_dm.combat.board import Square
 
-TERRAIN_CELLS = {"wall": "███", "rubble": " ▒ ", "water": " ≈ ", "darkness": " ▓ ", "fog": " ░ "}
-TERRAIN_KEY = {"wall": "███ wall", "rubble": "▒ rubble", "water": "≈ water", "darkness": "▓ darkness", "fog": "░ fog"}
+TERRAIN_CELLS = {"wall": "███", "rubble": " ▒ ", "water": " ≈ ", "darkness": " ▓ ", "fog": " ░ ", "stones": " ▒ ",
+                 "ice": " ◇ "}
+TERRAIN_KEY = {"wall": "███ wall", "rubble": "▒ rubble", "water": "≈ water", "darkness": "▓ darkness", "fog": "░ fog",
+               "stones": "▒ loose stones", "ice": "◇ ice"}
 EMPTY, DEAD, HIDDEN, AREA = " · ", " ✝ ", " ? ", " * "
-ZONE_TERRAIN = {"fog": "fog", "magical-darkness": "darkness"}  # how a spell's zone draws
+ZONE_TERRAIN = {"fog": "fog", "magical-darkness": "darkness", "stones": "stones", "ice": "ice"}  # how a spell's zone draws
 _LETTERS = "ABCDEFGHIJKL"
 
 

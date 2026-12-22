@@ -60,6 +60,10 @@ def add_condition(c: Combatant, name: str) -> tuple[bool, str]:
             c.dead, c.hp, c.stable = True, 0, False
             return True, f"{c.name} reaches Exhaustion level 6 and dies."
         return True, f"{c.name} is at Exhaustion level {c.exhaustion}."
+    if cond == "prone" and cond not in c.conditions and c.fight is not None:
+        firm = c.fight._stands_firm(c)
+        if firm:
+            return False, firm
     c.conditions.add(cond)
     c.direct_conditions.add(cond)
     c.conditions.update(IMPLIES.get(cond, ()))
@@ -87,8 +91,11 @@ def d20_penalty(c: Combatant) -> int:
     return 0 if DUG_IN in c.effects else -2 * c.exhaustion
 
 
+_HELD_STILL = {"hypnotized", "gift-rooted", "gift-statue"}     # Hypnotic Pattern, Heavy Shadow, Statue Breath
+
+
 def effective_speed(c: Combatant, base: int) -> int:
-    if any(x in c.conditions for x in _SPEED_ZERO) or "hypnotized" in c.effects:
+    if any(x in c.conditions for x in _SPEED_ZERO) or c.effects & _HELD_STILL:
         return 0
     slow = 10 if "slowed" in c.effects else 0  # Slow mastery
     tired = 0 if DUG_IN in c.effects else 5 * c.exhaustion

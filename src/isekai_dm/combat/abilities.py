@@ -16,8 +16,9 @@ from isekai_dm.combat.pugilist import BLESSINGS
 from isekai_dm.combat.rogue import CUNNING_STRIKES, NO_POISON
 from isekai_dm.combat.tactics import attack_text
 from isekai_dm.gifts.library import gift
-from isekai_dm.gifts.model import UniqueGift
+from isekai_dm.gifts.model import UniqueGift, power_text
 from isekai_dm.gifts.parts import TRIGGERS
+from isekai_dm.gifts.tricks import trick
 from isekai_dm.gifts.use import not_in_a_fight
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.feats import has_feat
@@ -47,6 +48,7 @@ class Ability:
     option_needed: bool = False
     amount: bool = False                     # takes a number
     square: bool = False                     # its option is a board square; a target means the square past them
+    square_needed: bool = True               # False: it works without one too
     uses: str | None = None                  # the resource it draws on
     free_with: tuple[str | None, ...] = ()   # the options (None: no option) that work with nothing left to spend
 
@@ -329,12 +331,29 @@ ABILITY_NAMES = {a.key: a.name for a in _CLASS} | {k: m.name for k, m in METAMAG
     "punch-and-grab": "Punch and Grab"}
 
 
+def _trick_ability(g: UniqueGift, level: int) -> Ability | None:
+    """A unique Gift that is used, not one that answers by itself or works only in the story."""
+    t = trick(g.trick) if g.where == "fight" else None
+    if t is None or t.run is None:
+        return None
+    cost, timing = {"hit": ("after a hit", ON_HIT), "bonus": (B, NOW)}.get(g.when, (F, NOW))
+    if t.next_attack:
+        cost, timing = "with an attack", NEXT_ATTACK
+    return Ability("gift", g.name, cost, power_text(g, level).removeprefix("Bonus Action: ").removeprefix("Bonus Action, "),
+                   lambda enc, srd, me, s: enc.use_gift(srd, s.get("target"), option=s.get("option"),
+                                                        amount=s.get("amount")),
+                   None, timing, target="needed" if t.target else None, options=t.options, option_needed=t.option_needed,
+                   amount=t.amount, square=t.square is not None, square_needed=t.square == "needed", uses="gift")
+
+
 def _gift_ability(ch: Character) -> Ability | None:
     if not ch.gift_id:
         return None
     g = gift(ch.gift_id)
     when = g.when
-    if isinstance(g, UniqueGift) or when not in ("hit", "bonus"):
+    if isinstance(g, UniqueGift):
+        return _trick_ability(g, ch.level)
+    if when not in ("hit", "bonus"):
         return None
     return Ability("gift", g.name, "after a hit" if when == "hit" else B,
                    "Your Gift. It has a price: /status shows its effect and drawback.",
@@ -389,6 +408,8 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
     """The ability a player means. Raises ActionError with the nearest matches."""
     from isekai_dm.combat.reactions import find_reaction
     mine, want = abilities_for(srd, ch), fold(text)
+    if want == fold("my gift"):
+        want = text = "gift"
     for a in mine:
         if want in (fold(a.key), fold(a.name)):
             return a
@@ -399,7 +420,9 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
     if ch.gift_id and want in ("gift", fold(gift(ch.gift_id).name)):
         g = gift(ch.gift_id)
         if isinstance(g, UniqueGift):
-            raise ActionError(not_in_a_fight(g))
+            if g.where != "fight":
+                raise ActionError(not_in_a_fight(g))
+            raise ActionError(f"{g.name} is always on: {power_text(g, ch.level)}")
         raise ActionError(f"{g.name} fires by itself ({TRIGGERS[g.trigger].text[0].lower()}{TRIGGERS[g.trigger].text[1:]}).")
     part = [a for a in mine if len(want) > 2 and want in fold(a.name)]
     if len(part) == 1:
@@ -444,7 +467,9 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         raise ActionError(WHO)
     if a.square:
         where = raw.get("option") or raw.get("square")
-        if not where and "target" not in s:
+        if not where and a.square_needed and ("target" not in s or a.key == "gift"):
+            if a.key == "gift":
+                raise ActionError(f"Where? {a.name} needs a square, like E5.")
             raise ActionError(f"Where to? {a.name} needs a square, or the foe to dash past.")
         if where:
             s["option"] = str(where).upper()
@@ -515,6 +540,9 @@ def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict], target: s
             elif s["name"] == "haymaker":
                 enc._haymaker_ready(srd, me, weapon)
                 flags["haymaker"] = True
+            elif s["name"] == "gift":
+                enc._arm_ready(srd, me, weapon, enc.combatants[target])
+                flags["gift"] = True
             else:
                 continue
         except ActionError as e:
@@ -542,6 +570,9 @@ def metamagic_of(changes: list[dict], cast: dict) -> dict:
     return out
 
 
+HARMS = {"lands-aid", "fighting-words", "divine-smite"}        # hurts without an attack: a stopped clock forbids it
+
+
 def run_ability(enc, srd: Srd, step: dict) -> list[str]:
     """One ability step for the current combatant, through the engine. Its refusals propagate; an ability waiting for
     a hit that never came says so and spends nothing."""
@@ -555,6 +586,8 @@ def run_ability(enc, srd: Srd, step: dict) -> list[str]:
                   "cleave": _last_weapon(enc, srd, me, hit=True) is not None}[a.key]
         if not landed:
             return [f"{me.name}'s {a.name} needed a hit, so nothing was spent."]
+    if a.key in HARMS or (a.key == "turn-undead" and me.character.level >= 5):       # Sear Undead
+        enc._no_harm(me)
     result = a.run(enc, srd, me, step)
     if isinstance(result, str):
         return result.split("\n")

@@ -657,3 +657,11 @@ def test_the_ability_card_indents_what_it_wraps():
     lines = abilities_text(SRD, kit("Pugilist"), []).splitlines()
     assert len(abilities_for(SRD, kit("Pugilist"))) > 1 and lines[lines.index(
         next(x for x in lines[4:] if " · " in x)) - 1] == ""                       # a gap between abilities
+
+
+def test_allies_gifts_switch_off(lin3):
+    core, _, _ = core_with(lin3)
+    [r] = core.command("g", "u1", "ability", name="allies' gifts", option="off")
+    assert r.ephemeral and "Allies' Gifts is off" in r.text
+    from isekai_dm.bot.profiles import load_profile
+    assert load_profile(core.store, "g", "Lin")["reactions_off"] == ["allies-gifts"]

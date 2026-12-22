@@ -33,6 +33,8 @@ from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
 from isekai_dm.combat.teaching import TeachingFeatures
+from isekai_dm.gifts.tricks.hooks import FROZEN, STATUE, TrickFeatures
+from isekai_dm.gifts.tricks.strikes import FUMBLE
 from isekai_dm.gifts.use import SLOW_START, GiftFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
@@ -91,6 +93,8 @@ class Concentration:
 
 MM_NOTES = {"distant": "Distant Spell: range doubled.",
             "subtle": "Subtle Spell: no Verbal, Somatic or Material components."}
+TRICK_STATE = {"fight_gifts": dict, "lasting_gifts": list, "gift_notes": list, "turn_began": dict, "hurt_by": dict,
+               "last_blow": dict, "rhymes": dict, "fuses": set, "ash": dict, "charges": dict, "trades": list}
 CONCENTRATION_DC_MIN = 10
 CONCENTRATION_DC_MAX = 30
 
@@ -122,7 +126,7 @@ def knows_spare_the_dying(c: Combatant) -> bool:
 
 
 class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
-                GiftFeatures):
+                GiftFeatures, TrickFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
@@ -188,6 +192,17 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         self.wild_forms: dict[str, WildForm] = {}  # Druids in Wild Shape
         self.innate: dict[str, int] = {}  # Sorcerer -> round whose turn start ends Innate Sorcery  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
         self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
+        self._trick_state()
+        self._wake_gifts()
+
+    def _trick_state(self) -> None:
+        """What the unique Gifts remember in a fight (gifts/tricks)."""
+        for name, kind in TRICK_STATE.items():
+            self.__dict__.setdefault(name, kind())
+        self.again: str | None = self.__dict__.get("again")       # Stopped Clock: whose turn comes again
+        self.answered: str | None = None                          # what answered the attack being rolled: "gift" | "class"
+        self.striker: str | None = None                           # who is making that attack
+        self.marched: bool = self.__dict__.get("marched", False)  # Marching Song has had its moment
 
     def __setstate__(self, state: dict) -> None:
         """A fight saved by an older version lacks what was added since."""
@@ -196,6 +211,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         state.setdefault("auto_reactions", None)
         state.setdefault("reacted", [])
         self.__dict__.update(state)
+        self._trick_state()
+        for c in self.combatants.values():
+            c.fight = self
 
     # --- helpers -------------------------------------------------------
     def _get(self, combatant_id: str) -> Combatant:
@@ -215,13 +233,14 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         c.effects.discard("addled")  # Addle lasts until the start of the creature's next turn
         self._new_turn()
         self._until_next_turn(c.id)
+        over = self._tick_gifts("start", c.id)       # before Speed is counted, too
         self.turns[c.id] = TurnState(movement=self._speed_now(c), reaction=SLOW not in c.effects)
         if any(foe == c.id for _, foe in self._among_spirits()):
             self._once_per_turn.add((c.id, "among-spirits"))  # already at half Speed
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
                 del self.help_marks[target_id]
-        notes: list[str] = freed + self._gift_turn_start(c)
+        notes: list[str] = freed + over + self._gift_turn_start(c) + self._tricks_turn_start(c)
         c.effects.discard("reckless")  # Reckless Attack lasts until the start of your next turn
         for raging_id in list(self.rage_added):
             raging = self.combatants[raging_id]
@@ -327,20 +346,26 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         self._new_turn()
         self.end_turn_notes = (lingering + self._repeat_saves(self.current) + self._expire_timed(self.current)
                                + self._focus_fades(self.current)
-                               + self._gift_turn_end(self.current) + self._grapple_lapses())
+                               + self._gift_turn_end(self.current) + self._tricks_turn_end(self.current)
+                               + self._grapple_lapses())
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
                 self.rage_kept[self.current] = False
             else:
                 self.end_turn_notes += self.end_rage(self.current, "")
+        if self._another_turn():
+            return self.current
         for _ in range(len(self.order)):
             self._index += 1
             if self._index >= len(self.order):
                 self._index = 0
                 self.round += 1
-            if not self.combatants[self.order[self._index]].dead:
+                self._trade_places()
+            now = self.order[self._index]
+            if not self.combatants[now].dead:
                 break
-            self._until_next_turn(self.order[self._index])  # the turn the dead would have had
+            self._until_next_turn(now)  # the turn the dead would have had
+            self.end_turn_notes += self._tick_gifts("start", now) + self._tick_gifts("end", now)
         self.current = self.order[self._index]
         return self.current
 
@@ -351,6 +376,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         if c.id != self.current and kind != "reaction":
             raise ActionError(f"It's not {c.name}'s turn; only a reaction can be used now.")
         require_can_act(c)
+        if kind == "reaction" and self._hushed(c.id):
+            raise ActionError(f"Stillwater Hush: {c.name} can't take Reactions here.")
         turn = self.turns[c.id]
         if not getattr(turn, kind):
             raise ActionError(f"You've already used your {_KIND_WORDS[kind]} this turn.")
@@ -406,7 +433,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
 
     def help_attack(self, target_id: str) -> None:
         """Help (assist an attack): an enemy within 5 feet of the helper."""
-        self._require_within(self.actor, self._get(target_id), 5, "Help")
+        self._require_within(self.actor, self._get(target_id), self._help_reach(self.actor), "Help")
         self.use("action")
         self.help_marks[target_id] = self.current
 
@@ -418,7 +445,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                cutting_words: tuple[str, str] | None = None, at: str | None = None,
                target_gift: bool = False, uncanny_dodge: bool = False,
                cunning_strike: str | None = None, then: tuple[str, ...] = (),
-               haymaker: bool = False, cross_counter: bool = False,
+               haymaker: bool = False, cross_counter: bool = False, gift: bool = False,
                _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `at`: the square guessed for a target the attacker can't see because it is hidden (2024: you attack the
@@ -428,10 +455,13 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         Sneak Attack die.
         `then`: what an Unarmed Strike that hits also does: "grapple", "push" or "prone" (Heavy Hitter, Grappler).
         `haymaker`: bet a Moxie Point on this attack. `cross_counter`: the target Pugilist rolls with a melee hit.
+        `gift`: the attacker's own unique Gift changes this attack (Second Glance, Delayed Thunder, Long Eye, Hollow Point).
         `target_gift`: the target answers with its Reaction Gift if it fires (a would-be hit, or a hit)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
         self._check_attack_name(srd, attacker, weapon_or_action)
+        self._no_blows(attacker)
+        self._only_target(attacker, target)
         guessed = False
         whiff = None  # the guessed square, when the hidden target isn't there
         if self.board is not None and (at is not None or self._hidden_from(attacker, target)):
@@ -468,6 +498,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             self._then_ready(srd, attacker, target, weapon_or_action, then, reaction=reaction)
         if haymaker:
             self._haymaker_ready(srd, attacker, weapon_or_action)
+        armed = self._arm_ready(srd, attacker, weapon_or_action, target) if gift else None
         if whiff is not None:  # every check above ran, as for a right guess: no free probe
             result = self._whiff(srd, attacker, whiff, weapon_or_action, reaction=reaction)
             if haymaker:
@@ -516,7 +547,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
                                       attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,
-                                      disadvantage_from=disadvantage, max_damage=haymaker, **board_extra)
+                                      disadvantage_from=disadvantage, max_damage=haymaker, gift=armed, **board_extra)
         if haymaker:
             result = replace(result, notes=(*result.notes, self._haymaker_lands(srd, attacker, result.hit)))
         if countered.get("back"):
@@ -620,15 +651,39 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         return self._whiff(srd, attacker, sq, weapon, reaction=kwargs.get("reaction", False))
 
     def _resolve_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
-                        within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
-                        add_ability_to_damage: bool = True, attack_action: bool = True,
-                        damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = (),
-                        advantage_from: tuple[str, ...] = (), cover_bonus: int = 0,
-                        board_notes: tuple[str, ...] = (),
-                        flat_damage: tuple[tuple[str, int], ...] = (), max_damage: bool = False) -> CombatAttack:
-        """Roll one attack whose action cost is already paid, then run everything that follows it."""
+                        gift: str | None = None, shadow: bool = False, **kw) -> CombatAttack:
+        """Roll one attack whose action cost is already paid, then run everything that follows it. `gift`: the trick of
+        the attacker's Gift planned for it; `shadow`: it is the Rising Shadow's own copy."""
+        outer, self.answered, self.striker = (self.answered, self.striker), None, attacker.id
+        try:
+            torn = self._paper_double(attacker, target, weapon_or_action)
+            if torn is not None:
+                if attacker.character is not None and self._drawing(srd, attacker, weapon_or_action):
+                    self._draw(attacker, None, False)
+                return torn
+            if not shadow:
+                kw["damage_hook"] = self._one_answer(kw.get("damage_hook"))
+                kw["attack_hook"] = self._one_word(kw.get("attack_hook"))
+            swing = self._swing(srd, attacker, target, kw, gift, shadow)
+            result = self._roll_attack(srd, attacker, target, weapon_or_action, **kw)
+            return self._swung(srd, attacker, target, weapon_or_action, result, swing)
+        finally:
+            self.answered, self.striker = outer
+
+    def _roll_attack(self, srd: Srd, attacker: Combatant, target: Combatant, weapon_or_action: str, *,
+                     within_5ft: bool, ranged: bool, two_handed: bool = False, ally_adjacent: bool = False,
+                     add_ability_to_damage: bool = True, attack_action: bool = True,
+                     damage_hook=None, attack_hook=None, disadvantage_from: tuple[str, ...] = (),
+                     advantage_from: tuple[str, ...] = (), cover_bonus: int = 0,
+                     board_notes: tuple[str, ...] = (),
+                     flat_damage: tuple[tuple[str, int], ...] = (), max_damage: bool = False,
+                     extra_damage: tuple = (), d20_hook=None, crit_hook=None, sure: frozenset[int] = frozenset(),
+                     pierce: bool = False) -> CombatAttack:
         hp_before = target.hp
         disadvantage_from = (*disadvantage_from, *self._gift_attack_disadvantage(attacker))
+        if FUMBLE in attacker.effects:               # Butterfingers: only the next attack roll
+            attacker.effects.discard(FUMBLE)
+            disadvantage_from += ("Butterfingers",)
         if self.insults.get(attacker.id, target.id) != target.id:
             disadvantage_from += (f"{attacker.name} is seeing red at {self.combatants[self.insults[attacker.id]].name}",)
         if attacker.id in self.rage_added and target.side != attacker.side and attacker.id == self.current:
@@ -640,7 +695,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             del self.help_marks[target.id]
         kwargs = {"within_5ft": within_5ft, "ranged": ranged, "rng": self.rng, "nonlethal": self.nonlethal,
                   "help_from": help_from, "target_dodging": self.turns[target.id].dodging, "damage_hook": damage_hook,
-                  "attack_hook": attack_hook}
+                  "attack_hook": attack_hook, "d20_hook": d20_hook, "crit_hook": crit_hook, "sure": sure,
+                  "pierce": pierce}
         if disadvantage_from:
             kwargs["disadvantage_from"] = disadvantage_from
         if advantage_from:
@@ -655,14 +711,16 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         if drawing and attacker.focused_blow:
             kwargs["damage_hook"] = doubled if damage_hook is None else _chain(doubled, damage_hook)
         if beast is not None:
-            result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, **kwargs)
+            result = monster_attack(srd, attacker, target, weapon_or_action, stat_block=beast, extra_damage=extra_damage,
+                                    flat_damage=flat_damage, **kwargs)
         elif attacker.kind == "character":
             mods = attack_modifiers(self, srd, attacker, target, weapon_or_action, ranged=ranged,
                                     two_handed=two_handed, ally_adjacent=ally_adjacent)
             if not add_ability_to_damage:
                 mods = replace(mods, add_ability_to_damage=False)
             mods = replace(mods, rescue_die=self._held_die(attacker.id), max_damage=max_damage,
-                           flat_damage=(*mods.flat_damage, *(x for x in flat_damage if x[1])))
+                           flat_damage=(*mods.flat_damage, *(x for x in flat_damage if x[1])),
+                           extra_damage=(*mods.extra_damage, *extra_damage))
             if drawing:
                 mods = self._draw_mods(srd, attacker, mods)
             result = character_attack(srd, attacker, target, weapon_or_action, two_handed=two_handed, mods=mods,
@@ -812,6 +870,10 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             raise SpellError(f"{caster.name} can't cast spells in Wild Shape.")
         p = spell_profile(srd, spell)
         self._castable_now(p, targets)
+        if FROZEN in caster.effects and p.kind in ("attack", "save", "auto_damage"):
+            raise SpellError(f"The clock has stopped: {caster.name} can't attack or deal damage this turn.")
+        if STATUE in caster.effects and p.kind == "attack":
+            raise SpellError(f"{caster.name} stands like a statue and can't attack.")
         again = self._strikes_again(caster, p, slot_level, metamagic)
         if free:
             self._free_cast_ready(srd, caster, p)
@@ -1007,6 +1069,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                 notes += self.after_damage(o.target_id, o.damage)
         for t in resolved:
             notes += self._dark_ones_blessing(caster, t, hp_before[t.id])
+            if hp_before[t.id] > 0:
+                notes += self._grave_dirt(caster, t)
+        notes += self._drain_gifts()
         notes += self._grapple_lapses()
         return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc, again)
 
@@ -1031,9 +1096,11 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
     def after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         """After damage: a last-stand Gift first, then concentration (a Constitution save, or it ends if the caster is
         down or Incapacitated)."""
-        stand = self._gift_last_stand(self._get(target_id)) if report.dropped_to_zero else []
-        return (stand + self._after_damage(target_id, report) + self._unbowed(self._get(target_id), report)
-                + self._grapple_lapses())
+        c, fell = self._get(target_id), report.dropped_to_zero or report.knocked_out
+        stand = self._gift_last_stand(c) if report.dropped_to_zero else []
+        stand += self._on_the_brink(c) if fell else []
+        return (stand + self._after_damage(target_id, report) + self._unbowed(c, report)
+                + (self._tide_returns(c) if fell else []) + self._grapple_lapses())
 
     def _after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         c = self._get(target_id)
@@ -1068,7 +1135,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         notes = [f"{c.name} makes a Constitution save to keep concentrating on {conc.name}: {shown} vs DC {dc}."]
         if save.rescue:
             notes.append(self._rescue_note(c, save.rescue))
-        if not save.success:
+        steadied = self._steady(c, save)
+        if not save.success and save.total + steadied < dc:
             notes += self.end_concentration(target_id)
         return notes
 
