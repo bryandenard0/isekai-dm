@@ -88,15 +88,17 @@ FIGHT_STARTED = ("The fight has started; the board and initiative are posted. De
 # --- reading a player's plan ---------------------------------------------------------------------
 STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help", "ability")
 MAX_STEPS = 6
-ACTION_MAX_TOKENS = 400
+ACTION_MAX_TOKENS = 700
 _NULLABLE = {"type": ["string", "null"]}
 ACTION_SCHEMA = {
     "type": "object",
     "properties": {"steps": {"type": "array", "items": {
         "type": "object",
         "properties": {"kind": {"type": "string", "enum": list(STEP_KINDS)}, "square": _NULLABLE, "target": _NULLABLE,
-                       "weapon": _NULLABLE, "spell": _NULLABLE, "aim": _NULLABLE},
-        "required": ["kind", "square", "target", "weapon", "spell", "aim"], "additionalProperties": False}}},
+                       "weapon": _NULLABLE, "spell": _NULLABLE, "aim": _NULLABLE, "ability": _NULLABLE,
+                       "option": _NULLABLE, "amount": {"type": ["integer", "null"]}},
+        "required": ["kind", "square", "target", "weapon", "spell", "aim", "ability", "option", "amount"],
+        "additionalProperties": False}}},
     "required": ["steps"],
     "additionalProperties": False,
 }
@@ -104,18 +106,23 @@ ACTION_RULES = """You turn one player's message in a D&D fight into the steps th
 Only what the player said they do this turn; never add steps they didn't ask for, and never decide outcomes.
 Kinds: move (square: where to), attack (target: a name from the board's list; weapon: one of the character's, or
 null for the first), cast (spell: one the character has; target and/or square; aim: a direction for a cone or line,
-else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: an enemy, so an ally
-attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Medicine check).
-Squares are a column letter and a row number, like E5. At most 4 steps. If the message isn't an action in the fight,
+else null; amount: a spell slot's level if they name one, else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: an enemy, so an ally
+attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Medicine check),
+ability (ability: a name from the character's abilities below, never any other; target: who it is for, if it needs
+someone; option: one of its options, or null; amount: points or a slot level if they name one, else null).
+An ability marked "with an attack" or "with a spell" goes right before that step; one used "after a hit" goes right
+after the attack.
+Squares are a column letter and a row number, like E5. At most 6 steps. If the message isn't an action in the fight,
 return no steps."""
 
 
 def action_request(*, model: str, name: str, text: str, square: str, board: str, weapons: list[str],
-                   spells: list[str], others: list[str]):
+                   spells: list[str], others: list[str], abilities: list[str] = ()):
     from isekai_dm.ai.client import DMRequest
     content = "\n".join([
         f"## {name}", f"Square: {square}", f"Weapons: {', '.join(weapons) or 'none'}",
-        f"Spells: {', '.join(spells) or 'none'}", "", "## Everyone else on the board", *others, "",
+        f"Spells: {', '.join(spells) or 'none'}", "",
+        "## The character's abilities", *(abilities or ["none"]), "", "## Everyone else on the board", *others, "",
         "## The board", board, "", "## What the player wrote", text])
     return DMRequest(model=model, max_tokens=ACTION_MAX_TOKENS, effort="low", tools=[],
                      system=[{"type": "text", "text": ACTION_RULES}],

@@ -175,3 +175,203 @@ def test_old_plans_still_load(fighter1):
     again = load_fight(store, "g", "Lanterns")
     assert again.plans == f.plans and again.used == {}
     save_fight(store, "g", again)
+
+
+# --- Task 5: /ability --------------------------------------------------------------------------------------
+def core_with(ch, *squares, client=None, **kw):
+    from isekai_dm.bot.config import Settings
+    from isekai_dm.bot.core import BotCore
+    store, f, me = fight_with(ch, *squares, **kw)
+    from isekai_dm.bot.fights import save_fight
+    f.announced, f.deadline, f.thread = True, 1000.0, "t9"
+    save_fight(store, "g", f)
+    from isekai_dm.bot.sessions import start_session
+    start_session(store, "g", "u1", 5.0)
+    core = BotCore(store, SRD, Settings(), clock=lambda: 10.0, rng=random.Random(5), client=client, primer="")
+    core.thread_created("g", "Lanterns", "t9")
+    return core, f, me
+
+
+def now_fight(core):
+    from isekai_dm.bot.fights import load_fight
+    return load_fight(core.store, "g", "Lanterns")
+
+
+ALL3 = ("barbarian3", "mei3", "cleric3", "hana3", "fighter3", "lin3", "paladin3", "ranger3", "rogue3", "ren3",
+        "akira3", "wizard3")
+
+
+@pytest.mark.parametrize("fixture", ALL3)
+def test_the_list_fits_in_one_message(request, fixture):
+    ch = replace(request.getfixturevalue(fixture), gift_id=_gift_with("hurt").id)
+    core, _, _ = core_with(ch)
+    [r] = core.command("g", "u1", "ability")
+    assert r.ephemeral and len(r.text) <= 2000 and ch.name in r.text
+
+
+def test_the_list_shows_costs_uses_and_reactions(lin3):
+    core, _, _ = core_with(lin3)
+    [r] = core.command("g", "u1", "ability")
+    assert "Flurry of Blows · bonus action · 3 left" in r.text and "Deflect Attacks · on" in r.text
+    core.store.delete_fight("g", "Lanterns")
+    [r] = core.command("g", "u1", "ability")
+    assert "Flurry of Blows · bonus action · 3 left" in r.text
+    [r] = core.command("g", "u1", "ability", name="flurry")
+    assert r.ephemeral and r.text == "Flurry of Blows is for fights. Nothing was spent."
+
+
+def test_ability_adds_a_step_or_asks_who(barbarian3, mei3):
+    core, _, _ = core_with(barbarian3)
+    [r] = core.command("g", "u1", "ability", name="rage")
+    assert r.text == "📝 Goro: Rage." and r.channel == "t9"
+    core, _, _ = core_with(mei3)
+    [r] = core.command("g", "u1", "ability", name="bardic inspiration")
+    assert r.ephemeral and r.text == "Who? Add a target."
+
+
+def test_reactions_switch_off_and_on(lin3):
+    core, _, _ = core_with(lin3)
+    [r] = core.command("g", "u1", "ability", name="deflect attacks", option="off")
+    assert r.ephemeral and "Deflect Attacks is off" in r.text
+    assert now_fight(core).enc.auto_reactions["Lin"] == ["deflect-attacks"]
+    assert "Deflect Attacks · off" in core.command("g", "u1", "ability")[0].text
+    core.store.delete_fight("g", "Lanterns")
+    core.command("g", "u1", "ability", name="deflect attacks", option="on")
+    from isekai_dm.bot.profiles import load_profile
+    assert load_profile(core.store, "g", "Lin")["reactions_off"] == []
+    [r] = core.command("g", "u1", "ability", name="deflect attacks")
+    assert "is on" in r.text and "fires by itself" in r.text
+
+
+def test_cast_with_a_bigger_slot(wizard3):
+    core, _, _ = core_with(wizard3, "D4")
+    [r] = core.command("g", "u1", "cast", spell="Magic Missile", target="Goblin Warrior 1", slot=2)
+    assert "with a level 2 slot" in r.text
+    [r] = core.command("g", "u1", "cast", spell="Magic Missile", target="Goblin Warrior 1", slot=3)
+    assert r.ephemeral and "no level 3 spell slots left" in r.text
+    core.run(core.due(["g"])[0][0])
+    assert core.store.character_of("g", "u1") is not None
+    assert now_fight(core).enc.combatants[wizard3.name].character.slots_expended == {2: 1}
+
+
+def test_a_command_leaves_time_to_add_more(paladin3):
+    core, _, _ = core_with(paladin3)
+    core.command_grace = 15
+    now = [10.0]
+    core.clock = lambda: now[0]
+    [r] = core.command("g", "u1", "attack", target="Goblin Warrior 1")
+    assert "⏳ The round plays <t:25:R>; add more steps until then." in r.text
+    assert core.due(["g"])[0] == []
+    now[0] = 20.0
+    core.command("g", "u1", "ability", name="smite")
+    now[0] = 30.0
+    assert core.due(["g"])[0] == []
+    now[0] = 35.0
+    assert len(core.due(["g"])[0]) == 1
+
+
+def test_ability_choices_are_the_characters_own(lin3):
+    core, _, _ = core_with(lin3)
+    assert core.ability_choices("g", "u1", "fl") == ["Flurry of Blows", "Deflect Attacks"]
+    assert core.ability_choices("g", "nobody", "") == []
+
+
+# --- Task 6: reading abilities from a message ---------------------------------------------------------------
+def planned(*steps):
+    from isekai_dm.ai.client import ScriptedClient, Usage, json_result
+    from isekai_dm.ai.fight_ai import ACTION_SCHEMA
+    keys = ACTION_SCHEMA["properties"]["steps"]["items"]["required"]
+    return ScriptedClient([json_result({"steps": [dict.fromkeys(keys) | s for s in steps]}, Usage(10, 5))])
+
+
+def say(core, text):
+    core.message("g", "u1", "t9", text)
+    return core.run(core.due(["g"])[0][0])
+
+
+def test_words_become_abilities(barbarian3):
+    client = planned({"kind": "ability", "ability": "Rage"}, {"kind": "move", "square": "B4"},
+                     {"kind": "attack", "target": "Goblin Warrior 1"})
+    core, _, _ = core_with(barbarian3, "C4", client=client)
+    [r] = say(core, "I rage and charge the goblin")
+    assert r.text.startswith("📝 Goro: Rage, then move to B4, then attack Goblin Warrior 1")
+    content = client.requests[0].messages[0]["content"]
+    assert "Rage (bonus action): " in content and "Reckless Attack (with an attack): " in content
+    assert "Flurry" not in content
+
+
+def test_the_model_cant_grant_an_ability(fighter1):
+    core, _, _ = core_with(fighter1, client=planned({"kind": "ability", "ability": "Rage"}))
+    [r] = say(core, "I rage!")
+    assert "Mira has no Rage" in r.text and now_fight(core).plans == {}
+
+
+def test_the_schema_is_strict():
+    from isekai_dm.ai.fight_ai import ACTION_SCHEMA
+    item = ACTION_SCHEMA["properties"]["steps"]["items"]
+    assert set(item["required"]) == set(item["properties"]) >= {"ability", "option", "amount"}
+    assert item["additionalProperties"] is False
+    assert all("null" in v["type"] for k, v in item["properties"].items() if k != "kind")
+
+
+# --- Task 7: teaching ----------------------------------------------------------------------------------------
+def hints(replies):
+    return [r for r in replies if r.dm and r.text.startswith("💡 You could also try")]
+
+
+def play_round(core, *steps):
+    from isekai_dm.bot.fights import save_fight
+    f = now_fight(core)
+    f.announced = True
+    f.plans[f.fighters["u1"]] = check_steps(f, "u1", list(steps) or [{"kind": "dodge"}])
+    save_fight(core.store, "g", f)
+    return core.run(core.due(["g"])[0][0])
+
+
+def test_using_an_ability_passes_its_lesson_once(barbarian3):
+    from isekai_dm.bot.profiles import load_profile
+    core, _, _ = core_with(barbarian3, tough=False)
+    f = now_fight(core)
+    f.used["Goro"] = ["rage"]
+    for _ in range(2):
+        out = core._fight_over("g", f, "party")
+        core.store.save_fight("g", "Lanterns", f.to_doc())
+    learned = load_profile(core.store, "g", "Goro")["learned"]
+    assert learned.count("feature:barbarian-rage") == 1
+    assert "Rage" not in out[0].text                      # the second time it isn't news
+
+
+def test_hints_are_private_one_a_round_and_never_repeat(barbarian3):
+    core, _, _ = core_with(barbarian3)
+    [first_hint] = hints(play_round(core))
+    assert first_hint.dm == "u1" and "Rage" in first_hint.text
+    [second] = hints(play_round(core))
+    assert "Reckless Attack" in second.text
+    assert hints(play_round(core)) == []
+
+
+def test_no_hint_for_used_spent_learned_or_with_tips_off(barbarian3, fighter1):
+    core, _, _ = core_with(barbarian3)
+    assert "Reckless" in hints(play_round(core, ability("rage")))[0].text
+    core, _, _ = core_with(fighter1.__class__(**{**fighter1.__dict__, "resources_spent": {"second-wind": 2}}))
+    assert hints(play_round(core)) == []
+    core, _, _ = core_with(fighter1, learned=["feature:fighter-second-wind"])
+    assert hints(play_round(core)) == []
+    core, _, _ = core_with(fighter1, tips=False)
+    assert hints(play_round(core)) == []
+
+
+def test_uses_survive_a_restart_mid_fight(barbarian3):
+    core, _, _ = core_with(barbarian3)
+    play_round(core, ability("rage"))
+    f = now_fight(core)                                   # loaded again from the store, as after a restart
+    assert f.used == {"Goro": ["rage"]}
+    core._fight_over("g", f, "party")
+    assert core.store.character_of("g", "u1").resources_spent["rage"] == 1
+
+
+def test_teachable_features(srd, barbarian3):
+    from isekai_dm.bot.lessons import lessons_for
+    got = {x.key: x.teachable for x in lessons_for(srd, barbarian3)}
+    assert got["feature:barbarian-rage"] and got["feature:barbarian-reckless-attack"]
+    assert not got["feature:barbarian-danger-sense"]

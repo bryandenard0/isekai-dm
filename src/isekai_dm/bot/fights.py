@@ -271,7 +271,7 @@ def end_fight(store, server: str, fight: Fight) -> list[str]:
 # --- plans -------------------------------------------------------------------------------------------
 TABLE_TALK = "("
 UNREADABLE = "I couldn't turn that into an action. Try again, or use /move and /attack."
-OFFLINE = "The DM can't read plans right now. Use /move, /attack, /cast and /do."
+OFFLINE = "The DM can't read plans right now. Use /move, /attack, /cast, /ability and /do."
 
 
 def fighter_of(fight: Fight, player: str) -> Combatant:
@@ -433,13 +433,14 @@ def set_plan(store, server: str, fight: Fight, player: str, steps: list[dict]) -
     save_fight(store, server, fight)
 
 
-def add_step(store, server: str, fight: Fight, player: str, step: dict) -> list[dict]:
-    """A slash command adds one step to the player's plan this round."""
+def add_step(store, server: str, fight: Fight, player: str, step: dict, ready_at: float = 0.0) -> list[dict]:
+    """A slash command adds one step to the player's plan this round, which waits until `ready_at` for more."""
     name = fight.fighters[player]
     plan = [*fight.plans.get(name, []), step]
     if step["kind"] == "ability":
         plan = _in_place(fighter_of(fight, player), plan)
     steps = check_steps(fight, player, plan)
+    fight.ready_at = max(fight.ready_at, ready_at)
     set_plan(store, server, fight, player, steps)
     return steps
 
@@ -488,7 +489,11 @@ def round_due(fight: Fight, now: float) -> bool:
     """Once the prompt is up: every conscious fighter has a plan, or the deadline has passed."""
     if not fight.announced:
         return False
-    return now >= fight.deadline or all(n in fight.plans for n in conscious_fighters(fight))
+    return now >= fight.deadline or (now >= fight.ready_at and everyone_planned(fight))
+
+
+def everyone_planned(fight: Fight) -> bool:
+    return all(n in fight.plans for n in conscious_fighters(fight))
 
 
 def extend(store, server: str, fight: Fight, player: str) -> str:
@@ -557,6 +562,8 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
         r = enc.cast(srd, s["spell"], targets=[s["target"]] if s.get("target") else None, at=s.get("square"),
                      aim=s.get("aim"), slot_level=s.get("slot"), free=free, metamagic=meta or None)
         _spent(fight, me, changes, [x for x in changes if x["name"] in meta])
+        if free:
+            _tried(fight, me.id, "move-hunters-mark")          # the same feature: Favored Enemy
         if any(o.damage and o.damage.taken for o in r.outcomes):
             fight.hurt.add(me.id)
         if any(o.hit is not None for o in r.outcomes):

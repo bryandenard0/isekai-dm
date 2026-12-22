@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from isekai_dm.combat.abilities import abilities_for, ability_uses
+from isekai_dm.combat.reactions import reactions_of
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.spellcasting import casting_ability
 from isekai_dm.srd import Srd
@@ -58,10 +60,33 @@ def _features(srd: Srd, ch: Character) -> list[tuple[str, str]]:
 
 def lessons_for(srd: Srd, ch: Character) -> list[Lesson]:
     lessons = [Lesson(k, label, k in TEACHABLE) for k, label in CORE]
-    lessons += [Lesson(f"feature:{i}", name, False) for i, name in _features(srd, ch)]
+    active = {x.feature for x in [*abilities_for(srd, ch), *reactions_of(srd, ch)]}      # practised in fights
+    lessons += [Lesson(f"feature:{i}", name, i in active) for i, name in _features(srd, ch)]
     if casting_ability(srd, ch):
         lessons.append(Lesson("spellcasting", "Spellcasting", False))
     return lessons
+
+
+def features_used(srd: Srd, ch: Character, used: list[str]) -> list[Lesson]:
+    """The class-feature lessons behind the abilities and reactions a character used in a fight."""
+    mine = {x.key: x.feature for x in [*abilities_for(srd, ch), *reactions_of(srd, ch)]}
+    keys = {f"feature:{mine[k]}" for k in used if mine.get(k)}
+    return [x for x in lessons_for(srd, ch) if x.key in keys]
+
+
+NO_HINT = frozenset({"leave-wild-shape", "move-hunters-mark", "convert-spell-slot"})     # they only follow another
+
+
+def ability_hint(srd: Srd, ch: Character, learned: list[str], tried: list[str]) -> tuple[str, str] | None:
+    """(ability key, private line) for one ability whose lesson is missing, that has uses left and isn't in `tried`."""
+    for a in abilities_for(srd, ch):
+        if a.feature is None or f"feature:{a.feature}" in learned or a.key in tried or a.key in NO_HINT:
+            continue
+        if ability_uses(srd, ch, a) == 0:
+            continue
+        return a.key, (f"💡 You could also try {a.name} ({a.cost}): {a.line} Say so in your plan, or use "
+                       f"/ability {a.name}.")
+    return None
 
 
 def missing(profile: dict, lessons: list[Lesson]) -> list[Lesson]:

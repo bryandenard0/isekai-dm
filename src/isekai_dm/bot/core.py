@@ -28,6 +28,7 @@ from isekai_dm.ai.void_ai import (
     validate_draft,
 )
 from isekai_dm.bot import BotError
+from isekai_dm.bot.abilities import abilities_text, ability_lines, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
     claim_sibling,
@@ -56,10 +57,12 @@ from isekai_dm.bot.fights import (
     add_step,
     board_image,
     board_text,
+    castable,
     check_steps,
     disengage_first,
     echo,
     end_fight,
+    everyone_planned,
     extend,
     fighter_of,
     hidden,
@@ -76,7 +79,15 @@ from isekai_dm.bot.fights import (
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
-from isekai_dm.bot.lessons import CORE, DEATH_SAVE_TIP, DEATH_SAVES, fight_lessons, lessons_for
+from isekai_dm.bot.lessons import (
+    CORE,
+    DEATH_SAVE_TIP,
+    DEATH_SAVES,
+    ability_hint,
+    features_used,
+    fight_lessons,
+    lessons_for,
+)
 from isekai_dm.bot.logs import HEARTBEAT_EVERY, Heartbeat
 from isekai_dm.bot.parties import (
     create_party,
@@ -134,6 +145,9 @@ from isekai_dm.bot.void import (
 from isekai_dm.bot.void import load as load_creation
 from isekai_dm.bot.void import set_thread as set_void_thread
 from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_tour
+from isekai_dm.combat import ActionError
+from isekai_dm.combat.abilities import abilities_for, find_ability, fold
+from isekai_dm.combat.reactions import find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
@@ -232,7 +246,9 @@ def _replies(text: str, **kw) -> list[Reply]:
 
 class BotCore:
     def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
-                 rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None) -> None:
+                 rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None,
+                 command_grace: float = 0.0) -> None:
+        self.command_grace = command_grace               # seconds a round waits for more steps after a command
         self.store, self.srd, self.settings, self.clock = store, srd, settings, clock
         self.rng = rng or random.Random()
         self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
@@ -819,8 +835,8 @@ class BotCore:
                       and not fight.enc._hidden_from(me, c)]
             request = action_request(model=self.settings.helper_model, name=me.name, text=turn.lines[0],
                                      square=fight.enc.position(me.id), board=board_text(fight, me.id),
-                                     weapons=list(ch.weapons), spells=[*ch.cantrips, *ch.prepared_spells],
-                                     others=others)
+                                     weapons=list(ch.weapons), spells=castable(self.srd, ch), others=others,
+                                     abilities=ability_lines(self.srd, ch))
             result = self.dm.helper(turn.server, request, f"fight plan {turn.party}")
             if result is None:
                 return _replies(FIGHT_OFFLINE, channel=turn.thread)
@@ -894,6 +910,11 @@ class BotCore:
             change_profile(self.store, server, name,
                            lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
             labels = [label for k, label in CORE if k in keys]
+            known = load_profile(self.store, server, name)["learned"]
+            new = [x for x in features_used(self.srd, fight.enc.combatants[name].character, fight.used.get(name, []))
+                   if x.key not in known]
+            change_profile(self.store, server, name, lambda p, new=new: p["learned"].extend(x.key for x in new))
+            labels += [x.label for x in new]
             learned.append(f"📚 {name} learned: {', '.join(labels)}.")
         if fight.kind == "tournament":
             lines, note = self._match_over(server, fight, winner == "party", now)
@@ -1066,11 +1087,27 @@ class BotCore:
         if fight is None or fight.announced:
             return []
         fight.announced = True
+        hints = self._ability_hints(server, fight)
         save_fight(self.store, server, fight)
         more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
         image = board_image(fight)
         text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
-        return [Reply(text, channel=thread or fight.thread, buttons=(more,), image=image)]
+        return [*hints, Reply(text, channel=thread or fight.thread, buttons=(more,), image=image)]
+
+    def _ability_hints(self, server: str, fight) -> list[Reply]:
+        """At most one ability per fighter this round that they haven't tried, as a direct message (/tips off stops
+        it). Marks them as given; the caller saves the fight."""
+        out = []
+        for player, name in fight.fighters.items():
+            c, profile = fight.enc.combatants[name], load_profile(self.store, server, name)
+            if not c.conscious or not tips_on(profile):
+                continue
+            tried = [*fight.used.get(name, []), *fight.hinted.get(name, [])]
+            hint = ability_hint(self.srd, c.character, profile["learned"], tried)
+            if hint is not None:
+                fight.hinted.setdefault(name, []).append(hint[0])
+                out.append(Reply(hint[1], dm=player))
+        return out
 
     def _board_reply(self, fight, viewer: str, *, overlay=None, glow: bool = False, **kw) -> Reply:
         """A viewer's own board: the image, or the text board without Pillow."""
@@ -1086,7 +1123,8 @@ class BotCore:
 
     def _add_step(self, server, player, step: dict) -> list[Reply]:
         fight = self._my_fight(server, player)
-        steps = add_step(self.store, server, fight, player, step)
+        ready_at = self.clock() + self.command_grace if self.command_grace else 0.0
+        steps = add_step(self.store, server, fight, player, step, ready_at)
         if hidden(fight, player):
             return [Reply(f"📝 {fight.fighters[player]} has a plan.", channel=fight.thread),
                     self._echo(server, fight, player, steps, ephemeral=True)]
@@ -1095,6 +1133,8 @@ class BotCore:
     def _echo(self, server: str, fight, player: str, steps: list[dict], **kw) -> Reply:
         """The plan's echo; with the opportunity-attack warning it carries Move anyway and Disengage first."""
         text = echo(fight, self.srd, player, steps)
+        if fight.ready_at > self.clock() and everyone_planned(fight):
+            text += f"\n⏳ The round plays <t:{int(fight.ready_at)}:R>; add more steps until then."
         buttons = ()
         if warning(fight, self.srd, player, steps):
             base = f"isekai:fight:{server}:{fight.party}:{{}}:{player}:{fight.round}:{plan_digest(steps)}"
@@ -1107,8 +1147,44 @@ class BotCore:
     def _cmd_attack(self, server, player, target: str, weapon: str | None = None):
         return self._add_step(server, player, {"kind": "attack", "target": target, "weapon": weapon})
 
-    def _cmd_cast(self, server, player, spell: str, target: str | None = None, square: str | None = None):
-        return self._add_step(server, player, {"kind": "cast", "spell": spell, "target": target, "square": square})
+    def _cmd_cast(self, server, player, spell: str, target: str | None = None, square: str | None = None,
+                  slot: int | None = None):
+        return self._add_step(server, player, {"kind": "cast", "spell": spell, "target": target, "square": square,
+                                               "slot": slot})
+
+    def _cmd_ability(self, server, player, name: str | None = None, target: str | None = None,
+                     option: str | None = None, amount: int | None = None):
+        """Add a class ability or Gift to the plan; without a name, the private list; a reaction's name with on or off
+        switches it."""
+        try:
+            fight = self._my_fight(server, player)
+        except BotError:
+            fight = None
+        ch = self._own_character(server, player)
+        if fight is not None:
+            ch = fight.enc.combatants[fight.fighters[player]].character      # what is left right now
+        if not name:
+            off = load_profile(self.store, server, ch.name)["reactions_off"]
+            return _replies(abilities_text(self.srd, ch, off), ephemeral=True, code=True)
+        try:
+            reaction = find_reaction(self.srd, ch, name)
+            if reaction is not None:
+                return [Reply(switch_reaction(self.store, server, ch, reaction, option, fight), ephemeral=True)]
+            if fight is None:
+                return [Reply(f"{find_ability(self.srd, ch, name).name} is for fights. Nothing was spent.",
+                              ephemeral=True)]
+        except ActionError as e:
+            raise BotError(str(e)) from e
+        return self._add_step(server, player, {"kind": "ability", "name": name, "target": target, "option": option,
+                                               "amount": amount})
+
+    def ability_choices(self, server: str, player: str, typed: str) -> list[str]:
+        """The names Discord suggests while a player types /ability: their own character's, at most 25."""
+        ch = self.store.character_of(server, player)
+        if ch is None:
+            return []
+        names = [x.name for x in [*abilities_for(self.srd, ch), *reactions_of(self.srd, ch)]]
+        return [n for n in names if fold(typed) in fold(n)][:25]
 
     def _cmd_do(self, server, player, action: str, target: str | None = None):
         return self._add_step(server, player, {"kind": action, "target": target})
