@@ -14,7 +14,7 @@ from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_attack_line, explain_damage, explain_initiative
 from isekai_dm.srd import load_srd
 
-BOARD_SEED = 2
+BOARD_SEED = 10
 GATE = {
     "size": [10, 8],
     "terrain": {"wall": ["E1", "E2", "E3", "E5", "E6", "E7", "E8"], "rubble": ["F4", "F5"], "water": ["C7", "D7"]},

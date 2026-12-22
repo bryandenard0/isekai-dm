@@ -85,4 +85,4 @@ def test_initiative_lines(srd, kaito):
     k = from_character(srd, kaito)
     g = from_monster(srd, "goblin-warrior", combatant_id="goblin-1")
     enc = Encounter([k, g], FixedRng([14, 10]))
-    assert explain_initiative(enc, {"Kaito": "Kaito", "goblin-1": "Goblin 1"}) == "1. Kaito (17)\n2. Goblin 1 (12)"
+    assert explain_initiative(enc, {"Kaito": "Kaito", "goblin-1": "Goblin 1"}) == "1. Kaito (19)\n2. Goblin 1 (12)"

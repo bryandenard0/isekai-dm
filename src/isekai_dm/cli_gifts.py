@@ -19,7 +19,7 @@ from isekai_dm.rules.character import build_character
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.srd import load_srd
 
-GIFTS_SEED = 1
+GIFTS_SEED = 2
 PLAYER = "player-hana"
 
 

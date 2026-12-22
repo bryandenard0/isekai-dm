@@ -290,3 +290,11 @@ def akira3(srd, akira):
     from helpers import AKIRA_3, AKIRA_4
     two = level_up(srd, akira, invocations=["Agonizing Blast: Eldritch Blast", "Fiendish Vigor"], prepared=AKIRA_3)
     return level_up(srd, two, subclass="Fiend Patron", prepared=AKIRA_4)
+
+
+@pytest.fixture
+def no_feats(monkeypatch):
+    """For tests that script every die of some other rule: Soldiers don't roll Savage Attacker's second roll and
+    Criminals don't add Alert. The feats have their own tests (test_feats.py)."""
+    for module in ("combat.class_features", "rules.derived"):
+        monkeypatch.setattr(f"isekai_dm.{module}.has_feat", lambda srd, ch, index: False)

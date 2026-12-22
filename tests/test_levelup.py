@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from isekai_dm.combat.combatant import from_character, from_monster
@@ -92,10 +94,9 @@ def test_devotion_spells(srd, paladin1):
     assert set(always_prepared(srd, p3)) == {"divine-smite", "protection-from-evil-and-good", "shield-of-faith"}
 
 
-def test_no_level_4_yet(srd, fighter1):
-    f3 = level_up(srd, level_up(srd, fighter1), subclass="Champion")
+def test_no_level_6_yet(srd, fighter1):
     with pytest.raises(CreationError, match="later update"):
-        level_up(srd, f3)
+        level_up(srd, replace(fighter1, level=5))
 
 
 def test_monk_levels_without_choices(srd, lin):

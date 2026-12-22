@@ -8,6 +8,8 @@ from isekai_dm.rules.dice import FixedRng
 from isekai_dm.rules.features import tactical_mind, uses_left
 from isekai_dm.rules.resolve import ability_check
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def test_second_wind(srd, fighter3):
     enc, mira, _ = fight(srd, fighter3, [7], hp=10)

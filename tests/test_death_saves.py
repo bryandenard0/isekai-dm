@@ -142,6 +142,8 @@ def test_a_tender_without_it_makes_the_medicine_check(srd, kaito, mira):
 # --- saving a dying ally (Task 2) --------------------------------------------------------------------
 from isekai_dm.combat.board import Board
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def _boarded(srd, *chars, squares=("A1", "A2", "A3")):
     """Characters on a board in initiative order (the first acts first), and a goblin far away."""

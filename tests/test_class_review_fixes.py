@@ -12,6 +12,8 @@ from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.features import choose_class_options, uses_left
 from isekai_dm.rules.levelup import level_up, level_up_summary
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 # 1. The Light property gives one extra attack, whether it uses the Bonus Action or (with Nick) the Attack action
 def test_only_one_offhand_attack_per_turn(srd, rogue3):

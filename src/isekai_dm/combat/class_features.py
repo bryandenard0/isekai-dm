@@ -22,6 +22,7 @@ from isekai_dm.combat.spells import PUSHABLE, _size
 from isekai_dm.combat.warlock import WarlockFeatures
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
+from isekai_dm.rules.feats import has_feat
 from isekai_dm.rules.features import RESOURCES, class_specific, spend, uses_left
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.resolve import _attack_ability
@@ -103,7 +104,10 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
     if (ch is not None and ch.fighting_style == "great-weapon-fighting" and _is_melee(record)
             and ("two-handed" in props or ("versatile" in props and two_handed))):
         great_weapon = True
+    savage = (ch is not None and record["index"] != "unarmed-strike" and has_feat(srd, ch, "savage-attacker")
+              and (attacker.id, "savage-attacker") not in enc._once_per_turn)
     return AttackMods(extra_parts=tuple(extra_parts), crit_on=crit_on, great_weapon=great_weapon,
+                      savage=savage,
                       advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage),
                       sneak_dice=sneak_dice, ally_adjacent=ally_adjacent,
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)

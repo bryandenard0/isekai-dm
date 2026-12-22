@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from isekai_dm.rules.abilities import modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.feats import has_feat
 from isekai_dm.srd import Srd
 
 
@@ -59,5 +60,7 @@ def passive_perception(srd: Srd, ch: Character) -> int:
     return 10 + skill_bonus(srd, ch, "perception")
 
 
-def initiative_bonus(ch: Character) -> int:
-    return modifier(ch.ability_scores["dex"])
+def initiative_bonus(srd: Srd, ch: Character) -> int:
+    """Dexterity, plus the proficiency bonus with the Alert feat."""
+    alert = proficiency_bonus(ch.level) if has_feat(srd, ch, "alert") else 0
+    return modifier(ch.ability_scores["dex"]) + alert

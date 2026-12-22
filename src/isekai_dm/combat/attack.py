@@ -14,6 +14,7 @@ from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, combine_mo
 from isekai_dm.rules.resolve import weapon_attack
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
+SAVAGE = "Savage Attacker"
 _RIDER = re.compile(r",\s*and (the target [^.]+)\.", re.IGNORECASE)
 _DICE_IN_TEXT = re.compile(r"\(\s*\d+d\d+(?:\s*[+\u2212-]\s*\d+)?\s*\)\s+[A-Za-z]+\s+damage", re.IGNORECASE)
 
@@ -47,6 +48,7 @@ class AttackMods:
     extra_parts: tuple[tuple[str, int], ...] = ()
     crit_on: int = 20
     great_weapon: bool = False
+    savage: bool = False  # Savage Attacker is ready: roll the weapon's dice twice
     advantage: tuple[str, ...] = ()
     disadvantage: tuple[str, ...] = ()
     extra_damage: tuple[tuple[str, str, str | None], ...] = ()  # (label, dice, type; None = the weapon's)
@@ -150,16 +152,20 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
         extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice, None))
     res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac + cover_bonus, rng=rng, mode=ctx.mode,
                         two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
-                        auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon,
+                        auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon, savage=mods.savage,
                         add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
                         flat_damage=mods.flat_damage, martial_arts=mods.martial_arts,
                         damage_type=mods.damage_type, rescue_die=mods.rescue_die, attack_hook=attack_hook)
     damage = None
     hook_notes: list[str] = []
+    if res.savage:
+        a, b = res.savage
+        hook_notes.append(f"{SAVAGE}: rolled {a} and {b}, kept {max(a, b)}.")
     if res.hit:
         parts = [(res.damage, res.damage_type)] + [(n, kind) for _, n, kind in res.extra]
         if damage_hook is not None:
-            parts, hook_notes = damage_hook(parts)
+            parts, more = damage_hook(parts)
+            hook_notes += more
         damage = apply_hit(target, parts, critical=res.critical, nonlethal=nonlethal)
     return CombatAttack(attacker.id, target.id, res.weapon.display_name, res.roll, res.attack_bonus, res.hit,
                         res.critical, damage, ctx, (), mods.notes + tuple(hook_notes), res.extra,

@@ -8,6 +8,8 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.conditions import add_condition
 from isekai_dm.present.board_text import token_labels
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def lay(party=("A1",), goblins=("A8", "H8"), walls=(), size=(8, 8)):
     return {"size": list(size), "terrain": {"wall": list(walls)},

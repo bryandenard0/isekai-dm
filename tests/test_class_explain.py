@@ -1,6 +1,9 @@
+import pytest
 from helpers import fight
 
 from isekai_dm.present.combat_explain import explain_attack_line
+
+pytestmark = pytest.mark.usefixtures("no_feats")
 
 NAMES = {"Kaito": "Kaito", "goblin-1": "Goblin 1"}
 

@@ -7,6 +7,8 @@ from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.features import uses_left
 from isekai_dm.rules.levelup import level_up
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 # 1. Cutting Words that cut a hit to 0 leaves nothing for Deflect Attacks to deflect
 def test_deflect_skipped_when_cutting_words_zeroes_damage(srd, lin3, mei3):

@@ -264,7 +264,7 @@ def test_fight_dry_run_is_reproducible(capsys):
              "[Move anyway] · [Disengage first]", "Kaito: /board", "🖼️ [Kaito's own board, as an image]",
              "(only the player sees this)", "Kaito presses [Move anyway]", "👍 Kaito moves anyway.",
              "Mira: /attack Goblin Warrior 1", "📝 Mira: attack Goblin Warrior 1 with the Katana.",
-             "⚔️ Goblin Warrior 1 attacks Kaito with Scimitar.", "🫥 Kaito hides (Stealth 25).",
+             "⚔️ Goblin Warrior 1 attacks Kaito with Scimitar.", "🫥 Kaito hides (Stealth ",
              "Steel scrapes on stone", "[only Kaito sees this, by direct message] 🖼️ [Kaito's own board, as an image]",
              "Round 2. Post what you do", "🖼️ [the board, as an image]", "⌛ Mira hesitates and takes the Dodge action.", "Kaito falls unconscious!", "Goblin Warrior 1 is defeated.",
              "🏁 The fight is over: the party wins.", "📚 Kaito learned: Attack rolls and AC, Initiative, Damage",

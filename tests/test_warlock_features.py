@@ -10,6 +10,8 @@ from isekai_dm.rules.features import uses_left
 from isekai_dm.rules.levelup import level_up
 from isekai_dm.rules.spellcasting import SpellError, magical_cunning, slots_left
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def test_agonizing_blast(srd, akira3):
     enc, _, _gobs = fight(srd, akira3, [15, 6])

@@ -62,6 +62,7 @@ class AttackResult:
     parts: tuple[tuple[str, int], ...]
     extra: tuple[tuple[str, int, str], ...] = ()  # (label, damage, damage type) added on a hit
     rescue: int = 0  # Bardic Inspiration added after a miss (0 = none used)
+    savage: tuple[int, int] | None = None  # Savage Attacker: the weapon dice of both rolls
 
 
 def _d20(rng: Rng, mode: RollMode) -> RollResult:
@@ -150,7 +151,7 @@ def _great_weapon(r: RollResult) -> RollResult:
 def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: Rng,
                   mode: RollMode = RollMode.NORMAL, two_handed: bool = False,
                   extra_parts: tuple[tuple[str, int], ...] = (), auto_crit: bool = False, crit_on: int = 20,
-                  great_weapon: bool = False, add_ability_to_damage: bool = True,
+                  great_weapon: bool = False, savage: bool = False, add_ability_to_damage: bool = True,
                   extra_damage: tuple[tuple[str, str, str | None], ...] = (),
                   flat_damage: tuple[tuple[str, int], ...] = (),
                   martial_arts: str | None = None, damage_type: str | None = None,
@@ -195,6 +196,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         damage_info = {**damage_info, "damage_dice": martial_arts}
     damage_mod = ability_mod if add_ability_to_damage else min(0, ability_mod)
     damage_roll = None
+    twice = None
     damage = 0
     extra: list[tuple[str, int, str]] = []
     if hit:
@@ -204,13 +206,16 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         else:
             base = parse(dice_text)
             expr = DiceExpr(base.count, base.sides, base.modifier + damage_mod)
-            damage_roll = roll(expr, rng, extra_dice=base.count if critical else 0)
+            rolls = [roll(expr, rng, extra_dice=base.count if critical else 0) for _ in range(2 if savage else 1)]
             if great_weapon:
-                damage_roll = _great_weapon(damage_roll)
+                rolls = [_great_weapon(r) for r in rolls]
+            damage_roll = max(rolls, key=lambda r: r.total)
+            if savage:
+                twice = tuple(r.total - expr.modifier for r in rolls)
             damage = max(0, damage_roll.total)
         for label, dice, kind in extra_damage:
             e = parse(dice)
             extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, kind or damage_type))
         extra.extend((label, n, damage_type) for label, n in flat_damage)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
-                        damage_type, tuple(parts), tuple(extra), rescue)
+                        damage_type, tuple(parts), tuple(extra), rescue, twice)

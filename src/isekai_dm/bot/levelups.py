@@ -10,11 +10,12 @@ from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.features import LANDS, SCHOLAR_SKILLS, choices_at, wild_shape_forms
 from isekai_dm.rules.invocations import INVOCATIONS
-from isekai_dm.rules.levelup import MAX_LEVEL_NOW, PREPARES_ON_LEVEL_UP, level_up
+from isekai_dm.rules.levelup import PREPARES_ON_LEVEL_UP, level_up
 from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import _check_spells, casting_ability, max_spell_level
 from isekai_dm.srd import Srd, SrdLookupError
 
+MAX_LEVEL_NOW = 3                      # the tutorial's last level
 FIGHTING_STYLE = {"paladin": ("Defense", "Defense: +1 AC while you wear armor, and you always do."),
                   "ranger": ("Archery", "Archery: +2 to hit with ranged weapons, which a Ranger lives by.")}
 METAMAGIC_PICKS = ("quickened", "careful")
@@ -138,7 +139,7 @@ def suggested_choices(srd: Srd, ch: Character) -> Picks:
         for k in picked:
             why.append(f"Eldritch Invocation, {INVOCATIONS[k].name}: {INVOCATION_WHY[k]}.")
     if "wild_forms" in grants:
-        eligible = wild_shape_forms(srd)
+        eligible = wild_shape_forms(srd, level)
         forms = [f for f in WILD_FORMS if f in eligible] + sorted(eligible - set(WILD_FORMS))
         kw["wild_forms"] = [srd.monster(f)["name"] for f in forms[:4]]
         why.append(f"Wild Shape forms, {', '.join(kw['wild_forms'])}: a fighter, a runner, a scout and a tough one.")

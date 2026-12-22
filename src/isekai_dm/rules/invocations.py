@@ -1,4 +1,4 @@
-"""Warlock Eldritch Invocations up to Warlock level 3 (SRD 5.2.1, hand-checked; not in the vendored data)."""
+"""Warlock Eldritch Invocations up to Warlock level 5 (of level 5's own, only Thirsting Blade) (SRD 5.2.1, hand-checked; not in the vendored data)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -31,6 +31,7 @@ INVOCATIONS: dict[str, Invocation] = {
     "pact-of-the-chain": Invocation("Pact of the Chain"),
     "pact-of-the-tome": Invocation("Pact of the Tome"),
     "repelling-blast": Invocation("Repelling Blast", 2, "attack", True),
+    "thirsting-blade": Invocation("Thirsting Blade", 5),
 }
 PACT_DAMAGE = ("necrotic", "psychic", "radiant")
 TOME_CANTRIPS, TOME_RITUALS = 3, 2
@@ -132,6 +133,8 @@ def pick_invocations(srd: Srd, ch: Character, names, count: int, *, swap: tuple[
     for name in names:
         _add(ch, picked, _parse(srd, ch, name))
     new = replace(ch, invocations=tuple(current + picked))
+    if has_invocation(new, "thirsting-blade") and not has_invocation(new, "pact-of-the-blade"):
+        raise CreationError("Thirsting Blade needs Pact of the Blade.")
     return _pact_options(srd, new, picked, pact_weapon, pact_damage, list(tome_cantrips), list(tome_rituals))
 
 

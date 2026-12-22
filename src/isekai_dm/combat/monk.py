@@ -37,8 +37,7 @@ def martial_arts_applies(c: Combatant) -> bool:
 
 
 def martial_arts_die(srd: Srd, c: Combatant) -> str:
-    ma = class_specific(srd, c.character).get("martial_arts", {})
-    return f"{ma.get('dice_count', 1)}d{ma.get('dice_value', 6)}"
+    return f"1d{class_specific(srd, c.character).get('martial_arts_die', 6)}"
 
 
 def martial_arts_dice(srd: Srd, c: Combatant, weapon_index: str) -> str | None:

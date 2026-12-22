@@ -10,6 +10,8 @@ from isekai_dm.combat.hp import apply_damage, apply_hit, heal
 from isekai_dm.rules.dice import FixedRng, RollMode
 from isekai_dm.srd import SrdLookupError
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def tough(srd, kaito):
     k = from_character(srd, kaito)

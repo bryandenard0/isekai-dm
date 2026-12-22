@@ -7,6 +7,8 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.conditions import add_condition
 from isekai_dm.rules.features import uses_left
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 UNDEAD = [("skeleton", "skeleton-1"), ("zombie", "zombie-1")]
 
 

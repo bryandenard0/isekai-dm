@@ -11,7 +11,7 @@ from isekai_dm.bot.store import SqliteStore
 from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to, _step
 from isekai_dm.srd import load_srd
 
-ABILITIES_SEED = 140
+ABILITIES_SEED = 80
 SPEC = {
     "enemies": [{"monster": "Hobgoblin Warrior", "count": 4, "squares": ["D3", "D4", "D5", "D6"]}], "size": [10, 8],
     "terrain": [], "party_start": ["A3", "A4", "A5"], "light": "bright", "surprise": "none",

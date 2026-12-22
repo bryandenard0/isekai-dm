@@ -756,7 +756,10 @@ class FightClient:
         return self.dm.pop(0)
 
 
-def fight_dry_run(seed: int = DM_SEED, boards: str | None = None) -> None:
+FIGHT_SEED = 96
+
+
+def fight_dry_run(seed: int = FIGHT_SEED, boards: str | None = None) -> None:
     """A fight: the DM sets the board, the players plan in words and commands, and the engine plays it out.
     `boards`: a folder to save every board image the fight posts."""
     from isekai_dm.bot.fights import load_fight

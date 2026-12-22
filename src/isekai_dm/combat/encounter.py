@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.area_spells import ZONE_SPELLS, AreaSpellFeatures
 from isekai_dm.combat.attack import (
+    SAVAGE,
     CombatAttack,
     _monster_action,
     character_attack,
@@ -567,6 +568,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                            ("Colossus Slayer", "colossus-slayer")):
             if any(x == label for x, _, _ in result.extra):
                 self._once_per_turn.add((attacker.id, key))
+        if any(n.startswith(SAVAGE) for n in result.notes):
+            self._once_per_turn.add((attacker.id, "savage-attacker"))
         if attacker.kind == "character" and beast is None:
             result = self._weapon_mastery(srd, attacker, target, result)
             if result.hit and not ranged:
