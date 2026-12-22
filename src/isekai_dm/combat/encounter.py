@@ -33,7 +33,7 @@ from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
 from isekai_dm.combat.teaching import TeachingFeatures
-from isekai_dm.gifts.tricks.hooks import FROZEN, TrickFeatures
+from isekai_dm.gifts.tricks.hooks import FROZEN, STATUE, TrickFeatures
 from isekai_dm.gifts.tricks.strikes import FUMBLE
 from isekai_dm.gifts.use import SLOW_START, GiftFeatures
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
@@ -872,6 +872,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         self._castable_now(p, targets)
         if FROZEN in caster.effects and p.kind in ("attack", "save", "auto_damage"):
             raise SpellError(f"The clock has stopped: {caster.name} can't attack or deal damage this turn.")
+        if STATUE in caster.effects and p.kind == "attack":
+            raise SpellError(f"{caster.name} stands like a statue and can't attack.")
         again = self._strikes_again(caster, p, slot_level, metamagic)
         if free:
             self._free_cast_ready(srd, caster, p)

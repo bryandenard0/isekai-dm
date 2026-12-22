@@ -181,6 +181,11 @@ class TrickFeatures(passive.PassiveTricks, actions.ActionTricks, strikes.StrikeT
         if FROZEN in c.effects:
             raise ActionError(f"The clock has stopped: {c.name} can't attack or deal damage this turn.")
 
+    def _no_harm(self: Encounter, c: Combatant) -> None:
+        """Stopped Clock also stops what hurts without an attack."""
+        if FROZEN in c.effects:
+            self._no_blows(c)
+
     def drawn_to(self: Encounter, foe_id: str) -> str | None:
         """All Eyes: the only creature this one can attack."""
         return next((x["by"] for x in self.lasting_gifts

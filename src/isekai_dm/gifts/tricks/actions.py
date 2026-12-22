@@ -19,6 +19,7 @@ from isekai_dm.gifts.tricks.common import (
     near,
     put,
     saves,
+    spot,
     square,
     who,
     willing,
@@ -95,7 +96,9 @@ def changing_places(enc, srd, me, g, s):
         at = enc.board.positions
         mine, theirs = at[me.id], at[t.id]
         at[me.id], at[t.id] = theirs, mine
-        return [f"{me.name} and {t.name} swap places ({theirs} and {mine}).", *put(enc, me, theirs)]
+        after = put(enc, me, theirs)
+        secret = me.id in enc.hide_totals or t.id in enc.hide_totals
+        return [f"{me.name} and {t.name} swap places" + ("." if secret else f" ({theirs} and {mine})."), *after]
     return go
 
 
@@ -158,7 +161,11 @@ def red_string(enc, srd, me, g, s):
     if not room:
         raise ActionError(f"There's no free square beside {me.name}.")
     to = min(room, key=lambda sq: enc.board.distance(sq, there))
-    return lambda: [f"{t.name} is pulled safely to {to}, beside {me.name}.", *put(enc, t, to)]
+    def go():
+        after = put(enc, t, to)
+        secret = t.id in enc.hide_totals or me.id in enc.hide_totals
+        return [f"{t.name} is pulled safely " + ("" if secret else f"to {to}, ") + f"beside {me.name}.", *after]
+    return go
 
 
 def heavy_shadow(enc, srd, me, g, s):
@@ -275,7 +282,7 @@ def answering_steel(enc, srd, me, g, s):
 
 def blade_orchard(enc, srd, me, g, s):
     def go():
-        text = f"{g.number(me.character.level)}d8"
+        text = f"{g.number(me.character.level)}d4"
         enc._last("blade-orchard", me.id, "start", left=MINUTE, dice=text)
         return [(f"for a minute, a floating blade strikes a foe within 30 ft at the end of each of {me.name}'s turns "
                 f"({text} force damage).")]
@@ -303,9 +310,11 @@ def gate_step(enc, srd, me, g, s):
 
     def go():
         if ally is None:
-            return [f"{me.name} appears at {to}.", *put(enc, me, to)]
+            after = put(enc, me, to)
+            return [f"{me.name} appears {spot(enc, me)}.", *after]
         enc.board.positions[ally.id] = beside
-        return [f"{me.name} appears at {to}, and {ally.name} at {beside}.", *put(enc, me, to)]
+        after = put(enc, me, to)
+        return [f"{me.name} appears {spot(enc, me)}, and {ally.name} {spot(enc, ally)}.", *after]
     return go
 
 
@@ -349,7 +358,7 @@ def pyre_oath(enc, srd, me, g, s):
     def go():
         text = f"{g.number(me.character.level)}d8"
         enc._last("pyre-oath", me.id, "fight", foe=t.id, dice=text)
-        return [f"for this fight {me.name}'s hits on {t.name} deal {text} more fire damage. Hits on others deal half."]
+        return [f"until {t.name} falls, {me.name}'s hits on it deal {text} more fire damage. Hits on others deal half."]
     return go
 
 
@@ -549,8 +558,10 @@ class ActionTricks:
         if at is None or self.board.positions[c.id] == at:
             return [f"🌀 Rewound Step: {c.name}'s turn folds back on itself.", *lines, *price]
         if self.board.occupant(at) is not None or self._lasting("living-wall", c.id):
-            return [f"🌀 Rewound Step: {c.name} can't get back to {at}.", *lines, *price]
-        return [f"🌀 Rewound Step: {c.name} is back at {at}, where the turn began.", *put(self, c, at), *lines, *price]
+            return [f"🌀 Rewound Step: {c.name} can't get back to where the turn began.", *lines, *price]
+        after = put(self, c, at)
+        where = "" if c.id in self.hide_totals else f" at {at},"
+        return [f"🌀 Rewound Step: {c.name} is back{where} where the turn began.", *after, *lines, *price]
 
     def _price_of(self, c) -> set[str]:
         return {t["undo"][1] for t in self.gift_timers if t["holder"] == c.id and t["undo"][0] == "condition"}

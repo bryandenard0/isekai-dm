@@ -408,6 +408,8 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
     """The ability a player means. Raises ActionError with the nearest matches."""
     from isekai_dm.combat.reactions import find_reaction
     mine, want = abilities_for(srd, ch), fold(text)
+    if want == fold("my gift"):
+        want = text = "gift"
     for a in mine:
         if want in (fold(a.key), fold(a.name)):
             return a
@@ -568,6 +570,9 @@ def metamagic_of(changes: list[dict], cast: dict) -> dict:
     return out
 
 
+HARMS = {"lands-aid", "fighting-words", "divine-smite"}        # hurts without an attack: a stopped clock forbids it
+
+
 def run_ability(enc, srd: Srd, step: dict) -> list[str]:
     """One ability step for the current combatant, through the engine. Its refusals propagate; an ability waiting for
     a hit that never came says so and spends nothing."""
@@ -581,6 +586,8 @@ def run_ability(enc, srd: Srd, step: dict) -> list[str]:
                   "cleave": _last_weapon(enc, srd, me, hit=True) is not None}[a.key]
         if not landed:
             return [f"{me.name}'s {a.name} needed a hit, so nothing was spent."]
+    if a.key in HARMS or (a.key == "turn-undead" and me.character.level >= 5):       # Sear Undead
+        enc._no_harm(me)
     result = a.run(enc, srd, me, step)
     if isinstance(result, str):
         return result.split("\n")

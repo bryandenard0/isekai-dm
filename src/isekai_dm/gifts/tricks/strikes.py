@@ -149,7 +149,7 @@ class StrikeTricks:
             elif x["trick"] == "pyre-oath" and x["by"] == a.id:
                 if x["foe"] == t.id:
                     s.extra.append((PYRE, x["dice"], "fire"))
-                elif t.side != a.side:
+                elif t.side != a.side and not self.combatants[x["foe"]].down:
                     kw["damage_hook"] = _then(kw.get("damage_hook"), _halve)
             elif x["trick"] == "hunters-echo" and x["foe"] == t.id and x["by"] != a.id and a.side != t.side:
                 adv.append(f"{self.combatants[x['by']].name}'s Hunter's Echo")

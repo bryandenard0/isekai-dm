@@ -23,7 +23,7 @@ DAMAGE = {
     "ricochet": lambda n: WEAPON / 2, "nail-rain": lambda n: 2 * n * 3.5 * 0.75, "kindled-blade": lambda n: 2 * n * 3.5,
     "bramble-pelt": lambda n: 3 * n * 3.5, "debt-of-ash": lambda n: 10, "last-word": lambda n: WEAPON * 0.6,
     "second-glance": lambda n: WEAPON * 0.6, "lucky-thirteen": lambda n: WEAPON * 0.05 * 6,
-    "answering-steel": lambda n: 2 * WEAPON, "mirror-wound": lambda n: 4.5, "blade-orchard": lambda n: 5 * n * 4.5,
+    "answering-steel": lambda n: 2 * WEAPON, "mirror-wound": lambda n: 4.5, "blade-orchard": lambda n: 5 * n * 2.5,
     "storms-ledger": lambda n: 2 * n * 4.5 * 0.75, "giants-minute": lambda n: 5 * 0.6 * n * 2.5,
     "pyre-oath": lambda n: 3 * 0.6 * n * 4.5, "captains-breath": lambda n: WEAPON * 0.6, "hollow-point": lambda n: WEAPON / 2,
     "falling-star": lambda n: n * 3.5, "rising-shadow": lambda n: 3 * 0.6 * WEAPON / 2,
@@ -89,3 +89,22 @@ def test_the_tricks_that_a_fight_can_show_are_seen():
         for seed in range(4):
             seen[name] += any(f"🌀 {name}" in line for line in gift_sim.play(name, seed, foes=4)[1])
     assert len([n for n in seen if seen[n]]) == 6
+
+
+def test_the_dice_in_the_text_are_the_dice_in_the_engine():
+    """A Gift lowered in the data but not in its code would promise one die and roll another."""
+    import inspect
+    import re
+
+    from isekai_dm.gifts.tricks import actions, answers, strikes
+    seen = 0
+    for g in unique_library():
+        wanted = re.findall(r"\{x\}(d\d+)", g.text)
+        run = trick(g.trick).run if g.where == "fight" and wanted else None
+        if run is None:
+            continue
+        rolled = re.findall(r"\}(d\d+)", inspect.getsource(run))
+        if rolled:
+            seen += 1
+            assert set(wanted) == set(rolled), g.name
+    assert seen >= 8 and actions and answers and strikes

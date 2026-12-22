@@ -108,13 +108,13 @@ def test_grave_dirt(srd, mira):
 
 def test_second_glance(srd, mira):
     enc, me, _ = on_board(srd, mira, "Second Glance")
-    rolls(enc, 2, 15)
-    a = enc.attack(srd, "goblin-1", KATANA, gift=True)
-    assert a.hit and a.roll.natural == 15 and gift_uses_left(me.character) == 1
-    enc.turns[me.id].action = True
     rolls(enc, 15)
     a = enc.attack(srd, "goblin-1", KATANA, gift=True)
     assert a.hit and gift_uses_left(me.character) == 1 and any("wasn't needed" in n for n in a.notes)
+    enc.turns[me.id].action = True
+    rolls(enc, 2, 15)
+    a = enc.attack(srd, "goblin-1", KATANA, gift=True)
+    assert a.hit and a.roll.natural == 15 and gift_uses_left(me.character) == 0
 
 
 def test_long_eye(srd, fen):
@@ -296,7 +296,7 @@ def test_returning_tide_never_helps_its_holder(srd, mira, kaito):
     enc, me, _ = on_board(srd, mira, "Returning Tide", allies=[kaito])
     ally = enc.combatants["Kaito"]
     lines = enc.after_damage("Kaito", apply_damage(ally, ally.hp, "slashing"))
-    assert ally.conscious and ally.hp == min(ally.max_hp, 3 + 3 + 2) and any("Returning Tide" in n for n in lines)
+    assert ally.conscious and ally.hp == min(ally.max_hp, 3 + 2) and any("Returning Tide" in n for n in lines)
     assert me.exhaustion >= 1
     enc, me, _ = on_board(srd, mira, "Returning Tide", allies=[kaito])
     enc.after_damage(me.id, apply_damage(me, me.hp, "slashing"))

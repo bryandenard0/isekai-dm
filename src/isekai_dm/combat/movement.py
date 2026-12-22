@@ -146,7 +146,9 @@ class MovementFeatures:
         spent, towed = 0, mover.grappling
         spotted: list[str] = []
         at_step = {i: [cid for j, cid in provoked if j == i] for i, _ in provoked}
+        whisked = None                             # the square they had reached when a Gift took them elsewhere
         for i, sq in enumerate(path):
+            before = self.board.positions[mover.id]
             for cid in at_step.get(i, []):  # the attack lands as the mover leaves `prev`
                 reactor = self.combatants[cid]
                 if reactor.kind == "monster":
@@ -156,6 +158,9 @@ class MovementFeatures:
                     self.offers[cid] = mover.id
                     self.offer_squares[cid] = self.board.positions[mover.id]  # the square being left
             if mover.hp == 0 or mover.dead:
+                break
+            if self.board.positions[mover.id] != before:           # Coward's Door: the walk is over
+                whisked = before
                 break
             step = step_cost(self.board, sq) + self._drag_cost(mover)
             free = min(step, turn.free_move)
@@ -178,7 +183,7 @@ class MovementFeatures:
                 break
         turn.free_move = 0  # it was one move, right away
         loose = self._settle_drag(mover)
-        where = self.board.positions[mover.id]
+        where = whisked or self.board.positions[mover.id]
         tow = f", dragging {self.combatants[towed].name} along," if towed and mover.grappling == towed else ""
         notes = [f"🏃 {mover.name} moves{tow} to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
         notes += loose

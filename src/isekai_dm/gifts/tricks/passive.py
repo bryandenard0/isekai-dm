@@ -123,11 +123,11 @@ class PassiveTricks:
 
     # --- what Bonus Action Gifts leave running ------------------------------------------------------------------------
     def _green_hour(self: Encounter, c: Combatant) -> list[str]:
-        """A Bloodied ally of the holder starts a turn within 10 feet."""
+        """A Bloodied ally of the holder, still up, starts a turn within 10 feet."""
         from isekai_dm.combat.hp import heal
         for x in self.lasting_gifts:
             me = self.combatants[x["by"]]
-            if (x["trick"] == "green-hour" and me.conscious and c.id != me.id and c.side == me.side and not c.dead
+            if (x["trick"] == "green-hour" and me.conscious and c.id != me.id and c.side == me.side and c.conscious
                     and c.bloodied and self._gift_near(me.id, c.id, 10)):
                 return [f"🌀 Green Hour: {c.name} regains {heal(c, dice(self, x['dice']))} HP."]
         return []

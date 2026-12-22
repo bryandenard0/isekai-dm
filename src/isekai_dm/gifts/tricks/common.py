@@ -91,6 +91,11 @@ def put(enc, c, sq: Square) -> list[str]:
     return [*enc._reveal_hidden(load_srd()), *enc._spirit_entries(among), *enc._grapple_lapses()]
 
 
+def spot(enc, c) -> str:
+    """Where someone set down is, as the thread may read it: a hidden creature's square stays secret."""
+    return "out of sight" if c.id in enc.hide_totals else f"at {enc.board.positions[c.id]}"
+
+
 def movable(enc, t) -> None:
     if enc._lasting("living-wall", t.id):
         raise ActionError(f"{t.name} can't be moved while they are a Living Wall.")

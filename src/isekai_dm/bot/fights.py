@@ -40,6 +40,7 @@ from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
 from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -614,7 +615,10 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
         return lines
     if k == "attack":
         flags, used, refused = change_attack(enc, srd, me, s["weapon"], changes, s["target"])
+        before = gift_uses_left(me.character) if flags.get("gift") else None
         a = enc.attack(srd, s["target"], s["weapon"], at=s.get("square"), **flags)
+        if before is not None and gift_uses_left(me.character) == before:       # it wasn't needed: the next attack may
+            used = [x for x in used if x["name"] != "gift"]
         _spent(fight, me, changes, used)
         fight.attacked.add(me.id)
         if a.damage and a.damage.taken:

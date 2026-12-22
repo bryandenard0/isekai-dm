@@ -331,9 +331,9 @@ def test_answering_steel(srd, mira):
 def test_blade_orchard(srd, mira):
     enc, _, gobs = on_board(srd, mira, "Blade Orchard")
     enc.use_gift(srd)
-    enc.rng = FixedRng([7] + [3] * 9)
+    enc.rng = FixedRng([4] + [3] * 9)
     enc.end_turn()
-    assert gobs[0].hp == 53 and any("floating blade" in n for n in enc.end_turn_notes)
+    assert gobs[0].hp == 56 and any("floating blade" in n for n in enc.end_turn_notes)
 
 
 def test_gate_step(srd, mira, kaito):
@@ -432,7 +432,7 @@ def test_green_hour_stops_after_three_rounds(srd, mira, kaito):
     enc.use_gift(srd)
     for _ in range(5):
         next_turn_of(enc, "Kaito")
-    assert ally.hp == 10 + 3 * 3
+    assert ally.hp == 10 + 3 * 6
 
 
 def test_stopped_clock(srd, mira, rin):
@@ -455,9 +455,9 @@ def test_falling_star(srd, mira):
         enc.start_turn()
     assert gobs[0].hp == 60
     enc.end_turn()
-    enc.rng = FixedRng([4] * 8 + [1, 1] + [3] * 9)
+    enc.rng = FixedRng([4] * 3 + [1, 1] + [3] * 9)
     assert any("star lands" in n for n in enc.start_turn())
-    assert gobs[0].hp == 60 - 32 and gobs[1].hp == 60 - 32
+    assert gobs[0].hp == 60 - 12 and gobs[1].hp == 60 - 12
 
 
 def test_rising_shadow(srd, mira):
@@ -610,3 +610,21 @@ def test_a_shove_says_so_when_boots_hold(srd, mira, lin):
     foe.side = "enemy"
     lines = " ".join(enc.shove(srd, "Mira", "prone"))
     assert "prone" not in foe.conditions and "falls Prone" not in lines and "hold" in lines
+
+
+def test_green_hour_does_not_raise_the_fallen(srd, mira, kaito):
+    enc, _me, _ = on_board(srd, mira, "Green Hour", allies=[kaito])
+    enc.use_gift(srd)
+    ally = enc.combatants["Kaito"]
+    ally.hp = 0
+    ally.conditions.add("unconscious")
+    next_turn_of(enc, "Kaito")
+    assert ally.hp == 0
+
+
+def test_pyre_oath_ends_when_its_foe_falls(srd, mira):
+    enc, _me, gobs = on_board(srd, mira, "Pyre Oath", g2="E4")
+    enc.use_gift(srd, "goblin-1")
+    apply_damage(gobs[0], gobs[0].hp, "fire")
+    enc.rng = FixedRng([15] + [3] * 9)
+    assert enc.attack(srd, "goblin-2", "Katana").damage.taken == 3 + 3

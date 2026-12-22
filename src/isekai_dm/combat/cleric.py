@@ -43,6 +43,8 @@ class ClericFeatures:
         if mode not in SPARK_MODES:
             raise ActionError("Divine Spark can 'heal', or deal 'radiant' or 'necrotic' damage.")
         cleric = self._channel_divinity_ready(srd)
+        if mode != "heal":
+            self._no_harm(cleric)
         target = self._get(target_id)
         if target.dead:
             raise ActionError(f"{target.name} is dead; Divine Spark can't reach them.")

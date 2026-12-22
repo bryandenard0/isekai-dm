@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     validate_draft,
 )
 from isekai_dm.bot import BotError
-from isekai_dm.bot.abilities import abilities_text, ability_lines, switch_reaction
+from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
     claim_sibling,
@@ -889,7 +889,11 @@ class BotCore:
             result = self.dm.helper(turn.server, request, f"fight plan {turn.party}")
             if result is None:
                 return _replies(FIGHT_OFFLINE, channel=turn.thread)
-            steps = check_steps(fight, turn.plan, (result.json() or {}).get("steps") or [])
+            raw = (result.json() or {}).get("steps") or []
+            about_gift = None if raw else gift_answer(self.srd, ch, turn.lines[0])
+            if about_gift:
+                return _replies(about_gift, channel=turn.thread)
+            steps = check_steps(fight, turn.plan, raw)
         except FightError as e:
             return _replies(str(e), channel=turn.thread)
         except (DMClientError, ValueError):

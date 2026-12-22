@@ -9,9 +9,11 @@ from typing import TYPE_CHECKING
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.board import BoardError
 from isekai_dm.gifts.tricks import Trick
-from isekai_dm.gifts.tricks.common import dice, free_squares, hurt, put
+from isekai_dm.gifts.tricks.common import dice, free_squares, hurt, put, spot
 from isekai_dm.rules.abilities import ABILITY_NAMES, proficiency_bonus
 from isekai_dm.srd import SrdLookupError, load_srd
+
+OUT_OF_TIME = "gift-out-of-time"             # while Not Yet lets its holder fall
 
 if TYPE_CHECKING:
     from isekai_dm.combat.combatant import Combatant
@@ -47,7 +49,7 @@ class AnswerTricks:
         if best is None or far(best) <= far(here):
             return []
         after = put(self, c, best)
-        return [f"🌀 Coward's Door: {c.name} vanishes and appears at {best}.", *after, *self._pay_trick(c, g)]
+        return [f"🌀 Coward's Door: {c.name} vanishes and appears {spot(self, c)}.", *after, *self._pay_trick(c, g)]
 
     def _mirror(self: Encounter, t: Combatant, s) -> Callable[[], bool]:
         """Asked when a Critical Hit lands: whether Mirror Wound makes it an ordinary one."""
@@ -167,7 +169,7 @@ class AnswerTricks:
 
     def _not_yet(self: Encounter, c: Combatant) -> list[str]:
         g = self._trick_ready(c, "not-yet", awake=False)
-        if g is None:
+        if g is None or OUT_OF_TIME in c.effects:
             return []
         _upright(c)
         self._last("not-yet", c.id, "end", c.id, self._next_end(c.id))
@@ -181,8 +183,12 @@ class AnswerTricks:
             return []
         if c.hp > 1:
             return [f"🌀 Not Yet: {c.name} was healed in time and stays up."]
-        return [f"🌀 Not Yet: {c.name}'s time is up, and they fall.",
-                *self.after_damage(c.id, collapse(c, nonlethal=self.nonlethal))]
+        c.effects.add(OUT_OF_TIME)                   # this fall is the one it put off: no second delay
+        try:
+            after = self.after_damage(c.id, collapse(c, nonlethal=self.nonlethal))
+        finally:
+            c.effects.discard(OUT_OF_TIME)
+        return [f"🌀 Not Yet: {c.name}'s time is up, and they fall.", *after]
 
     def _tide_returns(self: Encounter, t: Combatant) -> list[str]:
         """Returning Tide: an ally of the holder has dropped, and gets back up."""
