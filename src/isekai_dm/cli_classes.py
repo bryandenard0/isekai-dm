@@ -129,13 +129,12 @@ def classes_dry_run(seed: int = CLASSES_SEED) -> None:
             press(skill)
         press("Done", quiet=False)                                          # the kit
         press("Take it")
-        gift = next(b.label for r in void["replies"] for b in r.buttons)
-        press(gift)
         for text in answers:
             in_void(core.message(SERVER, player, thread, text))
         clock.now += 5
         in_void(core.tick([SERVER]))
         press("Keep it")
+        press(next(b.label for r in void["replies"] for b in r.buttons))    # the Gift, last
         who[player] = core.store.character_of(SERVER, player).name
         print(f"   {who[player]} wakes in Aetheris.")
         cmd(player, "status", "status")

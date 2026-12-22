@@ -38,7 +38,7 @@ def test_origin_summaries_come_from_the_srd():
                                                   "feat Savage Attacker.")
     text = species_summary(SRD, "Dwarf")
     assert text.startswith("Dwarf: Medium, speed 30 ft.; Darkvision (120 ft.), Dwarven Resilience")
-    assert len(screen(SRD, _c(step="species")).buttons) == 9 and len(screen(SRD, _c(step="background")).buttons) == 4
+    assert len(screen(SRD, _c(step="species")).buttons) == 10 and len(screen(SRD, _c(step="background")).buttons) == 5
 
 
 def test_scores_screen():
@@ -47,7 +47,7 @@ def test_scores_screen():
     s = screen(SRD, c)
     assert "Dexterity 15 + 2 → 17 (+3)" in s.text and "Charisma 8 → 8 (-1)" in s.text
     assert "(score − 10) ÷ 2, rounded down" in s.text and s.text.endswith(ASK)
-    assert [b.value for b in s.buttons][-1] == "spread"
+    assert [b.value for b in s.buttons][-2:] == ["spread", "back"]
 
 
 def test_kit_lines_list_every_item():
@@ -63,15 +63,15 @@ def test_gift_screen_is_labeled():
     c = open_void(store, "g", "u1", 0.0)
     offers = [g.id for g in store.load_pool("g").roll_offers("u1", rng)]
     s = screen(SRD, {**c, "step": "gift", "offers": offers})
-    assert GIFT_LABEL in s.text and "Drawback:" in s.text and len(s.buttons) == 3
+    assert GIFT_LABEL in s.text and "Drawback:" in s.text and len(s.buttons) == 4
     assert press  # imported for the whole-flow tests
 
 
 def test_draft_screen_buttons():
     d = {"backstory": "A clerk.", "goal": "Be remembered.", "unfinished": "A call."}
     s = screen(SRD, _c(step="draft", draft=d))
-    assert [b.value for b in s.buttons] == ["keep", "redraft", "own"] and "Goal: Be remembered." in s.text
-    assert [b.value for b in screen(SRD, _c(step="draft", draft=d, redrafted=True)).buttons] == ["keep", "own"]
+    assert [b.value for b in s.buttons] == ["keep", "redraft", "own", "back"] and "Goal: Be remembered." in s.text
+    assert [b.value for b in screen(SRD, _c(step="draft", draft=d, redrafted=True)).buttons] == ["keep", "own", "back"]
 
 
 def test_status_tour(kaito):

@@ -3,10 +3,11 @@ species and background summaries and the kit are built from the SRD and the kit 
 rules."""
 from __future__ import annotations
 
+import textwrap
 from dataclasses import dataclass
 
 from isekai_dm.bot.kits import KITS
-from isekai_dm.bot.void import QUESTIONS, skill_choice
+from isekai_dm.bot.void import QUESTIONS, TYPED, skill_choice, typed_so_far
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.model import drawback_text, heat_text, power_text
 from isekai_dm.gifts.parts import RANK_WORDS
@@ -135,8 +136,32 @@ def gift_offer_text(gift_id: str) -> str:
 VETERAN = "You've done this before: teaching tips start off. /tips on brings them back."
 
 
+BACK = "← Back"
+
+
 def screen(srd: Srd, c: dict) -> Screen:
-    """The goddess's message and buttons for the creation's current step."""
+    """The goddess's message and buttons for the creation's current step, with a way back after the first."""
+    step, shown = c["step"], _screen(srd, c)
+    if step in TYPED:
+        kept = typed_so_far(c)
+        if kept is not None:
+            note = f"\n\nSo far: {textwrap.shorten(kept, 300, placeholder='…')}\nType a new answer to change it."
+            if step in QUESTIONS and c["draft"] is not None:
+                note += ("\nNew answers go in your story in your own words: your redraft is used." if c["redrafted"]
+                         else "\nA new answer uses your one redraft.")
+            shown = Screen(shown.text + note, (VoidButton("Keep it", "keep", "success"),))
+    writing = step == "draft" and c["draft"] is None
+    if step in ("class", "status") or writing:
+        return shown
+    return Screen(shown.text, (*shown.buttons, VoidButton(BACK, "back")))
+
+
+def _picks(c: dict, key: str, names) -> tuple[VoidButton, ...]:
+    """A button for each name; the one chosen before going back is green."""
+    return tuple(VoidButton(n, n, "success" if n == c[key] else "secondary") for n in names)
+
+
+def _screen(srd: Srd, c: dict) -> Screen:
     step = c["step"]
     if step == "class":
         lines = ["✨ Welcome, traveler. You died, and you are not done. Let's choose who you'll be in Aetheris.",
@@ -144,17 +169,17 @@ def screen(srd: Srd, c: dict) -> Screen:
         lines += [f"{name}: {pitch}" for name, pitch in PITCHES.items()]
         lines += ["", "(In a hurry? /reincarnate cancel, then /character pregen gives you a ready-made character.)",
                   "", ASK]
-        return Screen("\n".join(lines), tuple(VoidButton(n, n) for n in PITCHES))
+        return Screen("\n".join(lines), _picks(c, "class", PITCHES))
     if step == "background":
         names = [b["name"] for b in srd._backgrounds.records]
         text = "\n".join(["Your background: who you were in this world's story before you arrived.", "",
                           *(background_summary(srd, n) for n in names), "", ASK])
-        return Screen(text, tuple(VoidButton(n, n) for n in names))
+        return Screen(text, _picks(c, "background", names))
     if step == "species":
         names = [s["name"] for s in srd._species.records]
         text = "\n".join(["Your species: the body you wake in.", "", *(species_summary(srd, n) for n in names),
                           "", ASK])
-        return Screen(text, tuple(VoidButton(n, n) for n in names))
+        return Screen(text, _picks(c, "species", names))
     if step == "scores":
         lines = [(f"Your ability scores: the standard array, 15, 14, 13, 12, 10 and 8, arranged for {a_or_an(c['class'])}, "
                  f"with your {c['background']} background's increase."), "", _scores_text(c), "",
@@ -187,9 +212,10 @@ def screen(srd: Srd, c: dict) -> Screen:
                           ASK])
         return Screen(text, (VoidButton("Take it", "take", "success"),))
     if step == "gift":
-        text = "\n\n".join(["Now, my gift to you. Choose one of three.", GIFT_LABEL,
+        text = "\n\n".join(["One last thing: my gift to you. Choose one of three, and you wake in Aetheris.", GIFT_LABEL,
                             *(gift_offer_text(g) for g in c["offers"]), ASK])
-        return Screen(text, tuple(VoidButton(gift(g).name, g) for g in c["offers"]))
+        return Screen(text, tuple(VoidButton(gift(g).name, g, "success" if g == c["gift"] else "secondary")
+                                  for g in c["offers"]))
     if step == "name":
         return Screen("What is your name in this world? Type it here.")
     if step == "appearance":
@@ -200,7 +226,7 @@ def screen(srd: Srd, c: dict) -> Screen:
         if c["draft"] is None:
             return Screen("The goddess writes your story…")
         d = c["draft"]
-        text = "\n\n".join(["Here is your story as I see it.", f"Old life: {d['backstory'] or '—'}",
+        text = "\n\n".join(["Here is your story, in your own words." if c.get("as_written") else "Here is your story as I see it.", f"Old life: {d['backstory'] or '—'}",
                             f"Goal: {d['goal'] or '—'}", f"Unfinished: {d['unfinished'] or '—'}",
                             "Keep it, ask me once more, or write your own."])
         buttons = [VoidButton("Keep it", "keep", "success")]

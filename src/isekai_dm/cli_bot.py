@@ -695,14 +695,16 @@ def void_dry_run(seed: int = DM_SEED) -> None:
             press("✅ Insight")
         press(label)
     press("Take it")
-    gift = next(b.label for r in last for b in r.buttons)
-    press(gift)
     for text in VOID_ANSWERS:
         say(text)
+        if text == VOID_ANSWERS[1]:                             # a second thought about the look, then on again
+            press("← Back")
+            press("Keep it")
     wait()
     press("Redraft (once)")
     wait()
     press("Keep it")
+    press(next(b.label for r in last for b in r.buttons))       # the Gift, last
     print()
     print("=== Later: Haru checks the character ===")
     print("Haru: /status")

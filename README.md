@@ -95,9 +95,10 @@ New players make their own character in the White Void, guided by the goddess.
 
 - **`/reincarnate`** opens a private thread, "✨ The White Void · <name>", in the adventures channel, with only that player added. The bot needs the **Create Private Threads** permission.
 - **The 2024 rules' order, with buttons:** class, background, species, ability scores (the standard array in a suggested arrangement for the class, with swaps), skills, then the class's starting kit. Every step says in plain words what the choice does and where it shows on the Status screen. Species and background details come from the rules data.
+- **Going back:** **← Back** on every step after the first goes one step back, as often as the player likes. Earlier choices are kept: buttons already picked are green, and a typed answer can be kept or rewritten. A new class or background resets the ability scores and skills that hang on it. New answers use up the one redraft; after that they go into the story as written.
 - **Questions:** at any button step the player can type a question, and the goddess (Haiku) answers before they choose; up to 10 per character.
-- **The Gift:** three offers, and the player picks one. The other two go back to the pool.
 - **Name, look and story:** the player types a name and a description of how they look (kept for portraits later), then answers three questions. The goddess drafts the backstory, goal and unfinished thing from the answers; the player keeps it, asks for one redraft, or writes their own later with `/character story`.
+- **The Gift, last:** three offers, and picking one finishes the character. The other two go back to the pool. Going back doesn't roll new ones.
 - **Arrival:** the Status screen with a guided tour, then the character steps into Aetheris and the thread is archived.
 - **`/reincarnate cancel`** abandons a creation; the offered Gifts go back to the pool. **`/character retire`** retires a living character for good (after a confirm button), returns its Gift to the world, and lets the player start over.
 

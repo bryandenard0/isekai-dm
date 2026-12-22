@@ -1,10 +1,11 @@
-"""The White Void: creating a character step by step, in the 2024 rules' order. Pure over the store: every function
-loads the player's creation, checks the step, changes it and saves it. The goddess's words are in void_text."""
+"""The White Void: creating a character step by step, in the 2024 rules' order, then a story, then the Gift. Pure
+over the store: every function loads the player's creation, checks the step, changes it and saves it. The goddess's words are in void_text."""
 from __future__ import annotations
 
 import re
 from dataclasses import replace
 
+from isekai_dm.ai.void_ai import offline_draft
 from isekai_dm.bot import BotError
 from isekai_dm.bot.kits import ARRANGEMENTS, build_from_choices, class_skill_options, suggested_increase
 from isekai_dm.bot.profiles import change_profile
@@ -13,8 +14,8 @@ from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import Rng
 from isekai_dm.srd import Srd
 
-STEPS = ("class", "background", "species", "scores", "skills", "kit", "gift", "name", "appearance", "old_life",
-         "death", "longing", "draft", "status")
+STEPS = ("class", "background", "species", "scores", "skills", "kit", "name", "appearance", "old_life",
+         "death", "longing", "draft", "gift", "status")
 TYPED = ("name", "appearance", "old_life", "death", "longing")
 QUESTIONS = {"old_life": "Who were you in your old life?", "death": "How did you die?",
              "longing": "What do you miss, or still want?"}
@@ -22,6 +23,7 @@ ANSWER_WORDS = 120
 APPEARANCE_WORDS = 80
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z' -]{0,22}[A-Za-z]$")
 PASSED = "That choice has passed."
+STILL_WRITING = "The goddess is still writing. You can go back once your story is here."
 MAX_QUESTIONS = 10
 
 
@@ -82,6 +84,48 @@ def _advance(c: dict) -> None:
     c["step"] = STEPS[STEPS.index(c["step"]) + 1]
 
 
+def _back(c: dict) -> None:
+    """One step back. The choices stay, and are dropped later only if a new choice no longer fits them."""
+    step = c["step"]
+    if step in ("class", "status"):
+        raise BotError(PASSED)
+    if step == "draft":
+        if c["draft"] is None:                                    # a draft on its way would land on the wrong step
+            raise BotError(STILL_WRITING)
+        c.setdefault("drafted_from", list(c["answers"]))
+    c["swap"] = []
+    before_the_story = step == "gift" and c["draft"] is None      # saved when the Gift still followed the kit
+    c["step"] = "kit" if before_the_story else STEPS[STEPS.index(step) - 1]
+
+
+def _choose(c: dict, key: str, name: str) -> None:
+    """A class or background. A new one drops the scores and skills that were made for the old one."""
+    if c[key] is not None and c[key] != name:
+        c["scores"], c["increase"], c["skills"] = None, None, []
+    c[key] = name
+
+
+def _to_draft(c: dict) -> None:
+    """The last question is answered. After going back, the same answers keep their story. New ones spend the one
+    redraft; with that gone, they become the story as they stand, so going back never buys more of the AI."""
+    if c["draft"] is None or c.get("drafted_from") == c["answers"]:
+        return
+    if c["redrafted"]:
+        c["draft"], c["as_written"], c["drafted_from"] = offline_draft(c["answers"]), True, list(c["answers"])
+    else:
+        c["redrafted"], c["draft"], c["draft_tries"] = True, None, 0
+
+
+def _offer_gifts(store, server: str, player: str, c: dict, rng: Rng) -> None:
+    """Three Gifts, rolled once for this creation: going back never rolls new ones."""
+    if c["offers"]:
+        return
+    pool = store.load_pool(server)
+    pool.release(player)
+    c["offers"] = [g.id for g in pool.roll_offers(player, rng)]
+    store.save_pool(server, pool)
+
+
 def _record_name(records, value: str) -> str:
     for r in records:
         if value.strip().lower() in (r["index"], r["name"].lower()):
@@ -94,16 +138,24 @@ def press(srd: Srd, store, server: str, player: str, step: str, value: str, rng:
     c = _need(store, server, player)
     if step != c["step"]:
         raise BotError(PASSED)
-    if step == "class":
-        c["class"] = _record_name(srd._classes.records, value)
+    if value == "back":
+        _back(c)
+    elif step in TYPED and value == "keep":
+        kept = typed_so_far(c)
+        if kept is None:
+            raise BotError(PASSED)
+        return answer(store, server, player, kept)
+    elif step == "class":
+        _choose(c, "class", _record_name(srd._classes.records, value))
         _advance(c)
     elif step == "background":
-        c["background"] = _record_name(srd._backgrounds.records, value)
+        _choose(c, "background", _record_name(srd._backgrounds.records, value))
         _advance(c)
     elif step == "species":
         c["species"] = _record_name(srd._species.records, value)
-        c["scores"] = dict(ARRANGEMENTS[c["class"]])
-        c["increase"] = suggested_increase(srd, c["background"], c["scores"])
+        if c["scores"] is None:
+            c["scores"] = dict(ARRANGEMENTS[c["class"]])
+            c["increase"] = suggested_increase(srd, c["background"], c["scores"])
         _advance(c)
     elif step == "scores":
         _press_scores(srd, c, value)
@@ -112,21 +164,23 @@ def press(srd: Srd, store, server: str, player: str, step: str, value: str, rng:
     elif step == "kit":
         if value != "take":
             raise BotError(PASSED)
-        pool = store.load_pool(server)
-        pool.release(player)
-        c["offers"] = [g.id for g in pool.roll_offers(player, rng)]
-        store.save_pool(server, pool)
         _advance(c)
     elif step == "gift":
         if value not in c["offers"]:
             raise BotError(PASSED)
+        if value in store.load_pool(server).disabled:
+            raise BotError("An admin has switched off that Gift; pick another.")
         c["gift"] = value
-        _advance(c)
+        if c["draft"] is None:                       # saved when the Gift still followed the kit: the story comes next
+            c["step"] = "name"
+        else:
+            _advance(c)
     elif step == "draft":
         if value == "redraft" and not c["redrafted"] and c["draft"] is not None:
             c["redrafted"], c["draft"], c["draft_tries"] = True, None, 0
         elif value in ("keep", "own") and c["draft"] is not None:
             c["chose_own"] = value == "own"
+            _offer_gifts(store, server, player, c, rng)
             _advance(c)
         else:
             raise BotError(PASSED)
@@ -179,6 +233,15 @@ def _press_skills(srd: Srd, c: dict, value: str) -> None:
         raise BotError(PASSED)
 
 
+def typed_so_far(c: dict) -> str | None:
+    """What the player typed at this step before going back, if anything."""
+    step = c["step"]
+    if step in QUESTIONS:
+        at = list(QUESTIONS).index(step)
+        return c["answers"][at] if at < len(c["answers"]) else None
+    return c[step]
+
+
 def answer(store, server: str, player: str, text: str) -> dict:
     """A typed answer at a typed step: the name, the appearance, or one of the three questions."""
     c = _need(store, server, player)
@@ -196,7 +259,10 @@ def answer(store, server: str, player: str, text: str) -> dict:
     elif step in QUESTIONS:
         if len(text.split()) > ANSWER_WORDS:
             raise BotError("Keep it under 120 words; the goddess has a long day.")
-        c["answers"].append(text)
+        at = list(QUESTIONS).index(step)
+        c["answers"][at:at + 1] = [text]
+        if step == "longing":
+            _to_draft(c)
     else:
         raise BotError(PASSED)
     _advance(c)
@@ -226,7 +292,7 @@ def take_asks(store, server: str, player: str) -> list[str]:
 
 def set_draft(store, server: str, player: str, draft: dict) -> dict:
     c = _need(store, server, player)
-    c["draft"] = draft
+    c["draft"], c["drafted_from"] = draft, list(c["answers"])
     store.save_creation(server, player, c)
     return c
 
