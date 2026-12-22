@@ -78,6 +78,7 @@ class TurnState:
     extra_attacks: int = 0  # attacks left in the Attack action already taken (Extra Attack)
     free_move: int = 0  # feet of the next move that cost nothing and provoke nothing
     moved: bool = False  # set by movement (Plan 3); Steady Aim needs it False
+    goal: str | None = None  # a hound's orders: whose side it ends the turn at
 
 
 @dataclass

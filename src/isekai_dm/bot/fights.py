@@ -681,7 +681,9 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
             _spent(fight, me, [s], [s])
         else:
             fight.hinted.setdefault(me.id, []).append(a.key)       # they know it: no hint for it
-        if any(line.startswith(f"⚔️ {me.name} attacks ") for line in lines):
+        dog = enc.hound_of(me.id)
+        mine = (me.name, dog.name) if dog is not None else (me.name,)
+        if any(line.startswith(f"⚔️ {n} attacks ") for n in mine for line in lines):
             fight.attacked.add(me.id)
         if sum(c.hp for c in foes) < hp:
             fight.hurt.add(me.id)
@@ -760,7 +762,7 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = N
         else:
             if s["kind"] == "attack" and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
                 swing = s
-        if s["kind"] in GRIPS and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
+        if (s["kind"] in GRIPS or s.get("name") == "hounds-bite") and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
             swing = {"kind": "attack", "target": s["target"], "weapon": one_handed(srd, me)}
         lines += _opportunities(fight, srd)
     return lines + (_extra_attacks(fight, srd, me, swing, changes) if swing is not None else [])
@@ -791,7 +793,7 @@ def _attacks_ahead(steps: list[dict]) -> int:
     for s in steps:
         if s.get("name") == "action-surge":
             break
-        n += s["kind"] in ("attack", *GRIPS)
+        n += s["kind"] in ("attack", *GRIPS) or s.get("name") == "hounds-bite"
     return n
 
 

@@ -488,3 +488,157 @@ def test_whole_fights_play_out(owner, rocco, cleric3):
                 break
             next_round(store, "g", f, 1.0)
 
+
+
+# --- Task 5: orders ----------------------------------------------------------------------------------------------
+def rigged(f, *rolls):
+    f.enc.rng = FixedRng(list(rolls))
+    return f.enc
+
+
+def ready(owner_ch, *squares, dog="B4", me="A4", **kw):
+    """A fight at the start of the owner's turn, with the hound on `dog`."""
+    _, f, o, d = fight(owner_ch, *squares, **kw)
+    f.enc.board.positions |= {o.id: f.enc.board.square("H8"), d.id: f.enc.board.square("H7")}
+    f.enc.board.positions[d.id] = f.enc.board.square(dog)
+    f.enc.board.positions[o.id] = f.enc.board.square(me)
+    f.enc.start_turn()
+    return f, o, d, f.enc.combatants["goblin-warrior-1"] if "goblin-warrior-1" in f.enc.combatants else next(
+        c for c in f.enc.combatants.values() if c.side == "enemy")
+
+
+@pytest.mark.parametrize("what", ["bite", "dash", "disengage", "help"])
+def test_each_order(owner, what):
+    f, me, dog, foe = ready(owner(), "F4")
+    enc = f.enc
+    text = "\n".join(enc.order_hound(SRD, what, foe.id))
+    assert "Biscuit" in text
+    assert not enc.turns[me.id].bonus_action and enc.turns[me.id].action and not enc.turns[dog.id].action
+    near = enc.board.distance_between(dog.id, foe.id) <= 5
+    if what == "bite":
+        assert near and "Biscuit attacks Goblin Warrior 1 with Bite" in text
+    elif what == "help":
+        assert near and enc.help_marks == {foe.id: dog.id}
+        r = enc.attack(SRD, foe.id, "Unarmed Strike") if enc.board.distance_between(me.id, foe.id) <= 5 else None
+        assert r is None
+    elif what == "dash":
+        assert enc.turns[dog.id].movement == 80
+    else:
+        assert enc.turns[dog.id].disengaged
+    after = "\n".join(enc.hound_turn(SRD))
+    assert "Dodges" not in after and not enc.turns[dog.id].dodging
+    assert enc.board.distance_between(dog.id, foe.id) <= 5            # sent to the foe named
+
+
+def test_orders_out_of_reach_cost_nothing(owner):
+    f, me, dog, foe = ready(owner(), "H8", dog="A3", me="A4")
+    add_condition(dog, "prone")
+    enc = f.enc
+    for what in ("bite", "help"):
+        with pytest.raises(ActionError, match="reach"):
+            enc.order_hound(SRD, what, foe.id)
+    with pytest.raises(ActionError, match="reach"):
+        enc.hounds_bite(SRD, foe.id)
+    for bad in ({"what": "bite"}, {"what": "help", "target_id": me.id}, {"what": "sing"},
+                {"what": "bite", "target_id": foe.id, "then": "lick"}, {"what": "bite", "target_id": me.id}):
+        with pytest.raises(ActionError):
+            enc.order_hound(SRD, **bad)
+    assert enc.turns[me.id].bonus_action and enc.turns[me.id].action and "prone" in dog.conditions
+    assert enc.turns[dog.id].action and enc.board.positions[dog.id] == enc.board.square("A3")
+
+
+def test_a_dashing_or_leaving_hound_without_a_target(owner):
+    f, me, dog, _ = ready(owner(), "C4")
+    f.enc.board.positions[me.id] = f.enc.board.square("A8")
+    f.enc.order_hound(SRD, "disengage")
+    f.enc.hound_turn(SRD)
+    assert f.enc.board.distance_between(dog.id, me.id) <= 5
+
+
+@pytest.mark.parametrize("then", ["prone", "grapple", "push"])
+def test_the_bites_save(owner, then):
+    def bitten(save, index="goblin-warrior"):
+        f, _, dog, foe = ready(owner(), "C4")
+        foe.monster_index = index
+        foe.ac, foe.save_bonuses["str"] = 1, 0
+        rigged(f, 12, 1, 1, *([save] if save else []))
+        text = "\n".join(f.enc.order_hound(SRD, "bite", foe.id, then))
+        return f, dog, foe, text
+    f, dog, foe, _ = bitten(2)
+    at = str(f.enc.board.positions[foe.id])
+    assert ("prone" in foe.conditions, dog.grappling == foe.id, at == "D4") == (
+        then == "prone", then == "grapple", then == "push")
+    for f, dog, foe, _ in (bitten(20), bitten(None, "adult-red-dragon")):
+        assert "prone" not in foe.conditions and dog.grappling is None and str(f.enc.board.positions[foe.id]) == "C4"
+
+
+def test_a_bite_takes_one_attack(owner):
+    _, f, me, _ = fight(owner(5), "B4")
+    text = turn(f, ability("hounds-bite", target="Goblin Warrior 1"), attack())
+    assert text.count("Biscuit attacks") == 1 and text.count("Rocco attacks") == 1
+    _, f, me, _ = fight(owner(5), "B4")
+    text = turn(f, attack(), ability("Hound's Bite"))
+    assert text.count("Biscuit attacks") == 1 and text.count("Rocco attacks") == 1
+    _, f, me, _ = fight(owner(5), "B4")
+    text = turn(f, ability("hounds-bite", target="Goblin Warrior 1"))         # the second attack is still theirs
+    assert text.count("Biscuit attacks") == 1 and text.count("Rocco attacks") == 1
+    assert not f.enc.turns[me.id].action and f.enc.turns[me.id].bonus_action
+    _, f, me, _ = fight(owner(3), "B4")
+    text = turn(f, attack(), ability("hounds-bite"))
+    assert text.count("Biscuit attacks") == 0 and "already used your action" in text
+
+
+def test_two_orders_in_one_turn(owner):
+    _, f, me, _ = fight(owner(5), "B4")
+    text = turn(f, attack(), ability("hounds-bite"), ability("hound", option="bite"))
+    assert text.count("Biscuit attacks") == 2 and text.count("Rocco attacks") == 1
+    assert not f.enc.turns[me.id].bonus_action and not f.enc.turns[me.id].action
+
+
+def test_orders_in_a_plan(owner):
+    _, f, _, _ = fight(owner(), "B4")
+    s = check_steps(f, "u1", [attack(), ability("hound", option="help")])
+    assert s[1]["target"] == "goblin-warrior-1"
+    assert "target" not in check_steps(f, "u1", [ability("hound", option="dash")])[0]
+    with pytest.raises(FightError, match="Who"):
+        check_steps(f, "u1", [ability("hound", option="help")])
+    with pytest.raises(FightError, match="options"):
+        check_steps(f, "u1", [attack(), ability("hound", option="sing")])
+
+
+def test_a_hound_that_holds_a_foe(owner):
+    f, me, dog, foe = ready(owner(), "C4")
+    foe.ac, foe.save_bonuses["str"] = 1, -30
+    enc = f.enc
+    enc.order_hound(SRD, "bite", foe.id, "grapple")
+    assert dog.grappling == foe.id
+    enc.turns[dog.id].attacks_made = 0
+    enc.hound_turn(SRD)
+    assert dog.grappling == foe.id and str(enc.board.positions[foe.id]) == "C4"       # it holds on where it is
+    enc.board.positions[dog.id] = enc.board.square("A1")
+    assert any("free of Biscuit" in n for n in enc._grapple_lapses()) and dog.grappling is None
+    enc.board.positions[dog.id] = enc.board.square("B4")
+    enc.turns[me.id].bonus_action = True
+    enc.order_hound(SRD, "bite", foe.id, "grapple")
+    apply_damage(dog, 999, "fire")
+    enc._grapple_lapses()
+    assert dog.grappling is None and "grappled" not in foe.conditions
+
+
+def test_no_hound_no_orders(owner):
+    f, me, dog, foe = ready(owner(), "C4")
+    apply_damage(dog, 999, "fire")
+    for call in (lambda: f.enc.order_hound(SRD, "bite", foe.id), lambda: f.enc.hounds_bite(SRD, foe.id)):
+        with pytest.raises(ActionError, match="Biscuit"):
+            call()
+    with pytest.raises(FightError, match="Biscuit"):
+        check_steps(f, "u1", [ability("hound", option="bite", target="Goblin Warrior 1")])
+    assert f.enc.turns[me.id].bonus_action and f.enc.turns[me.id].action
+
+
+def test_a_held_hound_takes_no_orders(owner):
+    f, me, dog, foe = ready(owner(), "C4")
+    add_condition(dog, "paralyzed")
+    with pytest.raises(ActionError, match="Biscuit"):
+        f.enc.order_hound(SRD, "bite", foe.id)
+    assert f.enc.turns[me.id].bonus_action

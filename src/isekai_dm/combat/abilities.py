@@ -201,6 +201,13 @@ def _horde_breaker(enc, srd, me, s):
     return enc.horde_breaker(srd, s["target"], weapon)
 
 
+def _hound(enc, srd, me, s):
+    what = s.get("option") or "bite"
+    if what in ("grapple", "push"):
+        return enc.order_hound(srd, "bite", s.get("target"), what)
+    return enc.order_hound(srd, what, s.get("target"))
+
+
 # --- the registry ---------------------------------------------------------------------------------------
 B, A, F = "bonus action", "action", "no action"
 GRABS = ("grapple", "push", "prone")
@@ -288,6 +295,12 @@ _CLASS = (
     Ability("dread-hand", "Dread Hand", "with an attack",
             "Your arm turns monstrous for a minute: better punches, and one back when they hit you.",
             None, DREAD_FEATURE, NEXT_ATTACK, uses="dread-hand"),
+    Ability("hound", "Hound", B, "Your hound bites, or its bite grapples or pushes; or it dashes, disengages or helps.",
+            _hound, "dog-and-hound-brawlers-best-friend", target="strike",
+            options=("bite", "grapple", "push", "dash", "disengage", "help")),
+    Ability("hounds-bite", "Hound's Bite", "one attack", "Your hound bites in place of one of your attacks.",
+            lambda enc, srd, me, s: enc.hounds_bite(srd, s["target"], s.get("option") or "prone"),
+            "dog-and-hound-brawlers-best-friend", target="strike", options=("prone", "grapple", "push")),
     Ability("street-blessing", "Street Blessing", B, "For a minute: burning fists, or grace (better saves).",
             lambda enc, srd, me, s: enc.street_blessing(srd, s["option"]), "street-saint-street-blessing",
             options=BLESSINGS, option_needed=True, uses="street-blessing"),
@@ -461,6 +474,10 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
     ch = me.character
     a = find_ability(srd, ch, raw.get("name") or raw.get("ability") or "")
     s: dict = {"kind": "ability", "name": a.key}
+    if a.key in HOUND_ORDERS:
+        enc.hound_listens(me.id)
+        if fold(raw.get("option") or "") in ("dash", "disengage"):       # it needs no target
+            a = replace(a, target=None)
     if a.key == "gift":
         s["label"] = a.name
     if raw.get("target"):
@@ -580,6 +597,7 @@ def metamagic_of(changes: list[dict], cast: dict) -> dict:
     return out
 
 
+HOUND_ORDERS = ("hound", "hounds-bite")
 HARMS = {"lands-aid", "fighting-words", "divine-smite"}        # hurts without an attack: a stopped clock forbids it
 
 
