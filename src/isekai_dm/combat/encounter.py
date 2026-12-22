@@ -1138,7 +1138,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                 notes += self._grave_dirt(caster, t)
         notes += self._drain_gifts()
         notes += self._grapple_lapses()
-        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc, again)
+        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc, again, free)
 
     def end_concentration(self, caster_id: str, reason: str = "") -> list[str]:
         """End a concentration spell and the conditions it imposed."""

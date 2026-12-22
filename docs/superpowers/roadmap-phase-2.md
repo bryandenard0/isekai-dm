@@ -40,7 +40,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b and [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way) are built. Next comes 11c, then 12, which depends on none of them. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10, 10b, 11, 11b, 11c and [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way) are built. Next comes 12, which depends on none of them. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 

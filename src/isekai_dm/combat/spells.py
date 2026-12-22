@@ -44,6 +44,7 @@ class SpellResult:
     notes: tuple[str, ...]
     dc: int | None = None
     again: bool = False  # a spell already up, called on again with no new slot
+    free: bool = False   # a class feature paid for it, not a slot
 
 
 DISCIPLE_OF_LIFE = "life-disciple-of-life"

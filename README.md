@@ -81,11 +81,17 @@ The bot teaches by playing. The rules engine writes every tip, so a tip can't te
 
 Two homebrew classes sit beside the twelve in the free rules, from the White Void to level 5. The class list marks them "(Homebrew)".
 
-- **Pugilist:** a brawler who fights with bare fists, simple melee weapons or anything within reach. Tough without armor, and fueled by **Moxie Points**: brace for blows, throw a one-two punch, or slip away. Subclasses: Sweet Science (a boxer), Squared Circle (a wrestler), Street Saint and Piss and Vinegar.
+- **Pugilist:** a brawler who fights with bare fists, simple melee weapons or anything within reach. Tough without armor, and fueled by **Moxie Points**: brace for blows, throw a one-two punch, or slip away. Subclasses: Sweet Science (a boxer), Squared Circle (a wrestler), Street Saint, Piss and Vinegar, Dog and Hound (a dog that fights beside you) and Hand of Dread (a little Warlock magic, and an arm that turns monstrous).
 - **Iaijutsu Practitioner:** a duelist whose **draw** hits hardest. The first strike from the scabbard adds Charisma to its damage; **`/ability Sheathe`** readies the next one. Subclasses: the Schools of Resilience, Patience, Persistence and Silence.
 - **Your card:** **`/status`** shows Moxie, or whether the blade is sheathed, and in a fight it shows the fight's own numbers.
 - **Grappling and shoving, for everyone:** **`/do grapple`**, **`/do shove`**, **`/do knock down`**, **`/do escape`** and **`/do let go`**, by the free rules.
 - **They fire by themselves:** Cross Counter, Bloodied But Unbowed and Swagger Streak. **`/ability name:Cross Counter option:off`** switches one off.
+
+- **The hound:** **`/hound`** shows how your dog is doing, **`/hound name:<name>`** renames it, and **`/hound action:revive`** brings it back after a fight for 2 Moxie Points. In a fight it follows you and Dodges until you give an order: **`/ability name:Hound`** (a Bonus Action: bite, grapple, push, dash, disengage or help), **`/ability name:Hound's Bite`** in place of an attack, or bites as part of One-Two Punch. "Attack the goblin with Biscuit" works too.
+- **The Dread Hand:** add **`/ability name:Dread Hand`** to an attack, once per rest. For a minute your punches keep the better of two damage rolls, the first miss each turn is rolled again, and you punch back when a melee attack hits you.
+- **Hex** now adds its damage, for Warlocks too, and moves to a new target when the first one falls.
+
+`isekai-dm bot --dry-run hound` shows a hound's fight, its fall and its return, then the Dread Hand, offline.
 
 `isekai-dm bot --dry-run classes` makes one of each in the White Void and follows them from level 1 to level 5, offline. Where each class comes from, and the Pugilist's Open Game License, are in [SOURCE.md](src/isekai_dm/homebrew/SOURCE.md).
 

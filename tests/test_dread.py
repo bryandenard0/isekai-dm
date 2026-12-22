@@ -65,6 +65,7 @@ def test_the_free_casting_in_a_plan(srd, dread):
     _, f, me = fight_with(dread())
     text = play(f, {"kind": "cast", "spell": "Hex", "target": "Goblin Warrior 1"})
     assert "casts Hex" in text and uses_left(srd, me.character)["black-magic"] == 0
+    assert "casts Hex (no slot)" in text and "level 1 slot" not in text
 
 
 @pytest.mark.parametrize("spells, why", [

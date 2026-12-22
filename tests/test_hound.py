@@ -382,7 +382,7 @@ def test_a_graduates_hound_dies(owner):
     from isekai_dm.combat.tactics import attack_text
     r = f.enc._resolve_attack(SRD, f.enc.combatants["goblin-warrior-1"], me, "Scimitar", within_5ft=True, ranged=False)
     line = attack_text(f.enc, replace(r, target_id=dog.id, damage=report, hit=True))
-    assert "Biscuit has died." in "\n".join(line)
+    assert "Biscuit has fallen." in "\n".join(line)
     end_fight(store, "g", f)
     assert store.character_of("g", "u1").hound == {"name": "Biscuit", "hp": 0, "dice_spent": 0, "fallen": True}
 

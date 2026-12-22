@@ -406,3 +406,21 @@ def test_classes_dry_run_is_reproducible(capsys):
         assert found >= 0, step
         at = found + len(step)
     assert "⛔" not in out and "has died" not in out
+
+
+def test_hound_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "hound"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "hound"])
+    assert capsys.readouterr().out == out
+    steps = ["=== A brawler and a hound ===", "Rocco: /hound", "Biscuit", "HP 30/30", "Rocco: /hound name:Rex",
+             "=== The toll bridge ===", "Hound's Bite", "One-Two Punch", "Rex has fallen",
+             "🏁 The fight is over: the party wins.", "=== A minute at its side ===", "Rocco: /hound action:revive",
+             "gets up", "=== The arm in the dark ===", "Nell: /cast Hex", "the Dread Hand, for a minute", "strikes back",
+             "🏁 The fight is over: the party wins."]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    assert "⛔" not in out and "has died" not in out

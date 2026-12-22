@@ -34,7 +34,7 @@ def attack_text(enc, a) -> list[str]:
     lines = [f"⚔️ {attacker.name} attacks {target.name} with {a.name}.",
              explain_attack_line(a, {cid: c.name for cid, c in enc.combatants.items()}, target.ac)]
     if a.damage:
-        lines.append(explain_damage(a.damage, target.name, kind="character" if target.owner else target.kind))
+        lines.append(explain_damage(a.damage, target.name, kind="hound" if target.owner else target.kind))
     return [*lines, *after]
 
 
