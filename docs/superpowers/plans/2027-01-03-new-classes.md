@@ -19,7 +19,7 @@ They work everywhere the twelve SRD classes do: the White Void, `/status`, `/abi
   - **The Iaijutsu Practitioner** (StevTheRenegade, inspired by Quel's class on D&D Wiki) states no licence. We build our own version of its ideas, write every description ourselves, and credit both.
 - **Class data lives beside the SRD data, not in it.** `srd/data/` stays a clean copy of its source. The new records are in `src/isekai_dm/homebrew/`, in the same shape, and the loader adds them.
 - **Subclasses in this plan:** all four Iai Schools, and four of the Pugilist's six. Dog and Hound and Hand of Dread need new machinery, so they are Plan 11c.
-- **Grappling and shoving come into the engine for everyone,** because the Pugilist's level 3 feature uses them. They follow the SRD's Unarmed Strike options.
+- **Grappling and shoving come into the engine for everyone,** because the Pugilist's level 3 feature uses them. They follow the SRD's Unarmed Strike options. The Grappler feat, left out of Plan 11, becomes a level 4 choice here.
 - **Both classes stop at level 5,** like the others.
 - **Rulings where the Iaijutsu document is silent, or was written for the 2014 rules:**
   - **Every fight starts with the blade sheathed.**

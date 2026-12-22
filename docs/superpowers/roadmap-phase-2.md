@@ -40,7 +40,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plan 10 is built. Next come 10b, 11, 11b and 11c, in that order; Plan 12 depends on none of them and can slot in anywhere. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10 and 10b are built. Next come 11, 11b and 11c, in that order; Plan 12 depends on none of them and can slot in anywhere. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -76,7 +76,8 @@ What graduation changes, at its core: a graduate's fights are real.
 - **Two bugs to fix on the way,** both harmless until level 4:
   - the Monk's Martial Arts die is read under the wrong name, so it would stay a d6 at level 5 instead of growing to a d8;
   - the number of weapon masteries is always read from level 1, so Barbarians and Fighters would miss the extra one at level 4.
-- **Milestones past 3:** the same DM tool, capped at 5, at most one a session.
+- **Milestones past 3:** the same DM tool, capped at 5, at most one a session. Only graduates pass level 3.
+- **Rests in Discord:** the engine has Short and Long Rests, but the bot never used them, so lost hit points and spent slots never came back. A new session gives a Long Rest, and the DM can call rests during one.
 - **The Gift's awakenings at levels 3 and 5:**
   - the Gift grows within its power budget, with a Status Update section of its own;
   - level 3 was skipped in Phase 1, so characters who are already level 3 get it at their next milestone.
