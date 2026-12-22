@@ -586,10 +586,11 @@ def main(argv: list[str] | None = None) -> int:
     classes.add_argument("--party", type=int, choices=(1, 2, 3, 4), default=1,
                          help="1: Goro, Mira and Kaito (default). 2: Lin, Aria and Fen. 3: Mei, Sora and Rin. "
                               "4: Hana, Ren and Akira.")
-    gifts = sub.add_parser("gifts", help="Gifts: roll three offers for a new character and use the Gift in a fight, "
-                                         "or rebuild the 1,000-Gift library (build).")
-    gifts.add_argument("action", nargs="?", choices=("demo", "build"), default="demo",
-                       help="demo (default): offers, Status screen and a fight. build: regenerate the library.")
+    gifts = sub.add_parser("gifts", help="Gifts: roll three offers for a new character and see five Gifts in a "
+                                         "fight, or list all 120.")
+    gifts.add_argument("action", nargs="?", choices=("demo", "list", "build"), default="demo",
+                       help="demo (default): offers, Status screen and a fight. list: every Gift by rank. build: "
+                            "regenerate the 1,000 generated Gifts from before, which older characters may hold.")
     gifts.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable demo.")
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
     sub.add_parser("health", help="Exit 0 if the running bot's heartbeat is fresh (Docker's healthcheck).")
@@ -634,6 +635,9 @@ def main(argv: list[str] | None = None) -> int:
         out = Path(args.out) if args.out else DATA_PATH
         print("\n".join(summary_lines(write_library(out).summary)))
         print(f"Wrote {out.name}.")
+    elif args.command == "gifts" and args.action == "list":
+        from isekai_dm.cli_gifts import gifts_list
+        gifts_list()
     elif args.command == "gifts":
         from isekai_dm.cli_gifts import GIFTS_SEED, gifts_demo
         gifts_demo(GIFTS_SEED if args.seed is None else args.seed)

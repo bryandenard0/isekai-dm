@@ -135,14 +135,30 @@ def test_gifts_demo_is_reproducible(capsys):
     first = capsys.readouterr().out
     main(["gifts"])
     assert capsys.readouterr().out == first
-    for needle in ("Kept: C 500 · B 300 · A 150 · S 50", "Rejected as over budget", "🌀 Offer 1 · ", "🌀 Offer 2 · ",
+    for needle in ("The library: 120 Gifts, 70 for fights and 50 for the story.", "🌀 Offer 1 · ", "🌀 Offer 2 · ",
                    "🌀 Offer 3 · ", "STATUS · Hana", "🌀 Gift:", "Drawback:", "💡 Gifts are this world's house rules",
                    "return to the pool"):
         assert needle in first, needle
     assert first.count(" · Rank ") >= 3
-    fight = first.split("Roll for Initiative")[1]
-    assert "🌀 " in fight and "Drawback" in fight
-    assert "party wins" in first or "knocked out" in first
+    fight = first.split("⚔️ Three goblins hold a shrine gate.")[1]
+    at = 0
+    for moment, name in (("As the fight starts", "Marching Song"), ("On your turn", "Nail Rain"),
+                         ("When you miss", "Second Glance"), ("When you're hit", "Mirror Wound"),
+                         ("When an ally falls", "Returning Tide")):
+        at = fight.index(f"— {moment}: {name} —", at)
+        assert f"🌀 {name}: " in fight[at:].split("\n— ")[0], name
+    assert "⛔" not in first
+
+
+def test_gifts_list_prints_all_120(capsys):
+    from isekai_dm.gifts.library import unique_library
+    assert main(["gifts", "list"]) == 0
+    first = capsys.readouterr().out
+    main(["gifts", "list"])
+    assert capsys.readouterr().out == first
+    assert all(f"🌀 {g.name} · Rank {g.rank}" in first for g in unique_library())
+    assert [first.index(f"=== Rank {r}") for r in "CBAS"] == sorted(first.index(f"=== Rank {r}") for r in "CBAS")
+    assert "house rule" in first and "{" not in first
 
 
 def test_bot_dry_run_is_reproducible(capsys):
