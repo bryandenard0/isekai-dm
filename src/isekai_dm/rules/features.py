@@ -283,8 +283,24 @@ RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
     ResourceRule("street-blessing", "Street Blessing", {"pugilist": 3}, lambda cs, ch: 1, "all", subclass="street-saint"),
     ResourceRule("healing-hands", "Healing Hands", {"pugilist": 3}, lambda cs, ch: 3 * ch.level, "none",
                  subclass="street-saint"),
+    ResourceRule("black-magic", "Black Magic", {"pugilist": 3}, lambda cs, ch: 1, "none", subclass="hand-of-dread"),
+    ResourceRule("dread-hand", "Dread Hand", {"pugilist": 3}, lambda cs, ch: 1, "all", subclass="hand-of-dread"),
     ResourceRule("magical-cunning", "Magical Cunning", {"warlock": 2}, lambda cs, ch: 1, "none"),
 )}
+
+
+# spell -> (the feature that casts it without a slot, the resource it uses)
+FREE_CASTS = {"hunters-mark": ("ranger-favored-enemy", "favored-enemy"),
+              "find-steed": ("paladin-faithful-steed", "faithful-steed")}
+
+
+def free_cast(srd: Srd, ch: Character, spell: str) -> tuple[str, str] | None:
+    """(feature, resource) that casts this spell without a slot for this character, or None."""
+    has = feature_indexes(srd, ch)
+    if "hand-of-dread-black-magic" in has and spell in ch.dark_spells and srd.spell(spell)["level"]:
+        return "hand-of-dread-black-magic", "black-magic"
+    found = FREE_CASTS.get(spell)
+    return found if found and found[0] in has else None
 
 
 def _max_form(level: int) -> tuple[float, str]:

@@ -49,6 +49,7 @@ class AttackMods:
     extra_parts: tuple[tuple[str, int], ...] = ()
     crit_on: int = 20
     great_weapon: bool = False
+    twice: str = SAVAGE  # what rolls them twice
     savage: bool = False  # Savage Attacker is ready: roll the weapon's dice twice
     advantage: tuple[str, ...] = ()
     disadvantage: tuple[str, ...] = ()
@@ -166,7 +167,7 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
     hook_notes: list[str] = []
     if res.savage:
         a, b = res.savage
-        hook_notes.append(f"{SAVAGE}: rolled {a} and {b}, kept {max(a, b)}.")
+        hook_notes.append(f"{mods.twice}: rolled {a} and {b}, kept {max(a, b)}.")
     if res.hit:
         parts = [(res.damage, res.damage_type)] + [(n, kind) for _, n, kind in res.extra]
         if damage_hook is not None:

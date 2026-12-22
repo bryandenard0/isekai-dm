@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack
 from isekai_dm.combat.class_features import mastery_of_index
+from isekai_dm.combat.dread import DREAD_FEATURE
 from isekai_dm.combat.monk import OPEN_HAND_TECHNIQUES
 from isekai_dm.combat.pugilist import BLESSINGS
 from isekai_dm.combat.rogue import CUNNING_STRIKES, NO_POISON
@@ -284,6 +285,9 @@ _CLASS = (
             options=("exhaustion",), uses="dig-deep", free_with=("exhaustion",)),
     Ability("haymaker", "Haymaker", "with an attack", "Bet 1 Moxie Point: a hit does full damage and gives it back.",
             None, "pugilist-haymaker", NEXT_ATTACK, uses="moxie"),
+    Ability("dread-hand", "Dread Hand", "with an attack",
+            "Your arm turns monstrous for a minute: better punches, and one back when they hit you.",
+            None, DREAD_FEATURE, NEXT_ATTACK, uses="dread-hand"),
     Ability("street-blessing", "Street Blessing", B, "For a minute: burning fists, or grace (better saves).",
             lambda enc, srd, me, s: enc.street_blessing(srd, s["option"]), "street-saint-street-blessing",
             options=BLESSINGS, option_needed=True, uses="street-blessing"),
@@ -543,6 +547,9 @@ def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict], target: s
             elif s["name"] == "haymaker":
                 enc._haymaker_ready(srd, me, weapon)
                 flags["haymaker"] = True
+            elif s["name"] == "dread-hand":
+                enc._dread_ready(srd, me)
+                flags["dread_hand"] = True
             elif s["name"] == "gift":
                 enc._arm_ready(srd, me, weapon, enc.combatants[target])
                 flags["gift"] = True

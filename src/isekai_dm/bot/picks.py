@@ -17,7 +17,7 @@ from isekai_dm.rules.features import FIGHTING_STYLES, LANDS, SCHOLAR_SKILLS, add
 from isekai_dm.rules.invocations import INVOCATIONS, has_invocation, invocation_key
 from isekai_dm.rules.levelup import HUNTERS_PREY, RING_SKILLS, level_up
 from isekai_dm.rules.sorcery import METAMAGIC
-from isekai_dm.rules.spellcasting import _check_spells, always_prepared, learn_cantrips
+from isekai_dm.rules.spellcasting import HAND_OF_DREAD, _check_spells, always_prepared, dark_spell, learn_cantrips
 from isekai_dm.srd import Srd, SrdLookupError
 
 NO_PICKS = "Your next level-up will have picks you can change."
@@ -26,9 +26,12 @@ IN_A_FIGHT = "Not during a fight: change your pick once it's over."
 CHOICES = {"ability": "increase", "feat": "feat", "mastery": "weapon_mastery", "subclass": "subclass",
            "style": "fighting_style", "expertise": "expertise", "skill": "skill", "prey": "hunters_prey",
            "land": "land", "lore": "bonus_skills", "metamagic": "metamagic", "invocations": "invocations",
-           "forms": "wild_forms", "cantrip": "cantrips", "savant": "savant", "spells": "spells"}
+           "forms": "wild_forms", "cantrip": "cantrips", "savant": "savant", "spells": "spells",
+           "dark spells": "dark_spells"}
 SINGLE = ("feat", "mastery", "subclass", "style", "skill", "prey", "land")
 OPTIONS_SHOWN = 150             # characters of options for each choice in the short list
+DARK_HELP = "two cantrips and one level 1 spell"
+SWAP_HELP = "one old spell, then a new one of the same level, like `Hex, Bane`"
 ABILITY_HELP = "+2 to one ability or +1 to two, none above 20, like `str 2` or `str 1, con 1`"
 
 
@@ -50,6 +53,7 @@ def _available(srd: Srd, before: Character, style: dict | None = None) -> list[s
     kwargs = suggested_choices(srd, before, style).kwargs
     return [name for name, key in CHOICES.items()
             if key in kwargs or (name == "feat" and before.level + 1 == ABILITY_FEAT_LEVEL)
+            or (name == "dark spells" and before.subclass == HAND_OF_DREAD)
             or (name == "spells" and "prepared" in kwargs and new_spell_count(srd, before) > 0)]
 
 
@@ -138,6 +142,10 @@ def _options(srd: Srd, before: Character, choice: str) -> list[str]:
         return _spell_names(srd, new, school="evocation")
     if choice == "spells":
         return _spell_names(srd, new)
+    if choice == "dark spells":
+        every = sorted((r for r in srd.spells() if r["level"] <= 1 and r["index"] not in before.dark_spells),
+                       key=lambda r: (r["level"], r["name"]))
+        return _allowed([r["name"] for r in every], lambda n: dark_spell(srd, n))
     return []
 
 
@@ -152,6 +160,8 @@ def _current(srd: Srd, before: Character, kwargs: dict, choice: str) -> str:
         return ", ".join([kwargs["feat"], *kwargs.get("feat_skills", ())]) if kwargs.get("feat") else "none"
     if choice == "ability":
         return _said(kwargs["increase"]) if kwargs.get("increase") else "none, you took a feat"
+    if choice == "dark spells" and before.dark_spells:
+        return " → ".join(kwargs["replace_dark_spell"]) if kwargs.get("replace_dark_spell") else "no swap"
     if choice == "spells":
         if "spellbook_add" in kwargs:
             return _said(kwargs["spellbook_add"])
@@ -169,6 +179,14 @@ def _shorten(names: list[str], room: int) -> str:
     return ", ".join(shown)
 
 
+def _help(before: Character, choice: str, options: str) -> str:
+    if choice == "ability":
+        return ABILITY_HELP
+    if choice == "dark spells":
+        return f"{SWAP_HELP if before.dark_spells else DARK_HELP}. {options}"
+    return options
+
+
 def picks_text(srd: Srd, store, server: str, player: str) -> str:
     """This level's choices: each one's pick now, and what else there is."""
     found = _recorded(store, server, player)
@@ -178,7 +196,7 @@ def picks_text(srd: Srd, store, server: str, player: str) -> str:
     before = Character.from_dict(picks["before"])
     lines = [f"🎯 {ch.name}'s picks for level {ch.level}"]
     for choice in _available(srd, before, _style(picks)):
-        options = ABILITY_HELP if choice == "ability" else _shorten(_options(srd, before, choice), OPTIONS_SHOWN)
+        options = _help(before, choice, _shorten(_options(srd, before, choice), OPTIONS_SHOWN))
         lines.append(f"**{choice}:** {_current(srd, before, picks['kwargs'], choice)}\n   Options: {options}")
     how = ("Change one: /character pick, with the choice and its new value. Leave the value out to see every option. "
            "You can change picks until your next level, outside fights.")
@@ -192,7 +210,7 @@ def options_text(srd: Srd, store, server: str, player: str, choice: str) -> str:
         return NO_PICKS
     before = Character.from_dict(found[1]["before"])
     choice = _named(srd, before, choice, _style(found[1]))
-    options = ABILITY_HELP if choice == "ability" else ", ".join(_options(srd, before, choice))
+    options = _help(before, choice, ", ".join(_options(srd, before, choice)))
     return f"🎯 {choice}: {_current(srd, before, found[1]['kwargs'], choice)}\nOptions: {options}"
 
 
@@ -237,6 +255,12 @@ def _parse(srd: Srd, before: Character, choice: str, value: str) -> dict:
     names = [n.strip() for n in value.split(",") if n.strip()]
     if not names:
         raise CreationError(f"Name what you want for {choice}, separated by commas.")
+    if choice == "dark spells" and before.dark_spells:
+        if len(names) != 2:
+            raise CreationError(f"Write {SWAP_HELP}.")
+        return {"replace_dark_spell": names}
+    if choice == "dark spells":
+        return {"dark_spells": names}
     if choice == "spells":
         _check_new_spells(srd, before, names)
     else:
@@ -255,7 +279,9 @@ def _merge(now: Character, old: Character, new: Character) -> dict:
         a, b, c = (getattr(x, f.name) for x in (old, new, now))
         if a == b or f.name in ("max_hp", "current_hp"):
             continue
-        if f.name == "ability_scores":
+        if f.name == "dark_spells":               # nothing but a level-up changes them
+            out[f.name] = b
+        elif f.name == "ability_scores":
             out[f.name] = {k: c[k] + b[k] - a[k] for k in c}
         elif isinstance(a, frozenset):
             out[f.name] = (c - (a - b)) | (b - a)

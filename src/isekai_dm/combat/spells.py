@@ -11,7 +11,7 @@ from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
 from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.resolve import rescue_roll
-from isekai_dm.rules.spellcasting import casting_ability, spell_attack_bonus, spell_save_dc
+from isekai_dm.rules.spellcasting import spell_ability, spell_attack_bonus, spell_save_dc
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, projectile_count
 
@@ -69,14 +69,14 @@ def _empower(dmg: RollResult, count: int, rng: Rng) -> tuple[RollResult, int]:
     return replace(dmg, rolls=tuple(rolls), kept=tuple(rolls), total=total), len(low)
 
 
-def _caster_mod(srd: Srd, caster: Combatant) -> int:
-    return modifier(caster.character.ability_scores[casting_ability(srd, caster.character)])
+def _caster_mod(srd: Srd, caster: Combatant, spell: str) -> int:
+    return modifier(caster.character.ability_scores[spell_ability(srd, caster.character, spell)])
 
 
 def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: Rng, *, critical: bool = False) -> RollResult:
     expr = parse(damage_dice(p, slot_level=slot, character_level=caster.character.level))
     if p.add_mod:
-        expr = DiceExpr(expr.count, expr.sides, expr.modifier + _caster_mod(srd, caster))
+        expr = DiceExpr(expr.count, expr.sides, expr.modifier + _caster_mod(srd, caster, p.index))
     return roll(expr, rng, extra_dice=expr.count if critical else 0)
 
 
@@ -116,7 +116,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     potent = p.level == 0 and POTENT_CANTRIP in caster.features  # Evoker: half damage on a miss or a save
 
     if p.kind == "attack":
-        bonus = spell_attack_bonus(srd, ch) + d20_penalty(caster)
+        bonus = spell_attack_bonus(srd, ch, p.index) + d20_penalty(caster)
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
@@ -158,7 +158,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
                                           bonus + rescue, ac, rescue))
     elif p.kind == "save":
-        dc = spell_save_dc(srd, ch) + dc_bonus
+        dc = spell_save_dc(srd, ch, p.index) + dc_bonus
         if p.dice:
             shared = damage()
         for target in targets:

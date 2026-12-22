@@ -1,12 +1,13 @@
 """Reactions that fire by themselves in a Discord fight, where nobody can be asked mid-round. Each has a fixed rule for
 when it helps, and at most one answers an attack: the target's Gift, then Deflect Attacks, then Cross Counter, then
-Uncanny Dodge, then Cutting Words. A few features that take no Reaction, but fire by themselves too, are listed here so
+Uncanny Dodge, then Cutting Words, then Revenging Strike. A few features that take no Reaction, but fire by themselves too, are listed here so
 that they can be switched off the same way."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.dread import DREAD_FEATURE, REVENGE
 from isekai_dm.combat.sight import can_see
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.model import UniqueGift, power_text
@@ -39,6 +40,8 @@ REACTIONS = (
              "Hurt while Bloodied or out of Moxie, get it all back. Once per rest.", "pugilist-bloodied-but-unbowed"),
     Reaction("swagger-streak", "Swagger Streak", "When you just fail a check, 1 Moxie Point adds your fist die.",
              "pugilist-swagger-streak"),
+    Reaction("revenging-strike", "Revenging Strike", "While your Dread Hand is raised, a melee hit on you earns a punch "
+             "back.", DREAD_FEATURE),
     Reaction("bone-bender", "Bone Bender", "When a foe tries to escape your grip, 1 Moxie Point makes it harder.",
              "squared-circle-bone-bender"),
 )
@@ -94,6 +97,8 @@ def _answers(enc, srd: Srd, attacker, target, opportunity: bool, ranged: bool):
             continue
         yield ("cutting-words", bard, {"cutting_words": (bard.id, "attack")},
                lambda bard=bard: enc._cutting_words_ready(srd, bard.id, "attack"))
+    if not ranged and target.id in enc.dread_hands and enc._by_itself(target, REVENGE):
+        yield REVENGE, target, {"revenge": True}, lambda: enc._revenge_ready(target, attacker)
 
 
 def reactions_for(enc, srd: Srd, attacker, target, *, opportunity: bool = False,

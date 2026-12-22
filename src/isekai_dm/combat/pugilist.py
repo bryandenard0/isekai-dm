@@ -161,7 +161,7 @@ class PugilistFeatures:
             return []
         srd = load_srd()
         left = uses_left(srd, c.character)
-        if not left["bloodied-but-unbowed"] or not (c.bloodied or left["moxie"] == 0):
+        if not left["bloodied-but-unbowed"] or not (c.bloodied or left["moxie"] == 0) or self._revenge_first(srd, c):
             return []
         self.reacted.append((c.id, "bloodied-but-unbowed"))
         return [self.bloodied_but_unbowed(srd, c.id)]
@@ -246,14 +246,20 @@ class PugilistFeatures:
             return out, [f"🥊 Cross Counter: {me.name} rolls with it and takes {min(cut, total)} less damage."]
         return hook, done
 
-    def _strike_back(self: Encounter, srd: Srd, me: Combatant, foe: Combatant) -> list[str]:
-        """Cross Counter left no damage: a punch at the attacker, as part of the same Reaction."""
-        from isekai_dm.combat.tactics import attack_text
+    def _punch_back_at(self: Encounter, srd: Srd, me: Combatant, foe: Combatant) -> dict | None:
+        """How a punch at the attacker would go, or None if it can't be thrown."""
         if foe.down or not me.conscious:
-            return []
+            return None
         try:
-            geo = {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, me, foe, FISTS)}
+            return {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, me, foe, FISTS)}
         except ActionError:                      # out of reach (a long weapon), or behind something
+            return None
+
+    def _strike_back(self: Encounter, srd: Srd, me: Combatant, foe: Combatant) -> list[str]:
+        """A punch at the attacker, as part of a Reaction already spent (Cross Counter, Revenging Strike)."""
+        from isekai_dm.combat.tactics import attack_text
+        geo = self._punch_back_at(srd, me, foe)
+        if geo is None:
             return []
         r = self._resolve_attack(srd, me, foe, FISTS, attack_action=False, **geo)
         return [f"↩️ {me.name} strikes back.", *attack_text(self, r)]

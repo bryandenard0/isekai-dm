@@ -18,6 +18,7 @@ from isekai_dm.rules.invocations import INVOCATIONS, has_invocation, invocation_
 from isekai_dm.rules.levelup import PREPARES_ON_LEVEL_UP, level_up, savant_spells
 from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import (
+    HAND_OF_DREAD,
     WIZARD_SPELLS_PER_LEVEL,
     _check_spells,
     always_prepared,
@@ -48,7 +49,7 @@ PICK_NAMES = {"increase": "Ability scores", "feat": "A feat", "weapon_mastery": 
               "metamagic": "Metamagic", "cantrips": "New cantrip", "invocations": "Eldritch Invocations",
               "wild_forms": "Wild Shape forms", "skill": "Primal Knowledge", "hunters_prey": "Hunter's Prey",
               "land": "Circle of the Land", "bonus_skills": "College of Lore skills", "savant": "Evocation Savant",
-              "spells": "New spells"}
+              "spells": "New spells", "dark_spells": "Black Magic"}
 # the level 3 spells the fights play out; the suggestions leave the others alone
 PLAYED_LEVEL_3 = ("Fireball", "Lightning Bolt", "Mass Healing Word", "Spirit Guardians", "Call Lightning",
                   "Vampiric Touch", "Fear", "Hypnotic Pattern", "Slow")
@@ -56,6 +57,8 @@ SUBCLASS_WHY = {"sweet-science": "a boxer, the simplest style to play: more crit
                                  "you",
                 "school-of-resilience": "the simplest school to play: +1 AC while your blade is sheathed, and a safety net "
                                         "when a draw misses"}
+DARK_SPELLS = ("Eldritch Blast", "Chill Touch", "Hex")          # the Hand of Dread's suggested Black Magic
+DARK_WHY = "a long-range blast, a touch that stops healing, and a curse that adds damage to every hit, your fists' too"
 FIGHTING_STYLE = {"paladin": ("Defense", "Defense: +1 AC while you wear armor, and you always do."),
                   "ranger": ("Archery", "Archery: +2 to hit with ranged weapons, which a Ranger lives by.")}
 METAMAGIC_PICKS = ("quickened", "careful")
@@ -270,6 +273,11 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
     if new.subclass == "squared-circle" and ch.subclass is None:
         better = "doubles" if "athletics" in ch.skill_proficiencies else "adds"
         pick("skill", "Athletics", f"Ring Training, Athletics: the skill of wrestlers. It {better} your proficiency bonus.")
+    if new.subclass == HAND_OF_DREAD and ch.subclass is None:
+        pick("dark_spells", list(DARK_SPELLS), f"Black Magic, {', '.join(DARK_SPELLS)}: {DARK_WHY}.")
+    elif new.subclass == HAND_OF_DREAD and fixed.get("replace_dark_spell"):
+        kw["replace_dark_spell"] = tuple(fixed["replace_dark_spell"])
+        why.append("Black Magic, your swap: {} for {}.".format(*kw["replace_dark_spell"]))
     if "hunters_prey" in grants:
         pick("hunters_prey", "colossus-slayer",
              "Hunter's Prey, Colossus Slayer: an extra 1d8 damage once a turn against a wounded target.")

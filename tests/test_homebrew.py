@@ -84,7 +84,8 @@ def test_the_iaijutsu_table(level, die, times, gains):
 def test_the_subclasses():
     mine = {c: [s["name"] for s in SRD.subclasses() if s["class"]["index"] == c]
             for c in ("pugilist", "iaijutsu-practitioner")}
-    assert mine == {"pugilist": ["Sweet Science", "Squared Circle", "Street Saint", "Piss and Vinegar"],
+    assert mine == {"pugilist": ["Sweet Science", "Squared Circle", "Street Saint", "Piss and Vinegar",
+                                 "Hand of Dread"],
                     "iaijutsu-practitioner": ["School of Resilience", "School of Patience", "School of Persistence",
                                               "School of Silence"]}
 

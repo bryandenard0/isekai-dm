@@ -11,12 +11,15 @@ from isekai_dm.rules.features import LANDS, add_mastery, apply_choices, choices_
 from isekai_dm.rules.invocations import invocation_names
 from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import (
+    HAND_OF_DREAD,
     WIZARD_SPELLS_PER_LEVEL,
     SpellError,
     casting_ability,
     change_prepared,
     learn_cantrips,
+    learn_dark_spells,
     max_spell_level,
+    swap_dark_spell,
 )
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, SrdLookupError, normalize
@@ -71,7 +74,8 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
              invocations=(), replace_invocation: tuple[str, str] | None = None, pact_weapon: str | None = None,
              pact_damage: str | None = None, tome_cantrips=(), tome_rituals=(),
              increase: dict[str, int] | None = None, feat: str | None = None, feat_skills=(),
-             weapon_mastery: str | None = None) -> Character:
+             weapon_mastery: str | None = None, dark_spells=(),
+             replace_dark_spell: tuple[str, str] | None = None) -> Character:
     """The character at the next level. Raises CreationError and leaves `ch` unchanged on any problem."""
     if ch.level >= MAX_LEVEL_NOW:
         raise CreationError("Levels above 5 arrive with a later update.")
@@ -132,6 +136,7 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
         new = replace(new, skill_proficiencies=new.skill_proficiencies | {"stealth"})
     if new.subclass == "piss-and-vinegar" and ch.subclass is None:                   # Bad Attitude
         new = replace(new, skill_proficiencies=new.skill_proficiencies | {"intimidation"})
+    new = _black_magic(srd, ch, new, list(dark_spells), replace_dark_spell)
     if ch.class_index == "iaijutsu-practitioner" and level == QUICK_HANDS_LEVEL:
         new = train_or_double(new, "sleight-of-hand")
 
@@ -151,6 +156,20 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     new = _spell_growth(srd, ch, new, prepared=prepared, cantrips=cantrips, spellbook_add=spellbook_add,
                         savant=list(savant))
     return new
+
+
+def _black_magic(srd: Srd, before: Character, new: Character, spells: list[str], swap) -> Character:
+    if new.subclass != HAND_OF_DREAD:
+        if spells or swap:
+            raise CreationError("Only a Pugilist with the Hand of Dread learns Black Magic spells.")
+        return new
+    if before.subclass is None:
+        if swap:
+            raise CreationError("You're only now learning Black Magic; swap a spell at a later level.")
+        return learn_dark_spells(srd, new, spells)
+    if spells:
+        raise CreationError("At a later level, Black Magic swaps one spell for another; pass `replace_dark_spell`.")
+    return swap_dark_spell(srd, new, *swap) if swap else new
 
 
 def train_or_double(ch: Character, skill: str) -> Character:
@@ -288,6 +307,8 @@ def level_up_summary(srd: Srd, before: Character, after: Character) -> list[str]
         lines.append(f"Feat: {', '.join(srd.feat(f)['name'] for f in after.feats if f not in before.feats)}.")
     if after.wild_forms != before.wild_forms:
         lines.append(f"Wild Shape forms: {', '.join(srd.monster(f)['name'] for f in after.wild_forms)}.")
+    if after.dark_spells != before.dark_spells:
+        lines.append(f"Black Magic: {', '.join(srd.spell(s)['name'] for s in after.dark_spells)}.")
     if after.land != before.land and after.land:
         lines.append(f"Land: {after.land.title()}.")
     if after.metamagic != before.metamagic:

@@ -31,7 +31,6 @@ from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.grapple import one_handed, two_handed
 from isekai_dm.combat.lasting import HYPNOTIZED
-from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.gifts.library import holds
@@ -39,7 +38,7 @@ from isekai_dm.gifts.tricks.hooks import FROZEN
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
-from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
@@ -628,8 +627,8 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
             changes.remove(x)
         return lines + attack_text(enc, a)
     if k == "cast":
-        feature, resource = FREE_CASTS.get(srd.spell(s["spell"])["index"], ("", ""))      # Favored Enemy pays first
-        free = (feature in me.features and not s.get("slot") and uses_left(srd, me.character).get(resource, 0) > 0)
+        _, resource = free_cast(srd, me.character, srd.spell(s["spell"])["index"]) or ("", "")     # pays before a slot
+        free = bool(resource) and not s.get("slot") and uses_left(srd, me.character).get(resource, 0) > 0
         meta = metamagic_of(changes, s)
         r = enc.cast(srd, s["spell"], targets=cast_targets(enc, srd, me, s), at=s.get("square"),
                      aim=s.get("aim"), slot_level=s.get("slot"), free=free, metamagic=meta or None)

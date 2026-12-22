@@ -9,9 +9,10 @@ from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.kits import ARRANGEMENTS
 from isekai_dm.bot.levelups import milestone
 from isekai_dm.bot.picks import NO_PICKS, change_pick, options_text, pick_choices, picks_text
-from isekai_dm.bot.profiles import load_profile
+from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.rules.levelup import level_up
 
 
 def levelled(cls="Fighter", level=4, gift="Ember Veins"):
@@ -176,7 +177,7 @@ HOMEBREW = [(s["class"]["name"], s["name"], s["index"]) for s in SRD.subclasses(
 
 @pytest.mark.parametrize(("cls", "name", "index"), HOMEBREW)
 def test_every_homebrew_subclass_can_be_chosen(cls, name, index):
-    assert len(HOMEBREW) == 8
+    assert len(HOMEBREW) == 9
     store = levelled(cls, 3)
     change(store, "subclass", name)
     assert me(store).subclass == index
@@ -201,3 +202,46 @@ def test_a_mistyped_subclass_lists_the_real_ones():
     store = levelled("Bard", 3)
     with pytest.raises(CreationError, match="isn't a Bard subclass. Choose: College of Lore."):
         change(store, "subclass", "nonsense")
+
+
+# --- Black Magic (Plan 11c) -----------------------------------------------------------------------------------------
+def test_suggested_dark_spells():
+    store = levelled("Pugilist", 3)
+    assert "dark spells" not in pick_choices(SRD, store, "g", "u1")
+    change(store, "subclass", "Hand of Dread")
+    assert me(store).dark_spells == ("eldritch-blast", "chill-touch", "hex")
+    assert "dark spells" in pick_choices(SRD, store, "g", "u1")
+    text = options_text(SRD, store, "g", "u1", "dark spells")
+    assert "Eldritch Blast, Chill Touch, Hex" in text and "Bane" in text
+    assert not any(n in text for n in ("Hellish Rebuke", "Fire Bolt", "Misty Step"))
+    _, lines = change(store, "dark spells", "Eldritch Blast, Minor Illusion, Bane")
+    assert me(store).dark_spells == ("eldritch-blast", "minor-illusion", "bane")
+    assert "Black Magic: Eldritch Blast, Chill Touch, Hex → Eldritch Blast, Minor Illusion, Bane" in lines
+    with pytest.raises(CreationError, match="two cantrips"):
+        change(store, "dark spells", "Eldritch Blast, Hex")
+    change(store, "subclass", "Sweet Science")
+    assert me(store).dark_spells == ()
+
+
+def test_every_dark_spell_offered_is_accepted():
+    from isekai_dm.bot.picks import _options
+    from isekai_dm.rules.spellcasting import dark_spell
+    before = replace(me(levelled("Pugilist", 3)), level=2, subclass=None)
+    names = _options(SRD, before, "dark spells")
+    assert len(names) > 10 and all(dark_spell(SRD, n) for n in names)
+
+
+def test_swapping_a_dark_spell_at_a_later_level():
+    ch = level_up(SRD, replace(me(levelled("Pugilist", 3)), level=2, subclass=None, max_hp=20, current_hp=20),
+                  subclass="Hand of Dread", dark_spells=["Eldritch Blast", "Chill Touch", "Hex"])
+    store = world(("u1", ch, True))
+    change_profile(store, "g", ch.name, lambda p: p.update(graduated=True))
+    milestone(SRD, store, "g", "Lanterns")
+    assert "**dark spells:** no swap" in picks_text(SRD, store, "g", "u1")
+    assert "Hex, Bane" in options_text(SRD, store, "g", "u1", "dark spells")
+    _, lines = change(store, "dark spells", "Hex, Bane")
+    assert me(store).dark_spells == ("eldritch-blast", "chill-touch", "bane") and "Black Magic: no swap → Hex → Bane" in lines
+    change(store, "dark spells", "Chill Touch, Mage Hand")
+    assert me(store).dark_spells == ("eldritch-blast", "mage-hand", "hex")
+    with pytest.raises(CreationError, match="one old spell"):
+        change(store, "dark spells", "Hex")

@@ -92,6 +92,29 @@
   ]
  },
  {
+  "index": "hand-of-dread",
+  "name": "Hand of Dread",
+  "source": "homebrew",
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "summary": "A little dark magic, one terrible arm",
+  "description": "A brawler who made a bargain with something old, and carries its mark in one arm.",
+  "features": [
+   {
+    "name": "Black Magic",
+    "level": 3,
+    "description": "You learn two Warlock cantrips and one level 1 Warlock spell, cast with Constitution. The spell is free once per Long Rest."
+   },
+   {
+    "name": "Dread Hand",
+    "level": 3,
+    "description": "Once per rest, as you attack, your arm turns monstrous for a minute: better damage rolls, one miss rerolled each turn, and a punch back when a foe hits you."
+   }
+  ]
+ },
+ {
   "index": "school-of-resilience",
   "name": "School of Resilience",
   "source": "homebrew",

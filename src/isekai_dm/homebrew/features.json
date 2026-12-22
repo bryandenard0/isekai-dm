@@ -298,6 +298,42 @@
   "description": "Insult a foe within 60 feet as a Bonus Action. If its Wisdom save fails, it takes Psychic damage and has trouble hitting anyone but you."
  },
  {
+  "index": "hand-of-dread-black-magic",
+  "name": "Black Magic",
+  "source": "homebrew",
+  "level": {
+   "index": "hand-of-dread-3",
+   "name": "Hand of Dread 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "hand-of-dread",
+   "name": "Hand of Dread"
+  },
+  "description": "You learn two Warlock cantrips and one level 1 Warlock spell, cast with Constitution. The spell is free once per Long Rest."
+ },
+ {
+  "index": "hand-of-dread-dread-hand",
+  "name": "Dread Hand",
+  "source": "homebrew",
+  "level": {
+   "index": "hand-of-dread-3",
+   "name": "Hand of Dread 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "hand-of-dread",
+   "name": "Hand of Dread"
+  },
+  "description": "Once per rest, as you attack, your arm turns monstrous for a minute: better damage rolls, one miss rerolled each turn, and a punch back when a foe hits you."
+ },
+ {
   "index": "iaijutsu-iai-blade",
   "name": "Iai Blade",
   "source": "homebrew",
