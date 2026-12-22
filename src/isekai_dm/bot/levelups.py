@@ -14,7 +14,7 @@ from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.feats import ABILITY_FEAT_LEVEL, SCORE_CAP
 from isekai_dm.rules.features import LANDS, SCHOLAR_SKILLS, add_mastery, choices_at, wild_shape_forms
-from isekai_dm.rules.invocations import INVOCATIONS, has_invocation
+from isekai_dm.rules.invocations import INVOCATIONS, has_invocation, invocation_key
 from isekai_dm.rules.levelup import PREPARES_ON_LEVEL_UP, level_up, savant_spells
 from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import (
@@ -238,6 +238,8 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
         pick("invocations", [f"{INVOCATIONS[k].name}: Eldritch Blast" if INVOCATIONS[k].needs else INVOCATIONS[k].name
                              for k in picked],
              *(f"Eldritch Invocation, {INVOCATIONS[k].name}: {INVOCATION_WHY[k]}." for k in picked))
+        if ch.weapons and "pact-of-the-blade" in [invocation_key(n) for n in kw["invocations"]]:
+            kw["pact_weapon"] = ch.weapons[0]
     if "wild_forms" in grants:
         eligible = wild_shape_forms(srd, level)
         forms = list(dict.fromkeys([*(f for f in (*ch.wild_forms, *WILD_FORMS) if f in eligible), *sorted(eligible)]))
@@ -423,7 +425,8 @@ def milestone(srd: Srd, store, server: str, party_name: str) -> list[LevelUp]:
         awakening = awakening_text(g, told, new.level) if g else None
         if awakening:
             told += _awakenings(told, new.level)
-            change_profile(store, server, ch.name, lambda p, now=told: p.update(awakened=now))
+        record = {"level": new.level, "before": ch.to_dict(), "kwargs": picks.kwargs}      # for /character pick
+        change_profile(store, server, ch.name, lambda p, now=told, r=record: p.update(awakened=now, picks=r))
         out.append(LevelUp(player, ch.name, new.level,
                            status_update(srd, ch, new, picks.reasons, awakening=awakening),
                            g.name if awakening else None))

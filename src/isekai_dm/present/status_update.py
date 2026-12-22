@@ -83,5 +83,5 @@ def status_update(srd: Srd, before: Character, after: Character, reasons=(), *, 
         lines.append(f"📈 Proficiency bonus +{proficiency_bonus(after.level)}.")
     if awakening:
         lines.append(awakening)
-    lines.append("See it on your sheet: /status")
+    lines += ["See it on your sheet: /status", "Change a pick any time before your next level: /character pick"]
     return "\n".join(lines)

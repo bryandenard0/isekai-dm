@@ -22,7 +22,7 @@ def test_sections_in_order_and_short(key):
     for text in updates(key):
         lines = text.split("\n")
         assert lines[0].startswith("⬆️ Level ") and lines[1].startswith("❤️ +")
-        assert lines[-1] == "See it on your sheet: /status" and len(text) < 2000
+        assert lines[-2] == "See it on your sheet: /status" and len(text) < 2000
 
 
 def test_the_rogue_at_2_and_3():

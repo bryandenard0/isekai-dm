@@ -319,6 +319,17 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
                     unfinished: str | None = None) -> None:
         await run(interaction, "story", backstory=backstory, goal=goal, unfinished=unfinished)
 
+    @character.command(name="pick", description="Your picks from the last level-up: see them, or change one")
+    @app_commands.describe(choice="Which pick; leave both out to see them all",
+                           value="The new pick; leave it out to see every option")
+    async def pick(interaction: discord.Interaction, choice: str | None = None, value: str | None = None) -> None:
+        await run(interaction, "pick", choice=choice, value=value)
+
+    @pick.autocomplete("choice")
+    async def pick_names(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        found = core.pick_choices(str(interaction.guild_id), str(interaction.user.id), current)
+        return [app_commands.Choice(name=n, value=n) for n in found]
+
     @character.command(name="retire", description="Retire your character for good and start over in the White Void")
     async def retire(interaction: discord.Interaction) -> None:
         await run(interaction, "retire")
