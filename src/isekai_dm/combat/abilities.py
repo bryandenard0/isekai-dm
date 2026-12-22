@@ -16,7 +16,9 @@ from isekai_dm.combat.pugilist import BLESSINGS
 from isekai_dm.combat.rogue import CUNNING_STRIKES, NO_POISON
 from isekai_dm.combat.tactics import attack_text
 from isekai_dm.gifts.library import gift
+from isekai_dm.gifts.model import UniqueGift
 from isekai_dm.gifts.parts import TRIGGERS
+from isekai_dm.gifts.use import not_in_a_fight
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.feats import has_feat
 from isekai_dm.rules.features import feature_indexes, uses_left
@@ -331,8 +333,8 @@ def _gift_ability(ch: Character) -> Ability | None:
     if not ch.gift_id:
         return None
     g = gift(ch.gift_id)
-    when = TRIGGERS[g.trigger].when
-    if when not in ("hit", "bonus"):
+    when = g.when
+    if isinstance(g, UniqueGift) or when not in ("hit", "bonus"):
         return None
     return Ability("gift", g.name, "after a hit" if when == "hit" else B,
                    "Your Gift. It has a price: /status shows its effect and drawback.",
@@ -396,6 +398,8 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
                           "stops it, and option:on brings it back.")
     if ch.gift_id and want in ("gift", fold(gift(ch.gift_id).name)):
         g = gift(ch.gift_id)
+        if isinstance(g, UniqueGift):
+            raise ActionError(not_in_a_fight(g))
         raise ActionError(f"{g.name} fires by itself ({TRIGGERS[g.trigger].text[0].lower()}{TRIGGERS[g.trigger].text[1:]}).")
     part = [a for a in mine if len(want) > 2 and want in fold(a.name)]
     if len(part) == 1:

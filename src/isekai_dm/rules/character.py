@@ -59,6 +59,7 @@ class Character:
     familiar_source: str | None = None  # "wild-companion" | "find-familiar" | "pact-of-the-chain"
     created_slots: dict[int, int] = field(default_factory=dict)  # Font of Magic slots (gone on a Long Rest)
     feats: tuple[str, ...] = ()  # chosen at level 4; the background's feat isn't listed here
+    gift_unsteady: bool = False    # a Gift's price, still to pay: Disadvantage on the next ability check
     gift_quest_done: bool = False  # the A or S Gift quest is complete: its drawback is lessened (never removed)
 
     def to_dict(self) -> dict:

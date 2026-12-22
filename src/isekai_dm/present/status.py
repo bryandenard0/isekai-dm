@@ -4,7 +4,7 @@ from __future__ import annotations
 import textwrap
 from typing import TYPE_CHECKING
 
-from isekai_dm.gifts.model import drawback_text, heat_text, power_text
+from isekai_dm.gifts.model import UniqueGift, drawback_text, heat_text, power_text, unique_uses
 from isekai_dm.rules.abilities import ABILITIES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.derived import armor_class, blade_sheathed, carries_iai_blade, save_bonus, speed
@@ -71,6 +71,8 @@ def gift_lines(ch: Character) -> list[str]:
         return []
     top = gift_max_uses(ch)
     uses = f"{gift_uses_left(ch)}/{top} per {gift_recharge(ch)}" if top is not None else "always on"
+    if isinstance(g, UniqueGift) and g.per == "fight":
+        uses = f"{unique_uses(g, ch.level)} a fight"
     lessened = ch.gift_quest_done and g.rank in ("A", "S")
     lines = [f"🌀 Gift: {g.name} ({g.rank})",
              f"   house rule · {uses}",
