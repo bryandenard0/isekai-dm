@@ -71,7 +71,7 @@ def test_every_choice_changes(cls, level, choice, value, check):
 
 @pytest.mark.parametrize(("choice", "value", "message"), [
     ("ability", "str 3", r"\+2 to one ability"), ("ability", "luck 2", "luck"), ("ability", "more", "str 1, con 1"),
-    ("feat", "Grappler", "later update"), ("feat", "Lucky", "Lucky"), ("mastery", "Katana", "picked twice"),
+    ("feat", "Magic Initiate", "later update"), ("feat", "Lucky", "Lucky"), ("mastery", "Katana", "picked twice"),
     ("spells", "Bless", "This level's choices"), ("wings", "yes", "This level's choices"),
 ])
 def test_an_illegal_value_changes_nothing(choice, value, message):

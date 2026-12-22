@@ -250,6 +250,13 @@ def _replies(text: str, **kw) -> list[Reply]:
     return [Reply(part, **kw) for part in split_message(text, code=kw.get("code", False))]
 
 
+def do_step(action: str, target: str | None) -> dict:
+    """A plan step for one of /do's choices."""
+    if action == "knock down":
+        return {"kind": "shove", "target": target, "option": "prone"}
+    return {"kind": "release" if action == "let go" else action, "target": target}
+
+
 class BotCore:
     def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
                  rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None,
@@ -1215,7 +1222,7 @@ class BotCore:
         return [n for n in names if fold(typed) in fold(n)][:25]
 
     def _cmd_do(self, server, player, action: str, target: str | None = None):
-        return self._add_step(server, player, {"kind": action, "target": target})
+        return self._add_step(server, player, do_step(action, target))
 
     def _cmd_bracket(self, server, player):
         """The party's tournament bracket, privately."""

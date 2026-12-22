@@ -9,8 +9,9 @@ from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.srd import Srd, SrdLookupError
 
-FEATS = ("alert", "savage-attacker", "skilled")
-WAITING = ("grappler", "magic-initiate")         # Plan 11b; needs a second spell list
+FEATS = ("alert", "grappler", "savage-attacker", "skilled")
+WAITING = ("magic-initiate",)                    # needs a second spell list
+GRAPPLER_SCORE = 13
 ABILITY_FEAT_LEVEL = 4
 SCORE_CAP = 20
 SKILLED_COUNT = 3
@@ -67,7 +68,21 @@ def take_feat(srd: Srd, ch: Character, name: str, skills=()) -> Character:
         ch = _skilled(srd, ch, list(skills))
     elif skills:
         raise CreationError("Only Skilled picks new skills.")
+    if index == "grappler":
+        ch = _grappler(ch)
     return replace(ch, feats=(*ch.feats, index))
+
+
+def _grappler(ch: Character) -> Character:
+    """Grappler: +1 to Strength or Dexterity. An odd score goes up first (its modifier rises), then the higher one."""
+    scores = {a: ch.ability_scores[a] for a in ("str", "dex")}
+    if max(scores.values()) < GRAPPLER_SCORE:
+        raise CreationError(f"Grappler needs Strength or Dexterity {GRAPPLER_SCORE} or higher.")
+    open_to = [a for a, n in scores.items() if n < SCORE_CAP]
+    if not open_to:
+        return ch
+    best = max(open_to, key=lambda a: (scores[a] % 2 and scores[a] >= GRAPPLER_SCORE, scores[a]))
+    return replace(ch, ability_scores={**ch.ability_scores, best: scores[best] + 1})
 
 
 def _choices(srd: Srd) -> str:

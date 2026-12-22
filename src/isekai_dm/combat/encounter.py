@@ -202,6 +202,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
     # --- turn flow -----------------------------------------------------
     def start_turn(self) -> list[str]:
         c = self.actor
+        freed = self._grapple_lapses()       # before Speed is counted
         self._had_turn.add(c.id)
         c.effects.discard("addled")  # Addle lasts until the start of the creature's next turn
         self._new_turn()
@@ -212,7 +213,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
                 del self.help_marks[target_id]
-        notes: list[str] = self._gift_turn_start(c)
+        notes: list[str] = freed + self._gift_turn_start(c)
         c.effects.discard("reckless")  # Reckless Attack lasts until the start of your next turn
         for raging_id in list(self.rage_added):
             raging = self.combatants[raging_id]
@@ -314,7 +315,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         lingering = self._spirits_linger(self.current)
         self._new_turn()
         self.end_turn_notes = (lingering + self._repeat_saves(self.current) + self._expire_timed(self.current)
-                               + self._gift_turn_end(self.current))
+                               + self._gift_turn_end(self.current) + self._grapple_lapses())
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
                 self.rage_kept[self.current] = False
@@ -404,13 +405,15 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                redirect_to: str | None = None, sacred_weapon: bool = False,
                cutting_words: tuple[str, str] | None = None, at: str | None = None,
                target_gift: bool = False, uncanny_dodge: bool = False,
-               cunning_strike: str | None = None, _opportunity: bool = False) -> CombatAttack:
+               cunning_strike: str | None = None, then: tuple[str, ...] = (),
+               _opportunity: bool = False) -> CombatAttack:
         """An attack with the Attack action, or with a Reaction (an Opportunity Attack) when `reaction`.
         `at`: the square guessed for a target the attacker can't see because it is hidden (2024: you attack the
         location; guess wrong and the attack misses).
         `deflect`: the target Monk will use Deflect Attacks if the attack hits (`redirect_to` if reduced to 0).
         `uncanny_dodge`: the target Rogue halves the damage if it hits. `cunning_strike`: "trip" or "withdraw", for one
         Sneak Attack die.
+        `then`: what an Unarmed Strike that hits also does: "grapple", "push" or "prone" (Heavy Hitter, Grappler).
         `target_gift`: the target answers with its Reaction Gift if it fires (a would-be hit, or a hit)."""
         target = self._get(target_id)
         attacker = self._get(attacker_id or self.current)
@@ -446,6 +449,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             self._sacred_weapon_ready(srd, attacker, weapon_or_action, ranged=ranged, reaction=reaction)
         if cunning_strike is not None:
             self._cunning_ready(srd, attacker, cunning_strike, target)
+        self._hands_free_for(srd, attacker, weapon_or_action)
+        if then:
+            self._then_ready(srd, attacker, target, weapon_or_action, then, reaction=reaction)
         if whiff is not None:  # every check above ran, as for a right guess: no free probe
             return self._whiff(srd, attacker, whiff, weapon_or_action, reaction=reaction)
         hook = None
@@ -484,6 +490,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
                                       attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,
                                       disadvantage_from=disadvantage, **board_extra)
+        if then and result.hit:
+            result = replace(result, notes=(*result.notes, *self._land_then(srd, attacker, target, then)))
         lead = ((sacred_note,) if sacred_note else ()) + tuple(cw_notes)
         if lead:
             result = replace(result, notes=lead + result.notes)
@@ -601,6 +609,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
             kwargs["disadvantage_from"] = disadvantage_from
         if advantage_from:
             kwargs["advantage_from"] = advantage_from
+        holders = [h.id for h in self.grapplers_of(attacker.id)]
+        if holders:
+            kwargs["attacker_grappled_by"] = target.id if target.id in holders else holders[0]
         if cover_bonus:
             kwargs["cover_bonus"] = cover_bonus
         beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
@@ -950,6 +961,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
                 notes += self.after_damage(o.target_id, o.damage)
         for t in resolved:
             notes += self._dark_ones_blessing(caster, t, hp_before[t.id])
+        notes += self._grapple_lapses()
         return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc, again)
 
     def end_concentration(self, caster_id: str, reason: str = "") -> list[str]:
@@ -972,7 +984,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFea
         """After damage: a last-stand Gift first, then concentration (a Constitution save, or it ends if the caster is
         down or Incapacitated)."""
         stand = self._gift_last_stand(self._get(target_id)) if report.dropped_to_zero else []
-        return stand + self._after_damage(target_id, report)
+        return stand + self._after_damage(target_id, report) + self._grapple_lapses()
 
     def _after_damage(self, target_id: str, report: DamageReport) -> list[str]:
         c = self._get(target_id)

@@ -136,8 +136,9 @@ def neighbors(board: Board, sq: Square) -> list[Square]:
     return out
 
 
-def _search(board: Board, start: Square, blocked: frozenset[Square]):
-    """Dijkstra from `start`: {square: (cost, steps, previous)}; ties go to fewer steps, then row-major order."""
+def _search(board: Board, start: Square, blocked: frozenset[Square], extra: int = 0):
+    """Dijkstra from `start`: {square: (cost, steps, previous)}; ties go to fewer steps, then row-major order.
+    `extra`: feet added to every square (dragging a Grappled creature)."""
     best: dict[Square, tuple[int, int, Square | None]] = {start: (0, 0, None)}
     heap = [(0, 0, (start.row, start.col), start)]
     while heap:
@@ -147,7 +148,7 @@ def _search(board: Board, start: Square, blocked: frozenset[Square]):
         for nxt in neighbors(board, sq):
             if nxt in blocked:
                 continue
-            cand = (cost + step_cost(board, nxt), steps + 1)
+            cand = (cost + step_cost(board, nxt) + extra, steps + 1)
             if nxt not in best or cand < best[nxt][:2]:
                 best[nxt] = (*cand, sq)
                 heapq.heappush(heap, (*cand, (nxt.row, nxt.col), nxt))
@@ -155,10 +156,10 @@ def _search(board: Board, start: Square, blocked: frozenset[Square]):
 
 
 def shortest_path(board: Board, start: Square, goal: Square, *,
-                  blocked: frozenset[Square]) -> tuple[int, tuple[Square, ...]] | None:
+                  blocked: frozenset[Square], extra: int = 0) -> tuple[int, tuple[Square, ...]] | None:
     """(cost in feet, path without `start` and ending at `goal`), or None. `blocked`: squares that can't be
     entered (enemies)."""
-    best = _search(board, start, blocked)
+    best = _search(board, start, blocked, extra)
     if goal not in best:
         return None
     path = []
@@ -170,9 +171,9 @@ def shortest_path(board: Board, start: Square, goal: Square, *,
 
 
 def reachable(board: Board, start: Square, budget: int, *, blocked: frozenset[Square],
-              occupied: frozenset[Square]) -> dict[Square, int]:
+              occupied: frozenset[Square], extra: int = 0) -> dict[Square, int]:
     """Squares the mover can end on within `budget` feet, with their cost (not `start`, not `occupied`)."""
-    return {sq: cost for sq, (cost, _, _) in _search(board, start, blocked).items()
+    return {sq: cost for sq, (cost, _, _) in _search(board, start, blocked, extra).items()
             if sq != start and cost <= budget and sq not in occupied}
 
 

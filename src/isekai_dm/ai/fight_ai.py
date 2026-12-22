@@ -109,7 +109,8 @@ FIGHT_STARTED = ("The fight has started; the board and initiative are posted. De
 
 
 # --- reading a player's plan ---------------------------------------------------------------------
-STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help", "ability")
+STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help", "ability",
+              "grapple", "shove", "escape", "release")
 MAX_STEPS = 6
 ACTION_MAX_TOKENS = 700
 _NULLABLE = {"type": ["string", "null"]}
@@ -131,6 +132,8 @@ Kinds: move (square: where to), attack (target: a name from the board's list; we
 null for the first), cast (spell: one the character has; target and/or square; aim: a direction for a cone or line,
 else null; amount: a spell slot's level if they name one, else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: an enemy, so an ally
 attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Medicine check),
+grapple (target: who to grab and hold), shove (target; option: push, or prone to knock them down), escape (break
+out of a grapple), release (let go of someone held),
 ability (ability: a name from the character's abilities below, never any other; target: who it is for, if it needs
 someone; option: one of its options, or null; amount: points or a slot level if they name one, else null).
 An ability marked "with an attack" or "with a spell" goes right before that step; one used "after a hit" goes right

@@ -17,6 +17,7 @@ from isekai_dm.combat.tactics import attack_text
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.parts import TRIGGERS
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.feats import has_feat
 from isekai_dm.rules.features import feature_indexes, uses_left
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.invocations import has_invocation
@@ -279,7 +280,8 @@ _INVOKED = {"armor-of-shadows": ("Armor of Shadows", "Wrap yourself in shadow: A
 
 
 ABILITY_NAMES = {a.key: a.name for a in _CLASS} | {k: m.name for k, m in METAMAGIC.items()} | {
-    k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave"}
+    k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave",
+    "punch-and-grab": "Punch and Grab"}
 
 
 def _gift_ability(ch: Character) -> Ability | None:
@@ -314,6 +316,9 @@ def abilities_for(srd: Srd, ch: Character) -> list[Ability]:
             for k, (name, line) in _INVOKED.items() if has_invocation(ch, k)]
     mine = _gift_ability(ch)
     out += [mine] if mine else []
+    if has_feat(srd, ch, "grappler"):
+        out.append(Ability("punch-and-grab", "Punch and Grab", "with an attack",
+                           "Once a turn, an Unarmed Strike that hits can also Grapple.", None, None, NEXT_ATTACK))
     light = _light(srd, ch)
     if len({_index(srd, w) for w in light}) > 1:
         out.append(Ability("off-hand-attack", "Off-hand Attack", B, "After attacking with a Light weapon, strike with "
@@ -438,6 +443,9 @@ def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict], target: s
             elif s["name"] == "cunning-strike":
                 enc._cunning_ready(srd, me, s["option"], enc.combatants[target])
                 flags["cunning_strike"] = s["option"]
+            elif s["name"] == "punch-and-grab":
+                enc._then_ready(srd, me, enc.combatants[target], weapon, ("grapple",), reaction=False)
+                flags["then"] = ("grapple",)
             else:
                 continue
         except ActionError as e:

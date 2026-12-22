@@ -11,6 +11,7 @@ from isekai_dm.combat.cleric import ClericFeatures
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.druid import DruidFeatures
+from isekai_dm.combat.grapple import GrappleFeatures
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
 from isekai_dm.combat.movement import GeometryFeatures, MovementFeatures
@@ -97,6 +98,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         extra_damage.append(("Hunter's Mark", "1d6", "force"))
     if (attacker.id, target.id) in enc.vexes:
         advantage.append(f"Advantage: Vex on {target.name}.")
+    if ch is not None and attacker.grappling == target.id and has_feat(srd, ch, "grappler"):
+        advantage.append(f"Advantage: {attacker.name} is a Grappler, holding {target.name}.")
     if "steady-aim" in attacker.effects:
         advantage.append(f"Advantage: {attacker.name}'s Steady Aim.")
     sneak_dice = None
@@ -127,8 +130,9 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type)
 
 
-class ClassFeatures(MovementFeatures, GeometryFeatures, ReachFeatures, BardFeatures, ClericFeatures, DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, RogueFeatures,
-                    SorcererFeatures, WarlockFeatures):
+class ClassFeatures(MovementFeatures, GeometryFeatures, GrappleFeatures, ReachFeatures, BardFeatures, ClericFeatures,
+                    DruidFeatures, MonkFeatures, PaladinFeatures, RangerFeatures, RogueFeatures, SorcererFeatures,
+                    WarlockFeatures):
     """Per-class actions, mixed into Encounter."""
 
     # helpers ------------------------------------------------------------

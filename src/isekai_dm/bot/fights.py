@@ -37,6 +37,7 @@ from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
 from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -366,7 +367,10 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
                 s = check_ability(enc, srd, me, step, lambda t: _target(fight, t, me=me), out)
             except ActionError as e:
                 raise FightError(str(e)) from e
-        elif kind in ("search", "help"):
+        elif kind == "shove":
+            s["target"] = _target(fight, step.get("target"))
+            s["option"] = "prone" if fold(step.get("option") or "") in ("prone", "down", "knockdown") else "push"
+        elif kind in ("search", "help", "grapple"):
             s["target"] = _target(fight, step.get("target"))
         out.append(s)
     try:
@@ -396,6 +400,10 @@ def castable(srd: Srd, ch) -> list[str]:
     return [srd.spell(x)["name"] for x in known if x != "divine-smite"]
 
 
+PLAIN = {"escape": "break free", "release": "let go"}
+GRIPS = ("grapple", "shove")            # they take the place of an attack
+
+
 def plan_text(fight: Fight, steps: list[dict]) -> str:
     names = fight.names
     parts = []
@@ -411,7 +419,12 @@ def plan_text(fight: Fight, steps: list[dict]) -> str:
                          + (f" with a level {s['slot']} slot" if s.get("slot") else ""))
         elif k == "ability":
             parts.append(ability_text(s, names))
-        elif k in ("search", "help"):
+        elif k == "shove":
+            name = names[s["target"]]
+            parts.append(f"knock {name} down" if s["option"] == "prone" else f"shove {name} back")
+        elif k in PLAIN:
+            parts.append(PLAIN[k])
+        elif k in ("search", "help", "grapple"):
             parts.append(f"{k} {names[s['target']]}")
         else:
             parts.append(k)
@@ -645,6 +658,13 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
         r = enc.search(srd, s["target"])
         found = "and finds them" if r.success else "but finds no one"
         return [*r.notes, f"🔎 {me.name} searches for {names[s['target']]} (Perception {r.total}) {found}."]
+    if k in GRIPS:
+        fight.attacked.add(me.id)
+        return enc.grapple(srd, s["target"]) if k == "grapple" else enc.shove(srd, s["target"], s["option"])
+    if k == "escape":
+        return enc.escape_grapple(srd)[1]
+    if k == "release":
+        return [enc.let_go()]
     if k == "help":
         if enc.combatants[s["target"]].side == me.side:      # a dying ally: the Help action with Medicine
             _result, note = enc.stabilize_ally(s["target"])
@@ -704,6 +724,8 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         else:
             if s["kind"] == "attack" and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
                 swing = s
+        if s["kind"] in GRIPS and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
+            swing = {"kind": "attack", "target": s["target"], "weapon": _one_handed(srd, me)}
         lines += _opportunities(fight, srd)
     return lines + (_extra_attacks(fight, srd, me, swing, changes) if swing is not None else [])
 
@@ -723,8 +745,16 @@ def _attacks_ahead(steps: list[dict]) -> int:
     for s in steps:
         if s.get("name") == "action-surge":
             break
-        n += s["kind"] == "attack"
+        n += s["kind"] in ("attack", *GRIPS)
     return n
+
+
+def _one_handed(srd: Srd, me: Combatant) -> str:
+    """What someone follows a grapple or shove with: their first weapon that leaves a hand free, else a fist."""
+    def two_hands(w: str) -> bool:
+        record = srd.equipment(resolve_weapon(srd, w).rules_index)
+        return any(p["index"] == "two-handed" for p in record.get("properties", []))
+    return next((w for w in me.character.weapons if not two_hands(w)), "Unarmed Strike")
 
 
 def _waits_for_hit(srd: Srd, me: Combatant, s: dict) -> bool:

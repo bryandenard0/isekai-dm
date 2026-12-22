@@ -46,6 +46,7 @@ class Combatant:
     effects: set[str] = field(default_factory=set)  # running feature effects: "rage", "reckless", ...
     weak_saves: frozenset[str] = frozenset()       # Gift drawback: Disadvantage on these save abilities
     weak_save_types: frozenset[str] = frozenset()  # Gift drawback: Disadvantage on saves against these damage types
+    grappling: str | None = None    # the id of the creature this one is holding
 
     @property
     def conscious(self) -> bool:

@@ -48,14 +48,14 @@ def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
     for goal in goal_squares:
         if board.terrain_at(goal) == "wall" or (board.occupant(goal) not in (None, me.id)):
             continue
-        found = shortest_path(board, board.positions[me.id], goal, blocked=blocked)
+        found = shortest_path(board, board.positions[me.id], goal, blocked=blocked, extra=enc._drag_cost(me))
         if found and (best is None or found[0] < best[0]):
             best = found
     if best is None:
         return []
     budget, stop = enc.turns[me.id].movement, None
     for sq in best[1]:
-        budget -= step_cost(board, sq)
+        budget -= step_cost(board, sq) + enc._drag_cost(me)
         if budget < 0:
             break
         if board.occupant(sq) is None:
@@ -116,6 +116,8 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
         return _flee(enc, srd, me, source)
     foes = [c for c in enc.combatants.values()
             if c.side != me.side and c.conscious and c.id in board.positions and can_see(enc, srd, me.id, c.id)]
+    if not foes and enc.grapplers_of(me.id):
+        return enc.escape_grapple(srd)[1]
     if not foes:
         known = list(enc.known.get(me.side, {}).values())
         lines = _approach(enc, srd, me, [sq for s in known for sq in _squares_near(board, s, 5)])
@@ -123,7 +125,8 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
             enc.dodge()
             lines = [f"🛡️ {me.name} can't find anyone and takes the Dodge action."]
         return lines
-    target = min(foes, key=lambda c: (board.distance_between(me.id, c.id), c.hp, c.name))
+    held = bool(enc.grapplers_of(me.id))      # Disadvantage against anyone but whoever holds it
+    target = min(foes, key=lambda c: (held and c.grappling != me.id, board.distance_between(me.id, c.id), c.hp, c.name))
     melee, ranged = _actions(srd, me)
     reach = reach_of(srd, me)
     dist = board.distance_between(me.id, target.id)
@@ -132,6 +135,8 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
         return lines + attack_text(enc, attack_with_reactions(enc, srd, target.id, melee[0]))
     if ranged and dist <= ranged[0][2]:
         return lines + attack_text(enc, attack_with_reactions(enc, srd, target.id, ranged[0][0]))
+    if held:
+        return enc.escape_grapple(srd)[1]
     near = [sq for sq in _squares_near(board, board.positions[target.id], reach if melee else ranged[0][1])]
     lines += _approach(enc, srd, me, near)
     if not me.conscious:
@@ -158,7 +163,7 @@ def _flee(enc, srd: Srd, me, source: str) -> list[str]:
                and board.distance(sq, here) <= left and board.terrain_at(sq) != "wall" and board.occupant(sq) is None]
     lines = [f"😱 {me.name} flees from {enc.combatants[source].name}."]
     for sq in sorted(farther, key=lambda s: (-board.distance(s, danger), board.distance(s, here), s.col, s.row)):
-        found = shortest_path(board, here, sq, blocked=enc._enemy_squares(me))
+        found = shortest_path(board, here, sq, blocked=enc._enemy_squares(me), extra=enc._drag_cost(me))
         if found and found[0] <= left:
             result = enc.move(srd, str(sq), confirm=True)
             lines += result.notes

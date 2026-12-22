@@ -150,7 +150,8 @@ def test_the_command_tree(core):
         "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "attack", "cast", "do",
         "board", "bracket", "admin setup", "ability"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
-    assert [c.value for c in do.parameters[0].choices] == ["dodge", "dash", "disengage", "hide", "search", "help"]
+    assert [c.value for c in do.parameters[0].choices] == ["dodge", "dash", "disengage", "hide", "search", "help",
+                                                         "grapple", "shove", "knock down", "escape", "let go"]
 
 
 def test_replies_map_to_response_then_followups():

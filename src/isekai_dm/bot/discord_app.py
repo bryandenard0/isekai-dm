@@ -16,7 +16,7 @@ from isekai_dm.bot.core import BotCore, Reply
 log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
 POSTED = "✅ Posted in the thread."
-DO_ACTIONS = ("dodge", "dash", "disengage", "hide", "search", "help")
+DO_ACTIONS = ("dodge", "dash", "disengage", "hide", "search", "help", "grapple", "shove", "knock down", "escape", "let go")
 
 
 def make_intents() -> discord.Intents:
@@ -413,7 +413,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         found = core.ability_choices(str(interaction.guild_id), str(interaction.user.id), current)
         return [app_commands.Choice(name=n, value=n) for n in found]
 
-    @app_commands.command(name="do", description="In a fight: dodge, dash, disengage, hide, search or help")
+    @app_commands.command(name="do", description="In a fight: dodge, dash, disengage, hide, search, help, grapple, shove or escape")
     @app_commands.choices(action=[app_commands.Choice(name=a, value=a) for a in DO_ACTIONS])
     async def do(interaction: discord.Interaction, action: app_commands.Choice[str],
                  target: str | None = None) -> None:
