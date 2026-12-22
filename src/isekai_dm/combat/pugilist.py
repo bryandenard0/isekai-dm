@@ -156,7 +156,7 @@ class PugilistFeatures:
     def _unbowed(self: Encounter, c: Combatant, report: DamageReport) -> list[str]:
         """By itself: hurt but standing, and either Bloodied or out of Moxie."""
         if ("pugilist-bloodied-but-unbowed" not in c.features or report.taken <= 0 or c.down
-                or "incapacitated" in c.conditions or not self.turns[c.id].reaction
+                or "incapacitated" in c.conditions or not self.may_react(c.id)
                 or not self._by_itself(c, "bloodied-but-unbowed")):
             return []
         srd = load_srd()
@@ -222,7 +222,7 @@ class PugilistFeatures:
         """Checks before the attack roll. Returns (damage hook, what it did), or (None, {}) against a ranged attack."""
         if "sweet-science-cross-counter" not in me.features or me.character is None:
             raise ActionError(f"{me.name} doesn't have Cross Counter.")
-        if not self.turns[me.id].reaction:
+        if not self.may_react(me.id):
             raise ActionError(f"{me.name} has already used their reaction.")
         require_can_act(me)
         self._need_uses(srd, me, "moxie")

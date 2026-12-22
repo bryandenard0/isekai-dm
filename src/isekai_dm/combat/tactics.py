@@ -112,12 +112,22 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
         require_can_act(me)
     except ActionError as e:             # turned, asleep or held: the turn is lost
         return [f"💫 {e}"]
+    up = enc.stand_up()
+    if up:
+        return [*up, *_act(enc, srd, me)]
+    return _act(enc, srd, me)
+
+
+def _act(enc, srd: Srd, me) -> list[str]:
     board = enc.board
     source = enc.fear_source(me)
     if source is not None:
         return _flee(enc, srd, me, source)
     foes = [c for c in enc.combatants.values()
             if c.side != me.side and c.conscious and c.id in board.positions and can_see(enc, srd, me.id, c.id)]
+    only = enc.drawn_to(me.id)
+    if only is not None:                                      # All Eyes: no one else will do
+        foes = [c for c in foes if c.id == only]
     if not foes and enc.grapplers_of(me.id):
         return enc.escape_grapple(srd)[1]
     if not foes:

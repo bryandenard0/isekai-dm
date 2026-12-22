@@ -35,7 +35,8 @@ def size_rank(enc: Encounter, srd: Srd, c: Combatant) -> int:
         size = srd.monster(form.beast if form else c.monster_index).get("size", "Medium")
     else:
         size = srd.species(c.character.species_index).get("size", "Medium")
-    return SIZES.index(size) if size in SIZES else SIZES.index("Medium")
+    rank = SIZES.index(size) if size in SIZES else SIZES.index("Medium")
+    return max(rank, SIZES.index("Large")) if enc._lasting("giants-minute", c.id) else rank
 
 
 def _escape_skill(srd: Srd, c: Combatant) -> tuple[str, str]:
@@ -156,10 +157,10 @@ class GrappleFeatures:
             c.grappling = t.id
             return [f"{head} {t.name} is Grappled: its Speed is 0.", *notes]
         if what == "prone":
-            add_condition(t, "prone")
-            return [f"{head} {t.name} falls Prone.", *notes]
+            fell, why = add_condition(t, "prone")
+            return [f"{head} {t.name} falls Prone." if fell else f"{head} {why}", *notes]
         if self.board is None:
-            return [f"{head} {t.name} is pushed 5 feet away.", *notes]
+            return [f"{head} {self._unmoved(t) or f'{t.name} is pushed 5 feet away.'}", *notes]
         return [f"{head} {self.push(t.id, c.id, 5)}", *notes]
 
     # --- a grab with a punch (Grappler; Heavy Hitter) --------------------------------------------------------

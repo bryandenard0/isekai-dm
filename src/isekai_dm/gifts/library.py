@@ -36,6 +36,18 @@ def gift(gift_id: str) -> AnyGift:
         raise GiftError(f"There's no Gift '{gift_id}' in the library.") from None
 
 
+@lru_cache(maxsize=1)
+def _tricks() -> dict[str, str]:
+    return {g.id: g.trick for g in unique_library()}
+
+
+def holds(ch, trick: str) -> UniqueGift | None:
+    """This character's Gift, when it is the unique one with this trick ("cats-landing"). `ch` may be None."""
+    if ch is None or not ch.gift_id or _tricks().get(ch.gift_id) != trick:
+        return None
+    return gift(ch.gift_id)
+
+
 def by_rank(rank: str) -> tuple[AnyGift, ...]:
     """The Gifts of a rank that can be offered."""
     return tuple(g for g in (unique_library() if OFFERED == "unique" else load_library().gifts) if g.rank == rank)

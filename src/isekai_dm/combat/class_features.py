@@ -285,8 +285,8 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, GrappleFeatures, Iaijuts
             if save.success:
                 notes.append(f"Topple: {t} {shown} and stays up.")
             else:
-                add_condition(target, "prone")
-                notes.append(f"Topple: {t} {shown} and falls Prone.")
+                fell, why = add_condition(target, "prone")
+                notes.append(f"Topple: {t} {shown} and falls Prone." if fell else f"Topple: {why}")
             if attacker.id in self.rage_added and attacker.id == self.current and target.side != attacker.side:
                 self.rage_kept[attacker.id] = True  # forcing an enemy to save on your turn extends the Rage
         elif mastery == "graze" and not result.hit and result.ability_mod > 0:

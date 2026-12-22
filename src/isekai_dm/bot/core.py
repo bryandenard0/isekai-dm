@@ -152,7 +152,7 @@ from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_to
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import abilities_for, find_ability, fold
 from isekai_dm.combat.combatant import sync_to_character
-from isekai_dm.combat.reactions import find_reaction, reactions_of
+from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
@@ -1234,7 +1234,7 @@ class BotCore:
         ch = self.store.character_of(server, player)
         if ch is None:
             return []
-        names = [x.name for x in [*abilities_for(self.srd, ch), *reactions_of(self.srd, ch)]]
+        names = [x.name for x in [*abilities_for(self.srd, ch), *reactions_of(self.srd, ch), ALLIES_GIFTS]]
         return [n for n in names if fold(typed) in fold(n)][:25]
 
     def _cmd_do(self, server, player, action: str, target: str | None = None):

@@ -36,6 +36,7 @@ class CombatAttack:
     weapon_index: str | None = None
     ability_mod: int = 0
     rescue: int = 0  # Bardic Inspiration added after a miss
+    mirrored: int = 0  # Mirror Wound: what the extra dice of a Critical Hit would have dealt
 
     @property
     def rescue_used(self) -> bool:
@@ -142,7 +143,8 @@ def _select_damage(act: dict, attacker: Combatant, target: Combatant, mode: Roll
 def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: str, *, within_5ft: bool,
                      ranged: bool, rng: Rng, nonlethal: bool = False, two_handed: bool = False,
                      mods: AttackMods | None = None, damage_hook: DamageHook | None = None,
-                     attack_hook: AttackHook | None = None, cover_bonus: int = 0, **context_kwargs) -> CombatAttack:
+                     attack_hook: AttackHook | None = None, cover_bonus: int = 0, d20_hook=None, crit_hook=None,
+                     sure: frozenset[int] = frozenset(), pierce: bool = False, **context_kwargs) -> CombatAttack:
     require_can_act(attacker)
     if attacker.character is None:
         raise ActionError(f"{attacker.name} has no character sheet; use a monster action.")
@@ -158,7 +160,8 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
                         add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
                         flat_damage=mods.flat_damage, martial_arts=mods.martial_arts,
                         damage_type=mods.damage_type, rescue_die=mods.rescue_die, attack_hook=attack_hook,
-                        weapon_die=mods.weapon_die, max_damage=mods.max_damage)
+                        weapon_die=mods.weapon_die, max_damage=mods.max_damage, d20_hook=d20_hook,
+                        crit_hook=crit_hook, sure=sure)
     damage = None
     hook_notes: list[str] = []
     if res.savage:
@@ -169,11 +172,11 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
         if damage_hook is not None:
             parts, more = damage_hook(parts)
             hook_notes += more
-        damage = apply_hit(target, parts, critical=res.critical, nonlethal=nonlethal)
+        damage = apply_hit(target, parts, critical=res.critical, nonlethal=nonlethal, pierce=pierce)
     return CombatAttack(attacker.id, target.id, res.weapon.display_name, res.roll, res.attack_bonus, res.hit,
                         res.critical, damage, ctx, (), mods.notes + tuple(hook_notes), res.extra,
                         res.weapon.rules_index,
-                        res.parts[0][1], res.rescue)
+                        res.parts[0][1], res.rescue, res.mirrored)
 
 
 def _monster_action(srd: Srd, attacker: Combatant, action: str, stat_block: str | None = None) -> dict:
@@ -196,6 +199,8 @@ AttackHook = Callable[[int], int]  # called with the total of an attack that wou
 def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str, *, within_5ft: bool,
                    ranged: bool, rng: Rng, nonlethal: bool = False, damage_hook: DamageHook | None = None,
                    attack_hook: AttackHook | None = None, stat_block: str | None = None, cover_bonus: int = 0,
+                   d20_hook=None, crit_hook=None, sure: frozenset[int] = frozenset(), pierce: bool = False,
+                   extra_damage: tuple = (), flat_damage: tuple[tuple[str, int], ...] = (),
                    **context_kwargs) -> CombatAttack:
     """An attack from a stat block: the monster's own, or `stat_block` (a Druid in Wild Shape)."""
     require_can_act(attacker)
@@ -204,11 +209,20 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
     bonus = act["attack_bonus"] + d20_penalty(attacker)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     ac = target.ac + cover_bonus
-    hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= ac)
+
+    def lands(r: RollResult) -> bool:
+        return r.natural == 20 or r.natural in sure or (r.natural != 1 and r.total + bonus >= ac)
+    if d20_hook is not None:
+        d20 = d20_hook(d20, lands, lambda: roll(DiceExpr(1, 20), rng, ctx.mode))
+    hit = lands(d20)
     if hit and d20.natural != 20 and attack_hook is not None:  # a natural 20 can't be talked down
         bonus = attack_hook(d20.total + bonus) - d20.total
         hit = d20.natural == 20 or d20.total + bonus >= ac
     critical = hit and (d20.natural == 20 or ctx.auto_crit)
+    undone = critical and crit_hook is not None and crit_hook()
+    critical = critical and not undone
+    mirrored = 0
+    extra: list[tuple[str, int, str]] = []
     damage = None
     extra_riders: list[str] = []
     hook_notes: list[str] = []
@@ -219,9 +233,16 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
             base = parse(str(entry["damage_dice"]))
             dmg = roll(base, rng, extra_dice=base.count if critical else 0)
             parts.append((max(0, dmg.total), entry["damage_type"]["index"]))
+            mirrored += roll(DiceExpr(base.count, base.sides), rng).total if undone else 0
+        own = parts[0][1] if parts else ""
+        for label, dice, kind in extra_damage:
+            e = parse(dice)
+            extra.append((label, roll(e, rng, extra_dice=e.count if critical else 0).total, kind or own))
+        extra += [(label, n, own) for label, n in flat_damage]
+        parts += [(n, kind) for _, n, kind in extra]
         if damage_hook is not None:
             parts, hook_notes = damage_hook(parts)
-        damage = apply_hit(target, parts, critical=critical, nonlethal=nonlethal)
+        damage = apply_hit(target, parts, critical=critical, nonlethal=nonlethal, pierce=pierce)
     riders = tuple(m.group(1).strip() for m in _RIDER.finditer(act["desc"])) + tuple(extra_riders) if hit else ()
     return CombatAttack(attacker.id, target.id, act["name"], d20, bonus, hit, critical, damage, ctx, riders,
-                        tuple(hook_notes))
+                        tuple(hook_notes), tuple(extra), mirrored=mirrored)

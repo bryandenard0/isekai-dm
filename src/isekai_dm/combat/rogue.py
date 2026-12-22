@@ -75,7 +75,7 @@ class RogueFeatures:
         """Check before the attack roll that the target can use Uncanny Dodge; return the damage hook."""
         if "rogue-uncanny-dodge" not in target.features:
             raise ActionError(f"{target.name} doesn't have Uncanny Dodge.")
-        if not self.turns[target.id].reaction:
+        if not self.may_react(target.id):
             raise ActionError(f"{target.name} has already used their reaction.")
         require_can_act(target)
         if "blinded" in target.conditions or (self.board is not None

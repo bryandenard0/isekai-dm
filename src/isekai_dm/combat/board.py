@@ -36,6 +36,7 @@ class Board:
     terrain: dict[Square, str] = field(default_factory=dict)
     positions: dict[str, Square] = field(default_factory=dict)
     ambient: str = "bright"  # the light where no darkness square or light source says otherwise
+    rough: frozenset[Square] = frozenset()  # squares a Gift has made Difficult Terrain for now
 
     def square(self, text: str) -> Square:
         """'e5' -> Square(4, 4). Raises BoardError for a malformed or off-board name."""
@@ -115,28 +116,29 @@ def _place(board: Board, cid: str, sq: Square) -> None:
 
 def step_cost(board: Board, sq: Square) -> int:
     """Feet to enter a square: 5, or 10 on difficult terrain (rubble, water)."""
-    return FEET * 2 if board.terrain_at(sq) in DIFFICULT else FEET
+    return FEET * 2 if board.terrain_at(sq) in DIFFICULT or sq in board.rough else FEET
 
 
-def neighbors(board: Board, sq: Square) -> list[Square]:
+def neighbors(board: Board, sq: Square, climb: bool = False) -> list[Square]:
     """Squares one step away (8-way) that can be entered: on the board, not walls, and no cutting a corner
-    between two walls."""
+    between two walls. `climb`: walls are no obstacle (Wall Walker)."""
     out = []
     for dc in (-1, 0, 1):
         for dr in (-1, 0, 1):
             if not dc and not dr:
                 continue
             nxt = Square(sq.col + dc, sq.row + dr)
-            if not board.in_bounds(nxt) or board.terrain_at(nxt) == "wall":
+            if not board.in_bounds(nxt) or (board.terrain_at(nxt) == "wall" and not climb):
                 continue
-            if dc and dr and board.terrain_at(Square(sq.col + dc, sq.row)) == "wall" \
+            if not climb and dc and dr and board.terrain_at(Square(sq.col + dc, sq.row)) == "wall" \
                     and board.terrain_at(Square(sq.col, sq.row + dr)) == "wall":
                 continue
             out.append(nxt)
     return out
 
 
-def _search(board: Board, start: Square, blocked: frozenset[Square], extra: int = 0):
+def _search(board: Board, start: Square, blocked: frozenset[Square], extra: int = 0,
+            climb: bool = False):
     """Dijkstra from `start`: {square: (cost, steps, previous)}; ties go to fewer steps, then row-major order.
     `extra`: feet added to every square (dragging a Grappled creature)."""
     best: dict[Square, tuple[int, int, Square | None]] = {start: (0, 0, None)}
@@ -145,7 +147,7 @@ def _search(board: Board, start: Square, blocked: frozenset[Square], extra: int 
         cost, steps, _, sq = heapq.heappop(heap)
         if best[sq][:2] != (cost, steps):
             continue
-        for nxt in neighbors(board, sq):
+        for nxt in neighbors(board, sq, climb):
             if nxt in blocked:
                 continue
             cand = (cost + step_cost(board, nxt) + extra, steps + 1)
@@ -156,10 +158,11 @@ def _search(board: Board, start: Square, blocked: frozenset[Square], extra: int 
 
 
 def shortest_path(board: Board, start: Square, goal: Square, *,
-                  blocked: frozenset[Square], extra: int = 0) -> tuple[int, tuple[Square, ...]] | None:
+                  blocked: frozenset[Square], extra: int = 0,
+                  climb: bool = False) -> tuple[int, tuple[Square, ...]] | None:
     """(cost in feet, path without `start` and ending at `goal`), or None. `blocked`: squares that can't be
     entered (enemies)."""
-    best = _search(board, start, blocked, extra)
+    best = _search(board, start, blocked, extra, climb)
     if goal not in best:
         return None
     path = []

@@ -35,6 +35,7 @@ GREY = (150, 150, 150)
 GREY_FILL = (205, 205, 205)
 GLOW = (255, 222, 90, 150)
 FADED = (255, 255, 255, 150)
+ICE = (206, 236, 250)
 BAR_BACK = (60, 56, 60)
 BAR_GREEN, BAR_AMBER, BAR_RED = (70, 170, 80), (230, 160, 40), (200, 50, 50)
 RADIUS, RING = 22, 4
@@ -43,7 +44,7 @@ REACH_EDGE = (60, 130, 255)
 THREAT = (200, 40, 40, 150)
 ARROW = (30, 60, 160)
 TERRAIN_KEY = {"wall": "wall", "rubble": "rubble (costs double)", "water": "water (costs double)",
-               "darkness": "darkness", "fog": "fog"}
+               "darkness": "darkness", "fog": "fog", "stones": "loose stones (cost double)", "ice": "ice"}
 
 
 def _font(size: int = 14):
@@ -76,9 +77,10 @@ def _draw_terrain(img: Image.Image, enc) -> None:
             sq = Square(col, row)
             x0, y0, x1, y1 = cell_box(sq)
             kind = _terrain_of(enc, sq, zoned)
-            fill = {"wall": WALL, "rubble": RUBBLE, "water": WATER, "darkness": DARKNESS}.get(kind, FLOOR)
+            fill = {"wall": WALL, "rubble": RUBBLE, "water": WATER, "darkness": DARKNESS, "stones": RUBBLE,
+                    "ice": ICE}.get(kind, FLOOR)
             draw.rectangle((x0, y0, x1, y1), fill=fill)
-            if kind == "rubble":
+            if kind in ("rubble", "stones"):
                 for dx, dy in ((12, 12), (44, 18), (20, 46), (50, 50), (34, 8)):
                     draw.ellipse((x0 + dx - 3, y0 + dy - 3, x0 + dx + 3, y0 + dy + 3), fill=RUBBLE_DOT)
             elif kind == "water":

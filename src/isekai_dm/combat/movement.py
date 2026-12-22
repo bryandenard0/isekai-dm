@@ -19,8 +19,10 @@ from isekai_dm.combat.board import (
 )
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.sight import can_see
+from isekai_dm.gifts.library import holds
+from isekai_dm.gifts.model import growth_steps
 from isekai_dm.rules.reskins import resolve_weapon
-from isekai_dm.srd import Srd
+from isekai_dm.srd import Srd, SrdLookupError
 
 
 @dataclass(frozen=True)
@@ -67,8 +69,9 @@ class MovementFeatures:
             raise ActionError(f"{goal} is taken by {self.combatants[occupant].name}.")
         if effective_speed(mover, mover.speed) == 0 or "incapacitated" in mover.conditions:
             raise ActionError(f"{mover.name} can't move right now (speed 0).")
-        found = shortest_path(board, board.positions[mover.id], goal, blocked=self._enemy_squares(mover),
-                              extra=self._drag_cost(mover))
+        climb = self._lasting("wall-walker", mover.id) is not None
+        found = shortest_path(board, board.positions[mover.id], goal, extra=self._drag_cost(mover), climb=climb,
+                              blocked=frozenset() if climb else self._enemy_squares(mover))
         if found is None:
             raise ActionError(f"There's no path to {goal}.")
         cost, path = found
@@ -112,7 +115,8 @@ class MovementFeatures:
                 e = self.combatants[cid]
                 if (cid in seen or cid == mover.grappling or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
                         or "addled" in e.effects or not _has_melee(srd, e)
-                        or not self.turns[cid].reaction or not can_see(self, srd, cid, mover.id)):
+                        or not self.may_react(cid) or self.drawn_to(cid) not in (None, mover.id)
+                        or not can_see(self, srd, cid, mover.id)):
                     continue  # (an Opportunity Attack needs a creature you can see leaving your reach)
                 reach = reach_of(srd, e)
                 if self.board.distance(prev, at) <= reach < self.board.distance(sq, at):
@@ -168,13 +172,17 @@ class MovementFeatures:
             if self.hide_totals and sq != path[-1]:  # crossing open ground gives a hider away on the spot
                 spotted += self._reveal_hidden(srd)
             spotted += self._spirit_entries(among)
+            answers, fell = self._gift_steps(mover, left, sq)
+            spotted += answers
+            if fell and not self._sharing(mover):
+                break
         turn.free_move = 0  # it was one move, right away
         loose = self._settle_drag(mover)
         where = self.board.positions[mover.id]
         tow = f", dragging {self.combatants[towed].name} along," if towed and mover.grappling == towed else ""
         notes = [f"🏃 {mover.name} moves{tow} to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
         notes += loose
-        if any(self.board.terrain_at(sq) in DIFFICULT for sq in walked):
+        if any(self.board.terrain_at(sq) in DIFFICULT or sq in self.board.rough for sq in walked):
             notes.append("Difficult terrain costs double.")
         notes += spotted + self._reveal_hidden(srd)
         if walked:
@@ -212,11 +220,12 @@ REACH_RE = re.compile(r"reach (\d+) ft\.")
 def reach_of(srd: Srd, c) -> int:
     """How far a creature's melee attacks reach: 10 ft with a Reach weapon or a long monster reach, else 5."""
     if c.character is not None:
-        best = 5
+        far = 5 if c.fight is not None and c.fight._lasting("long-arm", c.id) else 0
+        best = 5 + far
         for w in c.character.weapons:
             record = srd.equipment(resolve_weapon(srd, w).rules_index)
             if any(p["index"] == "reach" for p in record.get("properties", [])):
-                best = 10
+                best = 10 + far
         return best
     reaches = [int(m.group(1)) for a in srd.monster(c.monster_index).get("actions", [])
                for m in [REACH_RE.search(a.get("desc", ""))] if m]
@@ -246,7 +255,30 @@ class GeometryFeatures:
     """Reach, range and adjacency from the board, and forced movement; mixed into Encounter."""
 
     def _attack_shape(self, srd: Srd, attacker, weapon: str, ranged: bool | None) -> tuple[bool, int, tuple[int, int]]:
-        """(ranged?, melee reach, (normal, long) range) of an attack. Raises ActionError for an impossible choice."""
+        """(ranged?, melee reach, (normal, long) range) of an attack, with what Long Arm and Homeward Steel add. Raises
+        ActionError for an impossible choice."""
+        is_ranged, reach, (normal, long) = self._plain_shape(srd, attacker, weapon, ranged)
+        if self._lasting("long-arm", attacker.id):
+            reach += 5
+        if not is_ranged:
+            return False, reach, (reach, reach)
+        steel = holds(attacker.character, "homeward-steel")
+        if steel is not None and self._thrown(srd, attacker, weapon):
+            more = 5 * growth_steps(attacker.character.level)
+            normal, long = normal + more, max(long, normal + more)
+        return True, reach, (normal, long)
+
+    def _thrown(self, srd: Srd, attacker, weapon: str) -> bool:
+        """Whether a ranged attack with this weapon is a throw."""
+        if attacker.id in self.wild_forms:
+            return False
+        try:
+            record = srd.equipment(resolve_weapon(srd, weapon).rules_index)
+        except SrdLookupError:
+            return False
+        return any(p["index"] == "thrown" for p in record.get("properties", []))
+
+    def _plain_shape(self, srd: Srd, attacker, weapon: str, ranged: bool | None) -> tuple[bool, int, tuple[int, int]]:
         beast = self.wild_forms[attacker.id].beast if attacker.id in self.wild_forms else None
         if attacker.character is not None and beast is None:
             try:
@@ -323,7 +355,13 @@ class GeometryFeatures:
         board = self.board
         bodies = frozenset(board.positions[o.id] for o in self.combatants.values()
                            if o.id not in (attacker.id, target.id) and not o.dead and o.id in board.positions)
-        return cover(board, board.positions[attacker.id], board.positions[target.id], creatures=bodies)
+        found = cover(board, board.positions[attacker.id], board.positions[target.id], creatures=bodies)
+        if found.level == "none" and attacker.side != target.side:
+            for o in self.combatants.values():                 # beside a Living Wall
+                if (o.id != target.id and o.side == target.side and o.conscious and self._lasting("living-wall", o.id)
+                        and self._gift_near(o.id, target.id, 5)):
+                    return Cover("half", creatures=(board.positions[o.id],))
+        return found
 
     def _cover_notes(self, attacker, target, found: Cover) -> tuple[str, ...]:
         if found.level in ("none", "total"):
@@ -355,6 +393,8 @@ class GeometryFeatures:
     def _board_kwargs(self, srd: Srd, attacker, target, weapon: str, ranged: bool = False) -> dict:
         """For attacks resolved outside attack(): check reach/range on a board (raises before anything is spent)
         and return the derived keyword arguments for _resolve_attack."""
+        self._no_blows(attacker)
+        self._only_target(attacker, target)
         if self.board is None:
             return {}
         if target.id in self.hide_totals and target.side != attacker.side:
@@ -369,6 +409,9 @@ class GeometryFeatures:
         board's edge. Returns the copy."""
         board = self.board
         target = self.combatants[target_id]
+        firm = self._unmoved(target)
+        if firm:
+            return firm
         src, at = board.positions[away_from_id], board.positions[target_id]
         dc = (at.col > src.col) - (at.col < src.col)
         dr = (at.row > src.row) - (at.row < src.row)

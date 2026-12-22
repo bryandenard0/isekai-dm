@@ -65,6 +65,7 @@ class AttackResult:
     extra: tuple[tuple[str, int, str], ...] = ()  # (label, damage, damage type) added on a hit
     rescue: int = 0  # Bardic Inspiration added after a miss (0 = none used)
     savage: tuple[int, int] | None = None  # Savage Attacker: the weapon dice of both rolls
+    mirrored: int = 0  # Mirror Wound: what a Critical Hit's extra dice rolled, when it became an ordinary hit
 
 
 def _d20(rng: Rng, mode: RollMode) -> RollResult:
@@ -171,11 +172,13 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   flat_damage: tuple[tuple[str, int], ...] = (),
                   martial_arts: str | None = None, damage_type: str | None = None,
                   rescue_die: str | None = None, attack_hook=None, weapon_die: str | None = None,
-                  max_damage: bool = False) -> AttackResult:
+                  max_damage: bool = False, d20_hook=None, crit_hook=None,
+                  sure: frozenset[int] = frozenset()) -> AttackResult:
     """One weapon attack. `extra_damage` (label, dice, type or None for the weapon's type) and `flat_damage`
     (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit. `weapon_die` replaces the
     weapon's own damage die if it's better (an Iai Blade, a Pugilist's fists). `max_damage`: every damage die shows its
-    highest number (a Haymaker), the doubled ones too."""
+    highest number (a Haymaker), the doubled ones too. `sure`: d20 numbers that always hit. `d20_hook(d20, lands, again)`
+    may change the roll; `crit_hook()` may make a Critical Hit an ordinary one."""
     def cast(e: DiceExpr, extra_dice: int) -> RollResult:
         return best_roll(e, extra_dice) if max_damage else roll(e, rng, extra_dice=extra_dice)
 
@@ -195,19 +198,27 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
     attack_bonus = sum(v for _, v in parts)
 
     d20 = _d20(rng, mode)
+
+    def lands(r: RollResult) -> bool:
+        return r.natural >= crit_on or r.natural in sure or (r.natural != 1 and r.total + attack_bonus >= target_ac)
+    if d20_hook is not None:
+        d20 = d20_hook(d20, lands, lambda: _d20(rng, mode))
     natural = d20.natural
-    hit = natural >= crit_on or (natural != 1 and d20.total + attack_bonus >= target_ac)
+    hit = lands(d20)
     rescue = 0
     if not hit and natural != 1 and rescue_die:  # Bardic Inspiration after a miss
         rescue = rescue_roll(rescue_die, rng)
         parts.append((RESCUE, rescue))
         attack_bonus += rescue
         hit = d20.total + attack_bonus >= target_ac
-    if hit and natural < crit_on and attack_hook is not None:  # Cutting Words can't undo an automatic hit
+    if hit and natural < crit_on and natural not in sure and attack_hook is not None:  # Cutting Words can't undo an automatic hit
         new_total = attack_hook(d20.total + attack_bonus)
         attack_bonus += new_total - (d20.total + attack_bonus)
         hit = natural >= crit_on or d20.total + attack_bonus >= target_ac
     critical = hit and (natural >= crit_on or auto_crit)
+    undone = critical and crit_hook is not None and crit_hook()
+    critical = critical and not undone
+    mirrored = 0
 
     damage_info = record["damage"]
     if two_handed and record.get("two_handed_damage"):
@@ -238,6 +249,10 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         for label, dice, kind in extra_damage:
             e = parse(dice)
             extra.append((label, cast(e, e.count if critical else 0).total, kind or damage_type))
+        if undone:                                   # what the extra dice would have added
+            more = [] if dice_text.isdigit() else [base]
+            mirrored = sum(roll(DiceExpr(e.count, e.sides), rng).total
+                           for e in (*more, *(parse(d) for _, d, _ in extra_damage)))
         extra.extend((label, n, damage_type) for label, n in flat_damage)
     return AttackResult(ref, d20, attack_bonus, target_ac, hit, critical, damage, damage_roll,
-                        damage_type, tuple(parts), tuple(extra), rescue, twice)
+                        damage_type, tuple(parts), tuple(extra), rescue, twice, mirrored)
