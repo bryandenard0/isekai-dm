@@ -73,10 +73,10 @@ class RangerFeatures:
             raise ActionError("Horde Breaker targets a creature you haven't attacked this turn.")
         target = self._get(target_id)
         require_can_act(c)
-        self._once_per_turn.add((c.id, "horde-breaker"))
         record = srd.equipment(index)
         ranged = not any(x["index"] == "melee-weapons" for x in record.get("equipment_categories", []))
         geo = {"within_5ft": not ranged, "ranged": ranged, **self._board_kwargs(srd, c, target, weapon, ranged)}
+        self._once_per_turn.add((c.id, "horde-breaker"))
         result = self._resolve_attack(srd, c, target, weapon, attack_action=False, **geo)
         self._turn_attacks.setdefault(c.id, []).append((target.id, result.weapon_index, result.hit))
         return result
