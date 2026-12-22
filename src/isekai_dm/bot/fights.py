@@ -29,6 +29,7 @@ from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
+from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.present.board_text import render_board_text
@@ -38,6 +39,7 @@ from isekai_dm.rules.features import uses_left
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
+from isekai_dm.srd.spell_profiles import spell_profile
 
 FORMAT = 1
 ROUND_SECONDS = 120.0
@@ -553,6 +555,22 @@ class RoundResult:
     dying: list[str] = field(default_factory=list)   # graduates at 0 HP and rolling death saves
 
 
+def cast_targets(enc: Encounter, srd: Srd, me: Combatant, s: dict) -> list[str] | None:
+    """Who a planned spell is for: the target named, and for a group heal the most hurt allies in range as well."""
+    named = [s["target"]] if s.get("target") else []
+    p = spell_profile(srd, s["spell"])
+    if p.kind == "heal" and (p.max_targets or 1) > 1:
+        hurt = [c for c in enc.combatants.values()
+                if c.side == me.side and not c.dead and c.hp < c.max_hp and c.id not in named
+                and enc.board.distance_between(me.id, c.id) <= (p.range_ft or 0)
+                and (c.id == me.id or enc._cover(me, c).level != "total")]
+        named += [c.id for c in sorted(hurt, key=lambda c: (c.hp / c.max_hp, c.name))]
+        if not named:
+            raise ActionError("No one in range is hurt.")
+        return named[:p.max_targets]
+    return named or None
+
+
 def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | None = None) -> list[str]:
     """One step through the engine; its refusals propagate with the reason. `changes`: planned abilities that wait for
     the next attack or spell; the ones used here are taken off it."""
@@ -582,13 +600,13 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
             changes.remove(x)
         return lines + attack_text(enc, a)
     if k == "cast":
-        free = (fold(s["spell"]) == "huntersmark" and not s.get("slot")
-                and uses_left(srd, me.character).get("favored-enemy", 0) > 0)       # Favored Enemy pays first
+        feature, resource = FREE_CASTS.get(srd.spell(s["spell"])["index"], ("", ""))      # Favored Enemy pays first
+        free = (feature in me.features and not s.get("slot") and uses_left(srd, me.character).get(resource, 0) > 0)
         meta = metamagic_of(changes, s)
-        r = enc.cast(srd, s["spell"], targets=[s["target"]] if s.get("target") else None, at=s.get("square"),
+        r = enc.cast(srd, s["spell"], targets=cast_targets(enc, srd, me, s), at=s.get("square"),
                      aim=s.get("aim"), slot_level=s.get("slot"), free=free, metamagic=meta or None)
         _spent(fight, me, changes, [x for x in changes if x["name"] in meta])
-        if free:
+        if free and resource == "favored-enemy":
             _tried(fight, me.id, "move-hunters-mark")          # the same feature: Favored Enemy
         if any(o.damage and o.damage.taken for o in r.outcomes):
             fight.hurt.add(me.id)

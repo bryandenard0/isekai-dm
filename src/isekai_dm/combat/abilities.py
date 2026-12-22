@@ -200,6 +200,8 @@ _CLASS = (
     Ability("bardic-inspiration", "Bardic Inspiration", B, "Give an ally a die to add to a roll that failed.",
             lambda enc, srd, me, s: enc.inspire(srd, s["target"]), "bard-bardic-inspiration", target="needed",
             uses="bardic-inspiration"),
+    Ability("regain-inspiration", "Regain Inspiration", F, "Turn a spell slot into one use of Bardic Inspiration.",
+            lambda enc, srd, me, s: enc.regain_inspiration(srd, s.get("amount")), "bard-font-of-inspiration", amount=True),
     Ability("divine-spark", "Divine Spark", A, "Heal someone, or harm them with holy light, within 30 feet.",
             _divine_spark, "cleric-channel-divinity", target="needed", options=("heal", "harm", "radiant", "necrotic"),
             uses="channel-divinity"),
@@ -212,6 +214,9 @@ _CLASS = (
             uses="wild-shape"),
     Ability("leave-wild-shape", "Leave Wild Shape", B, "Return to your own shape.",
             lambda enc, srd, me, s: enc.leave_wild_shape(), "druid-wild-shape"),
+    Ability("wild-resurgence", "Wild Resurgence", F, "Trade a spell slot for Wild Shape, or Wild Shape for a level 1 slot.",
+            lambda enc, srd, me, s: enc.wild_resurgence(srd, s["option"], s.get("amount")), "druid-wild-resurgence",
+            options=("wild-shape", "spell-slot"), option_needed=True, amount=True),
     Ability("lands-aid", "Land's Aid", A, "Thorns hurt a foe and those near it, and flowers heal one ally there.",
             _lands_aid, "land-lands-aid", target="needed", uses="wild-shape"),
     Ability("second-wind", "Second Wind", B, "Catch your breath and regain some HP.",
@@ -359,6 +364,11 @@ def _match_option(ch: Character, a: Ability, text: str) -> str:
     return found
 
 
+# (ability, option) -> the resource it brings back, for a plan that uses it right after
+REFILLS = {("convert-spell-slot", None): "sorcery-points", ("regain-inspiration", None): "bardic-inspiration",
+           ("wild-resurgence", "wild-shape"): "wild-shape"}
+
+
 def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str], before: list[dict]) -> dict:
     """The step as the engine will take it. `target_of` turns a name into an id; `before`: the plan's earlier steps.
     Raises ActionError when the plan can't work as written."""
@@ -389,7 +399,7 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         raise ActionError(f"{a.name} needs a hit: add an attack first.")
     left = ability_uses(srd, ch, a)
     going = a.key == "rage" and me.id in enc.rage_added
-    refilled = any(x.get("name") == "convert-spell-slot" for x in before)
+    refilled = any(REFILLS.get((x.get("name"), x.get("option"))) == a.uses for x in before if x["kind"] == "ability")
     if left == 0 and not (a.free_too and s.get("option") != "focus") and not going and not refilled:
         raise ActionError(f"{ch.name} has no uses of {a.name} left; a rest brings them back.")
     return s

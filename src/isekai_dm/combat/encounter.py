@@ -26,6 +26,8 @@ from isekai_dm.combat.conditions import (
 )
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hp import DamageReport, death_save
+from isekai_dm.combat.lasting import EFFECT_WORDS, SLOW, SPIRITS, LastingSpellFeatures
+from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
 from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
@@ -48,6 +50,7 @@ from isekai_dm.rules.spellcasting import (
     knows_cantrip,
     max_slots,
     slots_left,
+    spell_save_dc,
 )
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
@@ -80,6 +83,7 @@ class Concentration:
     save_ability: str | None = None              # for targets that repeat the save each turn
     dc: int | None = None
     repeat_save: bool = False
+    slot: int = 0                                # the slot level it was cast with
     extended: bool = False  # Extended Spell: Advantage on the Con saves to keep it
 
 
@@ -115,7 +119,7 @@ def knows_spare_the_dying(c: Combatant) -> bool:
     return ch is not None and any(n.strip().lower() in ("spare the dying", "spare-the-dying") for n in ch.cantrips)
 
 
-class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
+class Encounter(ClassFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
                 GiftFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
@@ -202,7 +206,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         c.effects.discard("addled")  # Addle lasts until the start of the creature's next turn
         self._new_turn()
         self._until_next_turn(c.id)
-        self.turns[c.id] = TurnState(movement=effective_speed(c, c.speed))
+        self.turns[c.id] = TurnState(movement=self._speed_now(c), reaction=SLOW not in c.effects)
+        if any(foe == c.id for _, foe in self._among_spirits()):
+            self._once_per_turn.add((c.id, "among-spirits"))  # already at half Speed
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
                 del self.help_marks[target_id]
@@ -305,8 +311,9 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                     del self.vexes[key]
                 else:
                     self.vexes[key] = True
+        lingering = self._spirits_linger(self.current)
         self._new_turn()
-        self.end_turn_notes = (self._repeat_saves(self.current) + self._expire_timed(self.current)
+        self.end_turn_notes = (lingering + self._repeat_saves(self.current) + self._expire_timed(self.current)
                                + self._gift_turn_end(self.current))
         if self.current in self.rage_added:
             if self.rage_kept.get(self.current):
@@ -335,6 +342,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         if not getattr(turn, kind):
             raise ActionError(f"You've already used your {_KIND_WORDS[kind]} this turn.")
         setattr(turn, kind, False)
+        if kind != "reaction" and SLOW in c.effects:  # the Slow spell: an action or a Bonus Action, not both
+            turn.action = turn.bonus_action = False
         if kind != "reaction":  # opportunity offers last only until the next action
             self.offers.clear()
             self.offer_squares.clear()
@@ -353,7 +362,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         if bonus:
             self._cunning_action("dash")
         self.use("bonus_action" if bonus else "action")
-        self.turns[self.current].movement += effective_speed(self.actor, self.actor.speed)
+        self.turns[self.current].movement += self._speed_now(self.actor)
 
     def disengage(self, bonus: bool = False) -> None:
         if bonus:
@@ -496,7 +505,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             self.offer_squares.clear()
         else:
             self.use("action", attacker.id)
-            turn.extra_attacks = attacks_per_action(srd, attacker, weapon) - 1
+            turn.extra_attacks = 0 if SLOW in attacker.effects else attacks_per_action(srd, attacker, weapon) - 1
         turn.attacks_made += 1
 
     def _check_extra(self, srd: Srd, attacker: Combatant, weapon: str) -> None:
@@ -745,6 +754,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         if caster.id in self.wild_forms:
             raise SpellError(f"{caster.name} can't cast spells in Wild Shape.")
         p = spell_profile(srd, spell)
+        self._castable_now(p, targets)
+        again = self._strikes_again(caster, p, slot_level, metamagic)
         if free:
             self._free_cast_ready(srd, caster, p)
         if p.level == 0:
@@ -753,6 +764,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             if slot_level not in (None, 0):
                 raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")
             slot = 0
+        elif again:
+            slot = self.concentration[caster.id].slot
         else:
             if p.index not in ch.prepared_spells and p.index not in always_prepared(srd, ch):
                 raise SpellError(f"{p.name} is not prepared. Prepared: "
@@ -797,14 +810,13 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             raise SpellError("A creature is listed twice; name each target once.")
         area_mode = self.board is not None and p.area is not None and p.kind == "save"
         area_cast = None
-        named = list(targets)
         # the area is placed before Metamagic is checked, so Careful and Heightened can name who it caught;
         # Distant's longer range counts here, and check_metamagic still refuses it if the caster lacks it
         reach = self._spell_range(caster, p, distant=_wants_distant(metamagic))
         if area_mode:
             squares, origin, aimed = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
             area_cast = self._area_catch(caster, p, squares, origin, aimed)
-            targets = self._area_targets(p, area_cast, targets)
+            targets = self._area_targets(caster, p, area_cast, targets)
             area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
         mm_keys, mm_cost = check_metamagic(srd, ch, p, metamagic, targets) if metamagic else ((), 0)
         mm = {metamagic_key(k): v for k, v in (metamagic or {}).items()}
@@ -827,8 +839,6 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             else:
                 limit = None
             if limit is not None and len(targets) > limit:
-                if area_mode and not named:
-                    raise SpellError(f"{p.name} catches {len(targets)} creatures; choose up to {limit} with targets=.")
                 if limit == 1:
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
@@ -862,8 +872,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         if "quickened" in mm_keys:
             self._quickened.add(caster.id)
         if free:
-            caster.character = ch = spend(srd, ch, "favored-enemy")
-        elif slot:
+            caster.character = ch = spend(srd, ch, FREE_CASTS[p.index][1])
+        elif slot and not again:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
         notes: list[str] = ([*area_cast.notes, *area_cover_notes, *(x for x in (self.teach("area"),) if x)]
@@ -880,7 +890,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                 notes.append(f"🔮 {METAMAGIC[key].name} (-{cost} Sorcery Point{'s' if cost > 1 else ''}, {left} left).")
         notes += [MM_NOTES[k] for k in mm_keys if k in MM_NOTES]
         ended = None
-        if p.concentration and caster.id in self.concentration:  # starting another ends the first
+        if p.concentration and caster.id in self.concentration and not again:  # starting another ends the first
             ended = self.concentration[caster.id].spell
             notes += self.end_concentration(caster.id, f"{caster.name} starts concentrating on {p.name}.")
         outcomes, shared, spell_notes, dc = ([], None, [p.rules_text], None) if area_mode and not resolved else resolve_spell(
@@ -899,6 +909,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
             seeking="seeking" in mm_keys, transmute=mm.get("transmuted") if "transmuted" in mm_keys else None)
         notes += spell_notes
+        held, held_notes = self._hold(p, outcomes)
+        notes += held_notes + self._drain(caster, p, outcomes)
         if p.index == "spare-the-dying":
             from isekai_dm.combat.hp import stabilize
             stabilize(resolved[0])
@@ -918,11 +930,12 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             notes.append(self._rescue_note(caster, rescued))
         if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
             self._end_hiding(caster.id)  # an attack roll or a Verbal component gives you away
-        started = p.concentration and caster.conscious
+        started = p.concentration and caster.conscious and not again
         if started:
             self.concentration[caster.id] = Concentration(
-                caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions],
-                p.save_ability, dc, p.repeat_save, extended="extended" in mm_keys)
+                caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions] + held,
+                p.save_ability, spell_save_dc(srd, ch) if p.index == SPIRITS else dc, p.repeat_save, slot=slot,
+                extended="extended" in mm_keys)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
             if zone_place is not None:
                 notes += self._open_zone(srd, caster, p, zone_place[0], zone_place[1])
@@ -937,7 +950,7 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
                 notes += self.after_damage(o.target_id, o.damage)
         for t in resolved:
             notes += self._dark_ones_blessing(caster, t, hp_before[t.id])
-        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc)
+        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc, again)
 
     def end_concentration(self, caster_id: str, reason: str = "") -> list[str]:
         """End a concentration spell and the conditions it imposed."""
@@ -948,8 +961,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
             self.marks.pop(caster_id, None)
         for target_id, cond in conc.effects:
             target = self.combatants.get(target_id)
-            if target is not None and cond in target.conditions:
-                remove_condition(target, cond)
+            if target is not None:
+                self._lift(target, cond)
         caster = self.combatants[caster_id]
         notes = [reason] if reason else []
         return [*notes, f"🔮 {caster.name}'s concentration breaks: {conc.name} ends.",
@@ -968,6 +981,8 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         rage_notes: list[str] = []
         if target_id in self.turned and report.taken > 0:  # damage breaks Turn Undead
             rage_notes += self._free_turned(target_id)
+        if report.taken > 0:
+            rage_notes += self._shaken_awake(c)
         rage_notes += self._turn_undead_lapses()
         rage_notes += self._wild_shape_lapses()
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):
@@ -1018,21 +1033,21 @@ class Encounter(ClassFeatures, AreaSpellFeatures, LightFeatures, StealthFeatures
         c = self.combatants[combatant_id]
         notes: list[str] = []
         for conc in self.concentration.values():
-            if not conc.repeat_save or conc.dc is None or c.dead:
+            if not conc.repeat_save or conc.dc is None or c.dead or not self._may_save_again(conc, c):
                 continue
             for target_id, cond in list(conc.effects):
-                if target_id != combatant_id or cond not in c.conditions:
+                if target_id != combatant_id or cond not in c.conditions | c.effects:
                     continue
                 save = combatant_save(c, conc.save_ability, conc.dc, self.rng, rescue_die=self._held_die(c.id))
                 shown = "automatic failure" if save.auto_fail else str(save.total)
                 if save.rescue:
                     notes.append(self._rescue_note(c, save.rescue))
                 if save.success:
-                    remove_condition(c, cond)
+                    self._lift(c, cond)
                     conc.effects.remove((target_id, cond))
                     notes.append(f"{c.name} repeats the save against {conc.name}: {shown} vs DC {conc.dc}. "
-                                 f"Success: no longer {cond.title()}.")
+                                 f"Success: no longer {EFFECT_WORDS.get(cond, cond.title())}.")
                 else:
                     notes.append(f"{c.name} repeats the save against {conc.name}: {shown} vs DC {conc.dc}. "
-                                 f"Still {cond.title()}.")
+                                 f"Still {EFFECT_WORDS.get(cond, cond.title())}.")
         return notes

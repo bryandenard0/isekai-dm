@@ -111,6 +111,9 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
     except ActionError as e:             # turned, asleep or held: the turn is lost
         return [f"💫 {e}"]
     board = enc.board
+    source = enc.fear_source(me)
+    if source is not None:
+        return _flee(enc, srd, me, source)
     foes = [c for c in enc.combatants.values()
             if c.side != me.side and c.conscious and c.id in board.positions and can_see(enc, srd, me.id, c.id)]
     if not foes:
@@ -142,6 +145,27 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
         enc.dodge()
         lines.append(f"🛡️ {me.name} takes the Dodge action.")
     return lines
+
+
+def _flee(enc, srd: Srd, me, source: str) -> list[str]:
+    """Fear: Dash, and get as far from the caster as this turn's movement allows."""
+    board = enc.board
+    enc.dash()
+    here, danger = board.positions[me.id], board.positions[source]
+    left = enc.turns[me.id].movement
+    squares = [Square(c, r) for c in range(board.width) for r in range(board.height)]
+    farther = [sq for sq in squares if board.distance(sq, danger) > board.distance(here, danger)
+               and board.distance(sq, here) <= left and board.terrain_at(sq) != "wall" and board.occupant(sq) is None]
+    lines = [f"😱 {me.name} flees from {enc.combatants[source].name}."]
+    for sq in sorted(farther, key=lambda s: (-board.distance(s, danger), board.distance(s, here), s.col, s.row)):
+        found = shortest_path(board, here, sq, blocked=enc._enemy_squares(me))
+        if found and found[0] <= left:
+            result = enc.move(srd, str(sq), confirm=True)
+            lines += result.notes
+            for a in result.attacks:
+                lines += attack_text(enc, a)
+            return lines + auto_opportunities(enc, srd)
+    return [*lines, f"{me.name} has nowhere to run."]
 
 
 def _squares_near(board, center: Square, feet: int) -> list[Square]:

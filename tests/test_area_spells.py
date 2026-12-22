@@ -204,16 +204,16 @@ def test_heightened_spell_on_a_board(srd, ren3):
     assert any("Heightened" in reason for reason in first.save.reasons)
 
 
-def test_area_target_limit_copy(srd, rin_areas, monkeypatch):
+def test_area_target_limit(srd, rin_areas, monkeypatch):
     real = encounter_module.spell_profile
     monkeypatch.setattr(encounter_module, "spell_profile",
                         lambda s, name: replace(real(s, name), of_choice=True, max_targets=1)
                         if "burning" in name.lower() else real(s, name))
-    enc, _, _ = board_fight(srd, rin_areas, [], lay(), monsters=GOBS)
-    with pytest.raises(SpellError, match=r"^Burning Hands catches 2 creatures; choose up to 1 with targets=\.$"):
-        enc.cast(srd, "Burning Hands", aim="E")
+    enc, _, _ = board_fight(srd, rin_areas, [3, 3, 3, 2, 2], lay(), monsters=GOBS)
     with pytest.raises(SpellError, match="^Burning Hands has one target; you named 2.$"):
         enc.cast(srd, "Burning Hands", aim="E", targets=["goblin-1", "goblin-2"])
+    r = enc.cast(srd, "Burning Hands", aim="E")        # nobody named: the nearest foes, up to the limit
+    assert [o.target_id for o in r.outcomes] == ["goblin-1"]
 
 
 def test_wrong_placement_keyword_refused(srd, rin_areas):

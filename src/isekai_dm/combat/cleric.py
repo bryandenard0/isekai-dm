@@ -79,12 +79,22 @@ class ClericFeatures:
         self._spend_channel_divinity(srd, cleric)
         dc = spell_save_dc(srd, cleric.character)
         notes = []
+        sear = 0
+        if "cleric-sear-undead" in cleric.features:  # one roll for all of them
+            sear = roll(DiceExpr(max(1, modifier(cleric.ability_scores["wis"])), 8), self.rng).total
         for t in targets:
             save = combatant_save(t, "wis", dc, self.rng, dodging=self.turns[t.id].dodging)
             shown = "automatic failure" if save.auto_fail else str(save.total)
             if save.success:
                 notes.append(f"☀️ {t.name} saves {shown} vs DC {dc} and holds its ground.")
                 continue
+            if sear:  # before it's turned, so the damage doesn't end the turning
+                report = apply_hit(t, [(sear, "radiant")], nonlethal=self.nonlethal)
+                notes.append(f"☀️ Sear Undead: {t.name} takes {report.taken} radiant damage.")
+                notes += self.after_damage(t.id, report)
+                if t.dead or t.hp == 0:
+                    notes.append(f"☀️ {t.name} is destroyed.")
+                    continue
             for cond in TURNED:
                 add_condition(t, cond)
             self.turned[t.id] = cleric.id

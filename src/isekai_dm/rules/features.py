@@ -246,6 +246,7 @@ class ResourceRule:
     classes: dict[str, int]  # class -> first level that has it
     maximum: Callable[[dict, Character], int]  # (class_specific, character) -> max
     short_rest: str  # "one" | "all" | "none"
+    all_from: int | None = None  # the level from which a Short Rest restores every use
 
 
 def _cha_min_1(cs: dict, ch: Character) -> int:
@@ -263,12 +264,15 @@ RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
     ResourceRule("channel-divinity", "Channel Divinity", {"paladin": 3, "cleric": 2},
                  lambda cs, ch: cs.get("channel_divinity_charges", 0), "one"),
     ResourceRule("favored-enemy", "Favored Enemy", {"ranger": 1}, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
-    ResourceRule("bardic-inspiration", "Bardic Inspiration", {"bard": 1}, _cha_min_1, "none"),
+    ResourceRule("bardic-inspiration", "Bardic Inspiration", {"bard": 1}, _cha_min_1, "none", all_from=5),
     ResourceRule("arcane-recovery", "Arcane Recovery", {"wizard": 1}, lambda cs, ch: 1, "none"),
     ResourceRule("wild-shape", "Wild Shape", {"druid": 2}, lambda cs, ch: cs.get("wild_shape_uses", 0), "one"),
     ResourceRule("innate-sorcery", "Innate Sorcery", {"sorcerer": 1}, lambda cs, ch: 2, "none"),
     ResourceRule("sorcery-points", "Sorcery Points", {"sorcerer": 2}, lambda cs, ch: cs.get("sorcery_points", 0),
                  "none"),
+    ResourceRule("sorcerous-restoration", "Sorcerous Restoration", {"sorcerer": 5}, lambda cs, ch: 1, "none"),
+    ResourceRule("wild-resurgence", "Wild Resurgence", {"druid": 5}, lambda cs, ch: 1, "none"),
+    ResourceRule("faithful-steed", "Faithful Steed", {"paladin": 5}, lambda cs, ch: 1, "none"),
     ResourceRule("magical-cunning", "Magical Cunning", {"warlock": 2}, lambda cs, ch: 1, "none"),
 )}
 
@@ -342,11 +346,17 @@ def short_rest_resources(srd: Srd, ch: Character) -> tuple[dict[str, int], list[
     notes = []
     for key, used in ch.resources_spent.items():
         rule = RESOURCES.get(key)
-        if rule is None or used <= 0 or rule.short_rest == "none":
+        everything = rule is not None and rule.all_from is not None and ch.level >= rule.all_from
+        if rule is None or used <= 0 or (rule.short_rest == "none" and not everything):
             continue
-        back = used if rule.short_rest == "all" else 1
+        back = used if everything or rule.short_rest == "all" else 1
         spent[key] = used - back
         notes.append(f"{rule.name}: {back} {'use' if back == 1 else 'uses'} restored.")
+    points = min(ch.level // 2, spent.get("sorcery-points", 0))
+    if points > 0 and uses_left(srd, ch).get("sorcerous-restoration", 0):
+        spent["sorcery-points"] -= points
+        spent["sorcerous-restoration"] = 1
+        notes.append(f"Sorcerous Restoration: {points} Sorcery Point{'' if points == 1 else 's'} restored.")
     return {k: v for k, v in spent.items() if v}, notes
 
 

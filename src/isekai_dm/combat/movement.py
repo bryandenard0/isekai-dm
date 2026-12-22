@@ -86,6 +86,12 @@ class MovementFeatures:
         cost, path, goal = self._plan_move(mover, to)
         return self._walk(srd, mover, cost, path, goal, confirm=confirm)
 
+    def _sharing(self, mover) -> bool:
+        """The mover is passing through an ally's square, where it can't stop."""
+        here = self.board.positions[mover.id]
+        return any(sq == here and cid != mover.id and not self.combatants[cid].dead
+                   for cid, sq in self.board.positions.items())
+
     def _provocations(self, srd: Srd, mover, start: Square, path: tuple[Square, ...],
                       free: int = 0) -> list[tuple[int, str]]:
         """(step index, enemy id) for each enemy whose reach the mover leaves along `path` (each enemy once). The first
@@ -144,14 +150,18 @@ class MovementFeatures:
                     self.offer_squares[cid] = self.board.positions[mover.id]  # the square being left
             if mover.hp == 0 or mover.dead:
                 break
-            walked.append(sq)
             step = step_cost(self.board, sq)
             free = min(step, turn.free_move)
+            if step - free > turn.movement and not self._sharing(mover):
+                break  # something slowed it on the way
+            among = self._among_spirits()
+            walked.append(sq)
             turn.free_move -= free
-            turn.movement -= step - free
+            turn.movement = max(0, turn.movement - (step - free))
             self.board.positions[mover.id] = sq
             if self.hide_totals and sq != path[-1]:  # crossing open ground gives a hider away on the spot
                 spotted += self._reveal_hidden(srd)
+            spotted += self._spirit_entries(among)
         turn.free_move = 0  # it was one move, right away
         spent = sum(step_cost(self.board, sq) for sq in walked)
         where = self.board.positions[mover.id]
@@ -368,10 +378,12 @@ class GeometryFeatures:
             at = nxt
         if at == board.positions[target_id]:
             return f"{target.name} is pushed but can't move ({why})."
+        among = self._among_spirits()
         board.positions[target_id] = at
         from isekai_dm.srd import load_srd
 
-        return " ".join([f"{target.name} is pushed to {at}.", *self._reveal_hidden(load_srd())])
+        return " ".join([f"{target.name} is pushed to {at}.", *self._reveal_hidden(load_srd()),
+                         *self._spirit_entries(among)])
 
 
 def _has_melee(srd: Srd, c) -> bool:

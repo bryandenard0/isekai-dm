@@ -1,10 +1,11 @@
 """Druid features in a fight: Wild Shape and the Circle of the Land's Land's Aid."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
+from isekai_dm.combat.bard import spend_a_slot
 from isekai_dm.combat.combatant import Combatant, _speed, combatant_save
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
@@ -143,6 +144,32 @@ class DruidFeatures:
         if healed is not None:
             notes.append(f"🌸 {healed.name} regains {heal(healed, roll(DiceExpr(2, 6), self.rng).total)} HP.")
         return notes
+
+    def wild_resurgence(self, srd: Srd, option: str, level: int | None = None) -> str:
+        """No action. "wild-shape": a spell slot becomes a use of Wild Shape when none are left, once a turn.
+        "spell-slot": a use of Wild Shape becomes a level 1 slot, once per Long Rest."""
+        druid = self.actor
+        ch = druid.character
+        if ch is None or "druid-wild-resurgence" not in druid.features:
+            raise ActionError(f"{druid.name} doesn't have Wild Resurgence (Druid level 5).")
+        require_can_act(druid)
+        left = uses_left(srd, ch)
+        if option == "wild-shape":
+            if left["wild-shape"]:
+                raise ActionError("Wild Resurgence brings Wild Shape back only when it has no uses left.")
+            self._once(druid, "wild-resurgence", "Wild Resurgence")
+            level, ch = spend_a_slot(srd, druid, level)
+            self._once_per_turn.add((druid.id, "wild-resurgence"))
+            spent = {**ch.resources_spent, "wild-shape": ch.resources_spent["wild-shape"] - 1}
+            druid.character = replace(ch, resources_spent={k: v for k, v in spent.items() if v})
+            return f"🌿 {druid.name} turns a level {level} slot into a use of Wild Shape."
+        if not left["wild-shape"]:
+            raise ActionError(f"{druid.name} has no uses of Wild Shape left to trade.")
+        if not left["wild-resurgence"]:
+            raise ActionError("Wild Resurgence gives a spell slot once per Long Rest, and it's been used.")
+        ch = spend(srd, spend(srd, ch, "wild-shape"), "wild-resurgence")
+        druid.character = replace(ch, created_slots={**ch.created_slots, 1: ch.created_slots.get(1, 0) + 1})
+        return f"🌿 {druid.name} turns a use of Wild Shape into a level 1 spell slot."
 
     def leave_wild_shape(self) -> str:
         """Bonus Action: return to the Druid's own shape."""

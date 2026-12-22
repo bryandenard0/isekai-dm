@@ -42,6 +42,7 @@ class SpellResult:
     concentration_ended: str | None  # index of a concentration spell this casting replaced
     notes: tuple[str, ...]
     dc: int | None = None
+    again: bool = False  # a spell already up, called on again with no new slot
 
 
 DISCIPLE_OF_LIFE = "life-disciple-of-life"

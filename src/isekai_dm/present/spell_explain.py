@@ -84,7 +84,8 @@ def _is_area_note(note: str) -> bool:
 def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     caster = names.get(r.caster_id, r.caster_id)
     cost = "cantrip" if r.slot_level == 0 else f"level {r.slot_level} slot"
-    lines = [f"✨ {caster} casts {r.spell.name} ({cost})."]
+    lines = [f"✨ {caster} calls on {r.spell.name} again (no new slot)." if r.again
+             else f"✨ {caster} casts {r.spell.name} ({cost})."]
     area = [n for n in r.notes if _is_area_note(n)]  # where an area landed reads before who saved
     lines += area
     for o in r.outcomes:
