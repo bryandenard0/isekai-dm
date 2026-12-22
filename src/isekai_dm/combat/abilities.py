@@ -12,6 +12,7 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack
 from isekai_dm.combat.class_features import mastery_of_index
 from isekai_dm.combat.dread import DREAD_FEATURE
+from isekai_dm.combat.hound import BITES, has_hound
 from isekai_dm.combat.monk import OPEN_HAND_TECHNIQUES
 from isekai_dm.combat.pugilist import BLESSINGS
 from isekai_dm.combat.rogue import CUNNING_STRIKES, NO_POISON
@@ -388,6 +389,8 @@ def abilities_for(srd: Srd, ch: Character) -> list[Ability]:
             a = replace(a, options=OPEN_HAND_TECHNIQUES)
         if a.key in ("bonus-punch", "one-two-punch") and "pugilist-heavy-hitter" in has:
             a = replace(a, options=GRABS)
+        if a.key == "one-two-punch" and has_hound(ch):
+            a = replace(a, options=(*a.options, *BITES))
         if a.key == "heavy-hitter" and "squared-circle-bone-bender" in has:
             a = replace(a, options=(*GRABS, "grapple-prone"))
         if a.key == "wild-shape":
@@ -501,6 +504,8 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         s["option"] = _match_option(ch, a, raw["option"])
     elif a.option_needed:
         raise ActionError(f"Which one? {a.name}'s options: {', '.join(a.options)}.")
+    if s.get("option") in BITES:
+        enc.hound_listens(me.id)
     if raw.get("amount") is not None and a.amount:
         n = raw["amount"]
         if not isinstance(n, int) or isinstance(n, bool) or n < 1:

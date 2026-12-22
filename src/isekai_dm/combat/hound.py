@@ -14,6 +14,7 @@ from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.grapple import FISTS, SIZES, size_rank
 from isekai_dm.rules.abilities import ABILITIES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.features import spend
 from isekai_dm.rules.hound import CON, hound_ac, hound_max_hp
 from isekai_dm.srd import Srd
 
@@ -25,6 +26,7 @@ HOUND = "pugilists-hound"
 BITE = "Bite"
 ORDERS = ("bite", "dash", "disengage", "help")
 GRIPS = ("prone", "grapple", "push")
+BITES = {"one-bite": 1, "two-bites": 2}          # One-Two Punch: how many of the two attacks are bites
 FAR = 10_000                          # feet: any path at all
 
 
@@ -230,6 +232,39 @@ class HoundFeatures:
         self._in_its_reach(dog, t)
         self._pay_attack(srd, self.actor, FISTS, False)
         return self._bites(srd, dog, t, then)
+
+    # --- its owner's Moxie -------------------------------------------------------------------------------------
+    def _punch_and_bite(self: Encounter, srd: Srd, target_ids: list[str], bites: int) -> list:
+        """One-Two Punch with one bite or two: the same Moxie Point and Bonus Action."""
+        dog, t = self._hound_ready(srd), self._get(target_ids[0])
+        self._bruiser(srd)
+        self._bite_ready(dog, t, "prone")
+        self._in_its_reach(dog, t)
+        out: list = []
+        if bites == 1:
+            out += self._punches(srd, [t.id], 1, points=1)
+        else:
+            self.use("bonus_action")
+            self.actor.character = spend(srd, self.actor.character, "moxie")
+        for _ in range(bites):
+            if not t.down and not dog.down:
+                out += self._bites(srd, dog, t, "prone")
+        return out
+
+    def _hound_joins(self: Encounter, srd: Srd, t: Combatant) -> list[str]:
+        """Stick and Move: the hound helps against the foe beside it, or dashes to that foe."""
+        try:
+            dog = self._hound_ready(srd)
+        except ActionError:
+            return []
+        if t.down or not self.turns[dog.id].action:
+            return []
+        turn = self.turns[dog.id]
+        turn.action, turn.goal = False, t.id
+        if self._beside(dog, t):
+            return self._hound_helps(dog, t)
+        turn.movement += self._speed_now(dog)
+        return [f"💨 {dog.name} dashes for {t.name}."]
 
     def _beside(self: Encounter, dog: Combatant, t: Combatant) -> bool:
         return dog.conscious and (self.board is None or self.board.distance_between(dog.id, t.id) <= 5)

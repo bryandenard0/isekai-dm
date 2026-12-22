@@ -10,6 +10,7 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack, require_can_act
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import DUG_IN, add_condition
+from isekai_dm.combat.hound import BITES
 from isekai_dm.combat.hp import DamageReport, apply_hit, grant_temp_hp
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.derived import light_or_no_armor
@@ -118,10 +119,15 @@ class PugilistFeatures:
         c.character = spend(srd, c.character, "moxie")
         amount = max(1, self._roll_fist(srd, c) + c.character.level + modifier(c.ability_scores["con"]))
         now = grant_temp_hp(c, amount)
-        return f"💪 {c.name} braces up: {now} temporary HP."
+        dog = self.hound_of(c.id)
+        if dog is None or dog.down:
+            return f"💪 {c.name} braces up: {now} temporary HP."
+        return f"💪 {c.name} braces up: {now} temporary HP. {dog.name} has {grant_temp_hp(dog, amount)}."
 
-    def one_two_punch(self: Encounter, srd: Srd, targets: list[str], then: str | None = None) -> list[CombatAttack]:
+    def one_two_punch(self: Encounter, srd: Srd, targets: list[str], then: str | None = None) -> list:
         self._moxie_user(srd, "Moxie")
+        if then in BITES:
+            return self._punch_and_bite(srd, targets, BITES[then])
         return self._punches(srd, targets, 2, points=1, then=then)
 
     def stick_and_move(self: Encounter, srd: Srd, target_id: str, how: str) -> list:
@@ -135,9 +141,11 @@ class PugilistFeatures:
         turn = self.turns[c.id]
         if how == "dash":
             turn.movement += self._speed_now(c)
-            return [*out, f"💨 {c.name} keeps moving: Dash."]
-        turn.disengaged = True
-        return [*out, f"🦶 {c.name} slips out of reach: Disengage."]
+            out.append(f"💨 {c.name} keeps moving: Dash.")
+        else:
+            turn.disengaged = True
+            out.append(f"🦶 {c.name} slips out of reach: Disengage.")
+        return [*out, *self._hound_joins(srd, self._get(target_id))]
 
     # --- Bloodied But Unbowed ---------------------------------------------------------------------------------
     def bloodied_but_unbowed(self: Encounter, srd: Srd, combatant_id: str) -> str:

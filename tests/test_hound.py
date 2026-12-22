@@ -642,3 +642,77 @@ def test_a_held_hound_takes_no_orders(owner):
     with pytest.raises(ActionError, match="Biscuit"):
         f.enc.order_hound(SRD, "bite", foe.id)
     assert f.enc.turns[me.id].bonus_action
+
+
+# --- Task 6: shared Moxie ----------------------------------------------------------------------------------------
+def moxie(me):
+    return uses_left(SRD, me.character)["moxie"]
+
+
+def test_brace_up_covers_both(owner):
+    f, me, dog, _ = ready(owner(), "C4")
+    text = "\n".join(turn_lines(f, ability("brace-up")))
+    assert me.temp_hp == dog.temp_hp > 0 and "Biscuit" in text and moxie(me) == 1
+    f, me, dog, _ = ready(owner(), "C4")
+    dog.temp_hp = 50
+    turn_lines(f, ability("brace-up"))
+    assert dog.temp_hp == 50 and 0 < me.temp_hp < 50
+
+
+def turn_lines(f, *steps):
+    from isekai_dm.bot.fights import _fighter_turn
+    f.plans["Rocco"] = check_steps(f, "u1", list(steps))
+    return _fighter_turn(f, SRD, f.enc.actor)
+
+
+@pytest.mark.parametrize(("option", "punches", "bites"), [("one-bite", 1, 1), ("two-bites", 0, 2), (None, 2, 0)])
+def test_one_two_punch_with_bites(owner, option, punches, bites):
+    f, me, _dog, foe = ready(owner(), "B5")
+    foe.ac = 1
+    step = ability("one-two-punch", target="Goblin Warrior 1", **({"option": option} if option else {}))
+    text = "\n".join(turn_lines(f, step))
+    assert (text.count("Rocco attacks"), text.count("Biscuit attacks")) == (punches, bites)
+    assert moxie(me) == 1 and not f.enc.turns[me.id].bonus_action and f.enc.turns[me.id].action
+
+
+def test_two_bites_reach_a_foe_the_owner_cant(owner):
+    f, me, _, foe = ready(owner(), "F4")
+    with pytest.raises(ActionError):
+        f.enc.one_two_punch(SRD, [foe.id], "one-bite")
+    assert moxie(me) == 2 and f.enc.turns[me.id].bonus_action
+    r = f.enc.one_two_punch(SRD, [foe.id], "two-bites")
+    assert sum("Biscuit attacks" in str(x) for x in r) == 2
+
+
+def test_the_bite_options_are_offered_with_a_hound(owner, rocco):
+    from isekai_dm.combat.abilities import abilities_for
+
+    def options(ch):
+        return next(a.options for a in abilities_for(SRD, ch) if a.key == "one-two-punch")
+    assert options(owner(3)) == ("grapple", "push", "prone", "one-bite", "two-bites")
+    assert "one-bite" not in options(rocco(5))
+
+
+@pytest.mark.parametrize("how", ["dash", "disengage"])
+def test_stick_and_move_frees_the_hound(owner, how):
+    f, me, dog, foe = ready(owner(), "B5")
+    text = "\n".join(turn_lines(f, ability("stick-and-move", target="Goblin Warrior 1", option=how)))
+    assert f.enc.help_marks == {foe.id: dog.id} and "Biscuit" in text and not f.enc.turns[dog.id].action
+    f, me, dog, foe = ready(owner(), "B5", dog="H1")
+    turn_lines(f, ability("stick-and-move", target="Goblin Warrior 1", option=how))
+    assert f.enc.turns[dog.id].movement == 80 and not f.enc.help_marks and moxie(me) == 1
+    f.enc.hound_turn(SRD)
+    assert f.enc.board.distance_between(dog.id, foe.id) <= 5
+
+
+def test_a_fallen_hound_shares_nothing(owner):
+    for step in (ability("brace-up"), ability("one-two-punch", target="Goblin Warrior 1"),
+                 ability("stick-and-move", target="Goblin Warrior 1", option="dash")):
+        f, me, dog, _ = ready(owner(), "B5")
+        apply_damage(dog, 999, "fire")
+        text = "\n".join(turn_lines(f, step))
+        assert "Biscuit" not in text and "⛔" not in text and moxie(me) == 1 and dog.temp_hp == 0
+    f, me, dog, _ = ready(owner(), "B5")
+    apply_damage(dog, 999, "fire")
+    with pytest.raises(FightError, match="Biscuit"):
+        check_steps(f, "u1", [ability("one-two-punch", target="Goblin Warrior 1", option="one-bite")])
