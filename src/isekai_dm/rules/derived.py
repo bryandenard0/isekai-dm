@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from isekai_dm.rules.abilities import modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.feats import has_feat
 from isekai_dm.srd import Srd
 
 
@@ -52,12 +53,20 @@ def speed(srd: Srd, ch: Character) -> int:
     base = ch.speed
     if ch.class_index == "monk" and ch.armor is None and not ch.shield:
         base += (srd.level(ch.class_index, ch.level).get("class_specific") or {}).get("unarmored_movement_bonus", 0)
+    if ch.class_index == "barbarian" and ch.level >= 5 and not _heavy(srd, ch.armor):       # Fast Movement
+        base += 10
     return base
+
+
+def _heavy(srd: Srd, armor: str | None) -> bool:
+    return bool(armor) and "heavy-armor" in {c["index"] for c in srd.equipment(armor).get("equipment_categories", [])}
 
 
 def passive_perception(srd: Srd, ch: Character) -> int:
     return 10 + skill_bonus(srd, ch, "perception")
 
 
-def initiative_bonus(ch: Character) -> int:
-    return modifier(ch.ability_scores["dex"])
+def initiative_bonus(srd: Srd, ch: Character) -> int:
+    """Dexterity, plus the proficiency bonus with the Alert feat."""
+    alert = proficiency_bonus(ch.level) if has_feat(srd, ch, "alert") else 0
+    return modifier(ch.ability_scores["dex"]) + alert

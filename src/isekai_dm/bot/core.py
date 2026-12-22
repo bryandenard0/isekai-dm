@@ -101,8 +101,10 @@ from isekai_dm.bot.parties import (
     roster_lines,
     set_thread,
 )
+from isekai_dm.bot.picks import change_pick, options_text, pick_choices, picks_text
 from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
+from isekai_dm.bot.rests import rest_between_sessions
 from isekai_dm.bot.sessions import (
     active_session,
     check_pauses,
@@ -152,6 +154,7 @@ from isekai_dm.combat.reactions import find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
+from isekai_dm.rules.errors import CreationError
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
@@ -543,8 +546,9 @@ class BotCore:
             save_fight(self.store, server, fight)
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
-        return _replies(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
-                        "the DM opens the scene there.")
+        rested = rest_between_sessions(self.store, server, party["name"])
+        return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
+                                    "the DM opens the scene there."), *rested]))
 
     def _cmd_session_end(self, server, player):
         text = end_session(self.store, server, player, self.clock())
@@ -629,6 +633,25 @@ class BotCore:
             later = " · comes with rests" if x.key == "resting" else " · comes with fights"
             lines.append(f"{mark} {x.label}" + ("" if x.teachable or x.key in learned else later))
         return _replies("\n".join(lines), ephemeral=True, code=True)
+
+    def _cmd_pick(self, server, player, choice: str | None = None, value: str | None = None):
+        """This level's picks, one choice's options, or a changed pick. Only the player sees it."""
+        self._own_character(server, player)
+        if not choice:
+            if value:
+                raise BotError("Say which choice that is for: /character pick shows them.")
+            return _replies(picks_text(self.srd, self.store, server, player), ephemeral=True)
+        try:
+            if not value:
+                return _replies(options_text(self.srd, self.store, server, player, choice), ephemeral=True)
+            _after, lines = change_pick(self.srd, self.store, server, player, choice, value)
+        except CreationError as e:
+            raise BotError(str(e)) from e
+        return [Reply("✅ " + "\n".join(lines) + "\nSee it on your sheet: /status", ephemeral=True)]
+
+    def pick_choices(self, server: str, player: str, typed: str) -> list[str]:
+        """The choices Discord suggests while a player types /character pick."""
+        return [c for c in pick_choices(self.srd, self.store, server, player) if typed.strip().lower() in c][:25]
 
     def _cmd_story(self, server, player, backstory: str | None = None, goal: str | None = None,
                    unfinished: str | None = None):

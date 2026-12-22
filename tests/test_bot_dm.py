@@ -420,7 +420,7 @@ def test_the_dm_starts_a_fight(srd, world):
     fight = world.load_fight("g", "Lanterns")
     assert set(fight["fighters"]) == {"u1", "u2"}         # the session's players, not Goro
     tools = [t["name"] for t in client.requests[0].tools]
-    assert tools == ["request_check", "start_fight", "milestone"]
+    assert tools == ["request_check", "start_fight", "rest", "milestone"]
     answer = client.requests[1].messages[-1]["content"][0]
     assert answer["is_error"] is False and "The fight has started" in answer["content"]
 
@@ -442,6 +442,22 @@ def test_no_fight_tool_while_a_fight_is_on(srd, world):
     client = ScriptedClient([text_result("The goblin snarls.", WARM)])
     _dm(srd, world, client).opening("g", "Lanterns")
     assert [t["name"] for t in client.requests[0].tools] == ["request_check"]
+
+
+# --- rests ---
+
+def test_the_dm_calls_a_rest(srd, world):
+    from dataclasses import replace
+    ch = world.character_of("g", "u1")
+    world.save_character("g", "u1", replace(ch, current_hp=1))
+    client = ScriptedClient([tool_result("", ("r1", {"kind": "long", "reason": "An inn."}, "rest"), usage=WARM),
+                             tool_result("", ("r2", {"kind": "long", "reason": "Again."}, "rest"), usage=WARM),
+                             text_result("Morning light.", WARM)])
+    posts = _turn(_dm(srd, world, client))
+    assert posts == ["🌙 Long Rest: everyone is back to full strength.", "Morning light."]
+    first, second = (m["content"][0] for m in client.requests[-1].messages if m["role"] == "user" and isinstance(m["content"], list))
+    assert first["is_error"] is False and second["is_error"] is True and "one Long Rest" in second["content"]
+    assert world.character_of("g", "u1").current_hp == ch.max_hp
 
 
 # --- milestones ----------------------------------------------------------------------------------------------------
@@ -498,3 +514,15 @@ def test_the_tournament_tool_only_at_level_3(srd, world):
     world.save_tournament("g", "Lanterns", {"party": "Lanterns"})
     _turn(dm)
     assert "start_tournament" not in [t["name"] for t in client.requests[-1].tools]
+
+
+def test_an_awakened_gift_is_posted_and_named_to_the_dm(srd, world):
+    from isekai_dm.bot.levelups import apply_level_up
+    from isekai_dm.gifts.library import gift
+    ch, _ = apply_level_up(srd, world.character_of("g", "u1"))
+    world.save_character("g", "u1", ch)
+    client = ScriptedClient([tool_result("", ("m1", {"reason": "a"}, "milestone"), usage=WARM),
+                             text_result("It burns.", WARM)])
+    posts = _turn(_dm(srd, world, client))
+    assert "🌀 Kaito's Gift awakens." in posts and "🌀 Mira's Gift awakens." not in posts
+    assert gift(ch.gift_id).name in client.requests[1].messages[-1]["content"][0]["content"]

@@ -258,6 +258,19 @@ def change_prepared(srd: Srd, ch: Character, prepared: list[str], *, occasion: s
     return replace(ch, prepared_spells=tuple(new))
 
 
+def learn_cantrips(srd: Srd, ch: Character, names: list[str], count: int) -> Character:
+    """Add the cantrips a new level brings. Raises CreationError."""
+    class_name = srd.cls(ch.class_index)["name"]
+    records = _lookup(srd, names, CreationError)
+    if len(records) != count:
+        raise CreationError(f"At level {ch.level} a {class_name} learns a new cantrip; pass `cantrips` with {count}.")
+    _check_spells(srd, ch, records, cantrip=True, error=CreationError)
+    for r in records:
+        if knows_cantrip(srd, ch, r["index"]):
+            raise CreationError(f"{ch.name} already knows {r['name']}.")
+    return replace(ch, cantrips=(*ch.cantrips, *(r["index"] for r in records)))
+
+
 def cast_ritual(srd: Srd, ch: Character, spell: str) -> SpellProfile:
     """Cast a prepared Ritual spell as a ritual: 10 minutes longer, no spell slot. Out of combat only.
     A Wizard (Ritual Adept) may also cast any Ritual in the spellbook without preparing it."""
@@ -289,6 +302,15 @@ _ALWAYS_PREPARED = (  # (class, subclass or None, from level, spell index)
     ("warlock", "fiend-patron", 3, "command"),
     ("warlock", "fiend-patron", 3, "scorching-ray"),
     ("warlock", "fiend-patron", 3, "suggestion"),
+    ("paladin", None, 5, "find-steed"),                  # Faithful Steed
+    ("paladin", "oath-of-devotion", 5, "aid"),
+    ("paladin", "oath-of-devotion", 5, "zone-of-truth"),
+    ("cleric", "life-domain", 5, "mass-healing-word"),
+    ("cleric", "life-domain", 5, "revivify"),
+    ("sorcerer", "draconic-sorcery", 5, "fear"),
+    ("sorcerer", "draconic-sorcery", 5, "fly"),
+    ("warlock", "fiend-patron", 5, "fireball"),
+    ("warlock", "fiend-patron", 5, "stinking-cloud"),
 )
 LAND_SPELLS = {  # Circle of the Land spells at Druid level 3, by the land chosen
     "arid": ("blur", "burning-hands", "fire-bolt"),
@@ -296,6 +318,7 @@ LAND_SPELLS = {  # Circle of the Land spells at Druid level 3, by the land chose
     "temperate": ("misty-step",),
     "tropical": ("acid-splash", "ray-of-sickness", "web"),
 }
+LAND_SPELLS_5 = {"arid": "fireball", "polar": "sleet-storm", "temperate": "lightning-bolt", "tropical": "stinking-cloud"}
 EXTRA_CANTRIP_ORDERS = ("thaumaturge", "magician")
 
 
@@ -305,6 +328,8 @@ def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:
               if ch.class_index == cls and ch.level >= level and (sub is None or ch.subclass == sub)]
     if ch.subclass == "circle-of-the-land" and ch.level >= 3 and ch.land:
         spells += LAND_SPELLS[ch.land]
+        if ch.level >= 5:
+            spells.append(LAND_SPELLS_5[ch.land])
     if any(i == "pact-of-the-tome" for i in ch.invocations):
         spells += ch.tome_spells
     return tuple(dict.fromkeys(spells))

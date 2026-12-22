@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack, require_can_act
 from isekai_dm.combat.combatant import Combatant
-from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.features import RESOURCES, uses_left
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd import Srd
@@ -26,14 +26,20 @@ def lore_note(target: Combatant) -> str:
     return f"🔎 {target.name}: {'; '.join(parts)}."
 
 
+# spell -> (the feature that casts it without a slot, the resource it uses)
+FREE_CASTS = {"hunters-mark": ("ranger-favored-enemy", "favored-enemy"),
+              "find-steed": ("paladin-faithful-steed", "faithful-steed")}
+
+
 class RangerFeatures:
     """Ranger actions, mixed into Encounter (through ClassFeatures)."""
 
     def _free_cast_ready(self: Encounter, srd: Srd, caster: Combatant, p: SpellProfile) -> None:
-        if p.index != "hunters-mark" or "ranger-favored-enemy" not in caster.features:
-            raise SpellError("Only a Ranger's Favored Enemy casts a spell free: Hunter's Mark.")
-        if uses_left(srd, caster.character).get("favored-enemy", 0) < 1:
-            raise SpellError("No Favored Enemy uses left; cast it with a spell slot instead.")
+        feature, key = FREE_CASTS.get(p.index, ("", ""))
+        if feature not in caster.features:
+            raise SpellError("Only Favored Enemy (Hunter's Mark) and Faithful Steed (Find Steed) cast a spell free.")
+        if uses_left(srd, caster.character).get(key, 0) < 1:
+            raise SpellError(f"No {RESOURCES[key].name} uses left; cast it with a spell slot instead.")
 
     def _place_mark(self: Encounter, srd: Srd, caster: Combatant, target: Combatant) -> list[str]:
         self.marks[caster.id] = target.id

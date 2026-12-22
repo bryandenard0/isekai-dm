@@ -7,6 +7,8 @@ from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.hp import apply_damage
 from isekai_dm.rules.dice import FixedRng, RollMode
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def pair(srd, kaito):
     return from_character(srd, kaito), from_monster(srd, "goblin-warrior", combatant_id="goblin-1")

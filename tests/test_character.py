@@ -20,7 +20,7 @@ def test_kaito_numbers(srd, kaito):
     assert skill_bonus(srd, kaito, "Perception") == 3
     assert skill_bonus(srd, kaito, "Athletics") == 0        # not proficient
     assert passive_perception(srd, kaito) == 13
-    assert initiative_bonus(kaito) == 3
+    assert initiative_bonus(srd, kaito) == 5       # Alert, from the Criminal background
 
 
 def test_fighter_heavy_armor_and_shield(srd):

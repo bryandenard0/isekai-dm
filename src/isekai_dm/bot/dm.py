@@ -12,6 +12,8 @@ from isekai_dm.ai.fight_ai import (
     FIGHT_STARTED,
     FIGHT_TOOL,
     MILESTONE_TOOL,
+    REST_TOOL,
+    RESTED,
     TOURNAMENT_OPENED,
     TOURNAMENT_TOOL,
     milestone_result,
@@ -27,6 +29,7 @@ from isekai_dm.bot.fights import FightError, opening_text, start_fight
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
+from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
 from isekai_dm.rules.errors import CreationError
@@ -107,6 +110,8 @@ class DM:
         story += log_lines(entries, names, self.settings.dm_log_lines)
         fighting = self.store.load_fight(server, party_name) is not None
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
+        if any(rest_refusal(self.store, server, party_name, k) is None for k in ("short", "long")):
+            tools.append(REST_TOOL)
         if milestone_refusal(self.store, server, party_name) is None:
             tools.append(MILESTONE_TOOL)
         if tournament_refusal(self.store, server, party_name) is None:
@@ -158,6 +163,14 @@ class DM:
                     text, is_error = self._milestone(server, party_name, posts)
                     answers.append(_tool_answer(call["id"], text, is_error))
                     continue
+                if call.get("name") == REST_TOOL["name"]:
+                    kind = str(call.get("input", {}).get("kind", ""))
+                    refusal = rest_refusal(self.store, server, party_name, kind)
+                    if refusal is None:
+                        lines = party_rest(self.srd, self.store, server, party_name, kind, self.rng)
+                        posts += self._post(server, party_name, ["rest"] * len(lines), lines)
+                    answers.append(_tool_answer(call["id"], refusal or RESTED, refusal is not None))
+                    continue
                 if call.get("name") == FIGHT_TOOL["name"]:
                     text, is_error = self._start_fight(server, party_name, call.get("input", {}), session, now)
                     if not is_error:
@@ -184,8 +197,11 @@ class DM:
             return str(e), True
         posts += self._post(server, party_name, ["level"] * len(done),
                             [f"⬆️ {u.name} reaches level {u.level}." for u in done])
+        awakened = [(u.name, u.awakened) for u in done if u.awakened]
+        posts += self._post(server, party_name, ["level"] * len(awakened),
+                            [f"🌀 {name}'s Gift awakens." for name, _ in awakened])
         self.private += [(u.player, u.update) for u in done]
-        return milestone_result([(u.name, u.level) for u in done]), False
+        return milestone_result([(u.name, u.level) for u in done], awakened), False
 
     def take_private(self) -> list[tuple[str, str]]:
         """Messages for single players from the last turn (Status Updates), once."""

@@ -91,6 +91,15 @@ OVERRIDES: dict[str, dict] = {
     # "If you hit, the target takes 1d10 Piercing damage... the ice then explodes... 2d6 Cold damage" and only
     # the explosion grows with slot level; the explosion is left to the DM until areas exist (Plan 3).
     "ice-knife": {"per_slot": None},
+    # "Each creature within 5 feet of that point": the cloud's 60 feet only bounds where the bolt can fall.
+    "call-lightning": {"area": ("sphere", 5)},
+    # Its range is Self, but it is a touch: "one creature within reach".
+    "vampiric-touch": {"range_ft": 5},
+    # "must succeed... or drop whatever it is holding and have the Frightened condition"; the save repeats only out of
+    # the caster's sight (combat/lasting.py).
+    "fear": {"conditions_on_fail": ("frightened",), "repeat_save": True},
+    # "An affected target repeats the save at the end of each of its turns".
+    "slow": {"repeat_save": True},
     "scorching-ray": {"kind": "attack", "dice": "2d6", "damage_type": "fire", "projectiles": 3,
                       "per_slot_projectiles": 1, "per_slot": None},
 }

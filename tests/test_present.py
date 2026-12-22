@@ -15,6 +15,7 @@ def test_status_lines(srd, kaito):
         "HP 10/10   AC 14   Speed 30 ft",
         "Prof +2    Saves: DEX +5, INT +3",
         "Weapons: Katana (Longsword rules), Kunai (Dagger rules)",
+        "Feats: Alert",
     ]
 
 

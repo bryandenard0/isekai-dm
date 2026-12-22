@@ -153,8 +153,11 @@ class AreaSpellFeatures:
 
         return [ZONE_SPELLS[spell][3], *self._reveal_hidden(load_srd())]
 
-    def _area_targets(self, p: SpellProfile, area: AreaCast, named: list[str]) -> list[str]:
+    def _area_targets(self, caster, p: SpellProfile, area: AreaCast, named: list[str]) -> list[str]:
         """The creatures the spell affects: everyone caught, or for 'of your choice' spells the named ones."""
+        if not named and p.of_choice and p.max_targets:  # Slow: up to six, and the caster would pick foes
+            foes = [t for t in area.caught if self.combatants[t].side != caster.side]
+            return sorted(foes, key=lambda t: self.board.distance(area.origin, self.board.positions[t]))[:p.max_targets]
         if not named:
             return list(area.caught)
         if not p.of_choice:

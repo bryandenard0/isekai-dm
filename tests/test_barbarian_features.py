@@ -10,6 +10,8 @@ from isekai_dm.combat.hp import apply_damage
 from isekai_dm.rules.dice import RollMode
 from isekai_dm.rules.spellcasting import SpellError
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def test_rage_spends_and_resists(srd, barbarian3):
     enc, goro, _ = fight(srd, barbarian3, [])

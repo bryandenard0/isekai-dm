@@ -21,8 +21,10 @@ MASTERIES_NOT_IN_DATA = {"paladin": 2, "ranger": 2, "rogue": 2}  # SRD Weapon Ma
 LEVEL_CHOICES: dict[tuple[str, int], dict[str, int]] = {
     ("barbarian", 1): {"masteries": 1},
     ("barbarian", 3): {"subclass": 1, "skill": 1},
+    ("barbarian", 4): {"mastery": 1},
     ("fighter", 1): {"fighting_style": 1, "masteries": 1},
     ("fighter", 3): {"subclass": 1},
+    ("fighter", 4): {"mastery": 1},
     ("monk", 3): {"subclass": 1},
     ("rogue", 1): {"expertise": 2, "masteries": 1},
     ("rogue", 3): {"subclass": 1},
@@ -39,11 +41,13 @@ LEVEL_CHOICES: dict[tuple[str, int], dict[str, int]] = {
     ("druid", 1): {"order": 1},
     ("druid", 2): {"wild_forms": 4},
     ("druid", 3): {"subclass": 1},
+    ("druid", 4): {"wild_forms": 6},
     ("sorcerer", 2): {"metamagic": 2},
     ("sorcerer", 3): {"subclass": 1},
     ("warlock", 1): {"invocations": 1},
     ("warlock", 2): {"invocations": 2},
     ("warlock", 3): {"subclass": 1},
+    ("warlock", 5): {"invocations": 2},
     ("wizard", 2): {"expertise": 1},  # Scholar
     ("wizard", 3): {"subclass": 1},
 }
@@ -51,7 +55,7 @@ ORDERS = {"cleric": ("protector", "thaumaturge"), "druid": ("magician", "warden"
 ORDER_NAMES = {"cleric": "Divine Order", "druid": "Primal Order"}
 MARTIAL_ORDERS = ("protector", "warden")  # add Martial weapon proficiency (armor training isn't tracked)
 LANDS = ("arid", "polar", "temperate", "tropical")
-WILD_SHAPE_MAX_CR = 0.25
+WILD_SHAPE_MAX_CR = ((4, 0.5, "1/2"), (2, 0.25, "1/4"))  # from Druid level, highest Challenge Rating, how it reads
 SCHOLAR_SKILLS = ("arcana", "history", "investigation", "medicine", "nature", "religion")
 
 
@@ -83,7 +87,7 @@ def has_feature(srd: Srd, ch: Character, index: str) -> bool:
 def mastery_count(srd: Srd, ch: Character) -> int:
     if ch.class_index in MASTERIES_NOT_IN_DATA:
         return MASTERIES_NOT_IN_DATA[ch.class_index]
-    return srd.level(ch.class_index, 1).get("class_specific", {}).get("weapon_mastery", 0)
+    return class_specific(srd, ch).get("weapon_mastery", 0)
 
 
 def mastery_of(srd: Srd, weapon: str) -> str | None:
@@ -124,20 +128,25 @@ def _masteries(srd: Srd, ch: Character, names) -> tuple[str, ...]:
     count = mastery_count(srd, ch)
     if len(names) != count:
         raise CreationError(f"A {_class_name(srd, ch)} picks {count} weapon masteries; you picked {len(names)}.")
-    picked: list[str] = []
+    picked: tuple[str, ...] = ()
     for name in names:
-        try:
-            record = srd.equipment(resolve_weapon(srd, name).rules_index)
-        except SrdLookupError as e:
-            raise CreationError(str(e)) from e
-        if not record.get("mastery"):
-            raise CreationError(f"{record['name']} has no mastery property.")
-        if not _is_proficient(ch, record):
-            raise CreationError(f"{ch.name} isn't proficient with {record['name']}, so can't master it.")
-        if record["index"] in picked:
-            raise CreationError(f"{record['name']} is picked twice.")
-        picked.append(record["index"])
-    return tuple(picked)
+        picked = add_mastery(srd, ch, picked, name)
+    return picked
+
+
+def add_mastery(srd: Srd, ch: Character, known: tuple[str, ...], name: str) -> tuple[str, ...]:
+    """`known` plus one more mastered weapon, checked. Raises CreationError."""
+    try:
+        record = srd.equipment(resolve_weapon(srd, name).rules_index)
+    except SrdLookupError as e:
+        raise CreationError(str(e)) from e
+    if not record.get("mastery"):
+        raise CreationError(f"{record['name']} has no mastery property.")
+    if not _is_proficient(ch, record):
+        raise CreationError(f"{ch.name} isn't proficient with {record['name']}, so can't master it.")
+    if record["index"] in known:
+        raise CreationError(f"{record['name']} is picked twice.")
+    return (*known, record["index"])
 
 
 def apply_choices(srd: Srd, ch: Character, level: int, *, expertise=(), weapon_masteries=(),
@@ -237,6 +246,7 @@ class ResourceRule:
     classes: dict[str, int]  # class -> first level that has it
     maximum: Callable[[dict, Character], int]  # (class_specific, character) -> max
     short_rest: str  # "one" | "all" | "none"
+    all_from: int | None = None  # the level from which a Short Rest restores every use
 
 
 def _cha_min_1(cs: dict, ch: Character) -> int:
@@ -254,28 +264,37 @@ RESOURCES: dict[str, ResourceRule] = {r.key: r for r in (
     ResourceRule("channel-divinity", "Channel Divinity", {"paladin": 3, "cleric": 2},
                  lambda cs, ch: cs.get("channel_divinity_charges", 0), "one"),
     ResourceRule("favored-enemy", "Favored Enemy", {"ranger": 1}, lambda cs, ch: cs.get("favored_enemies", 0), "none"),
-    ResourceRule("bardic-inspiration", "Bardic Inspiration", {"bard": 1}, _cha_min_1, "none"),
+    ResourceRule("bardic-inspiration", "Bardic Inspiration", {"bard": 1}, _cha_min_1, "none", all_from=5),
     ResourceRule("arcane-recovery", "Arcane Recovery", {"wizard": 1}, lambda cs, ch: 1, "none"),
     ResourceRule("wild-shape", "Wild Shape", {"druid": 2}, lambda cs, ch: cs.get("wild_shape_uses", 0), "one"),
     ResourceRule("innate-sorcery", "Innate Sorcery", {"sorcerer": 1}, lambda cs, ch: 2, "none"),
     ResourceRule("sorcery-points", "Sorcery Points", {"sorcerer": 2}, lambda cs, ch: cs.get("sorcery_points", 0),
                  "none"),
+    ResourceRule("sorcerous-restoration", "Sorcerous Restoration", {"sorcerer": 5}, lambda cs, ch: 1, "none"),
+    ResourceRule("wild-resurgence", "Wild Resurgence", {"druid": 5}, lambda cs, ch: 1, "none"),
+    ResourceRule("faithful-steed", "Faithful Steed", {"paladin": 5}, lambda cs, ch: 1, "none"),
     ResourceRule("magical-cunning", "Magical Cunning", {"warlock": 2}, lambda cs, ch: 1, "none"),
 )}
 
 
-def wild_shape_forms(srd: Srd) -> frozenset[str]:
-    """Beasts a level 2–3 Druid may learn: Challenge Rating 1/4 or lower, no Fly Speed."""
+def _max_form(level: int) -> tuple[float, str]:
+    return next((cr, text) for start, cr, text in WILD_SHAPE_MAX_CR if level >= start)
+
+
+def wild_shape_forms(srd: Srd, level: int) -> frozenset[str]:
+    """Beasts a Druid of this level (2 or more) may learn: up to a Challenge Rating, no Fly Speed."""
+    most = _max_form(level)[0]
     return frozenset(m["index"] for m in srd.monsters() if m.get("type") == "beast"
-                     and m["challenge_rating"] <= WILD_SHAPE_MAX_CR and not (m.get("speed") or {}).get("fly"))
+                     and m["challenge_rating"] <= most and not (m.get("speed") or {}).get("fly"))
 
 
 def pick_wild_forms(srd: Srd, ch: Character, names) -> tuple[str, ...]:
-    """Validate a Druid's Wild Shape known forms (exactly 4 eligible Beasts, no repeats)."""
+    """Validate a Druid's Wild Shape known forms at the level just reached: the full list, no repeats."""
     names = list(names)
-    if len(names) != 4:
-        raise CreationError(f"A level 2 Druid learns 4 Wild Shape forms; you picked {len(names)}.")
-    eligible = wild_shape_forms(srd)
+    want = choices_at("druid", ch.level)["wild_forms"]
+    if len(names) != want:
+        raise CreationError(f"A level {ch.level} Druid knows {want} Wild Shape forms; you picked {len(names)}.")
+    eligible = wild_shape_forms(srd, ch.level)
     picked: list[str] = []
     for name in names:
         try:
@@ -285,8 +304,8 @@ def pick_wild_forms(srd: Srd, ch: Character, names) -> tuple[str, ...]:
         if m.get("type") != "beast":
             raise CreationError(f"{m['name']} isn't a Beast; Wild Shape forms are Beasts.")
         if m["index"] not in eligible:
-            raise CreationError(f"{m['name']} can't be a Wild Shape form yet: forms need Challenge Rating 1/4 or "
-                                "lower and no Fly Speed.")
+            raise CreationError(f"{m['name']} can't be a Wild Shape form yet: forms need Challenge Rating "
+                                f"{_max_form(ch.level)[1]} or lower and no Fly Speed.")
         if m["index"] in picked:
             raise CreationError(f"{m['name']} is picked twice.")
         picked.append(m["index"])
@@ -327,11 +346,17 @@ def short_rest_resources(srd: Srd, ch: Character) -> tuple[dict[str, int], list[
     notes = []
     for key, used in ch.resources_spent.items():
         rule = RESOURCES.get(key)
-        if rule is None or used <= 0 or rule.short_rest == "none":
+        everything = rule is not None and rule.all_from is not None and ch.level >= rule.all_from
+        if rule is None or used <= 0 or (rule.short_rest == "none" and not everything):
             continue
-        back = used if rule.short_rest == "all" else 1
+        back = used if everything or rule.short_rest == "all" else 1
         spent[key] = used - back
         notes.append(f"{rule.name}: {back} {'use' if back == 1 else 'uses'} restored.")
+    points = min(ch.level // 2, spent.get("sorcery-points", 0))
+    if points > 0 and uses_left(srd, ch).get("sorcerous-restoration", 0):
+        spent["sorcery-points"] -= points
+        spent["sorcerous-restoration"] = 1
+        notes.append(f"Sorcerous Restoration: {points} Sorcery Point{'' if points == 1 else 's'} restored.")
     return {k: v for k, v in spent.items() if v}, notes
 
 

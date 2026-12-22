@@ -601,11 +601,11 @@ def main(argv: list[str] | None = None) -> int:
     bot = sub.add_parser("bot", help="Run the Discord bot (needs DISCORD_TOKEN), or --dry-run a scripted session.")
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
     bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
-                                                        "tournament", "death", "abilities"),
+                                                        "tournament", "death", "abilities", "levels"),
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
                           "story memory across two sessions, teaching, the White Void, a fight, or levelling up "
-                          "and the tournament, death for graduates, or class abilities.")
+                          "and the tournament, death for graduates, class abilities, or levels 4 and 5.")
     bot.add_argument("--boards", default=None, metavar="DIR",
                      help="With --dry-run fight: save every board image the fight posts into this folder.")
     bot.add_argument("--live-check", action="store_true",
@@ -651,6 +651,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bot" and args.dry_run and args.scene == "abilities":
         from isekai_dm.cli_abilities import abilities_dry_run
         abilities_dry_run()
+    elif args.command == "bot" and args.dry_run and args.scene == "levels":
+        from isekai_dm.cli_levels import levels_dry_run
+        levels_dry_run()
     elif args.command == "bot" and args.dry_run and args.scene == "death":
         from isekai_dm.cli_bot import death_dry_run
         death_dry_run()

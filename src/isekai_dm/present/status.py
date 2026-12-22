@@ -6,7 +6,8 @@ import textwrap
 from isekai_dm.gifts.model import drawback_text, heat_text, power_text
 from isekai_dm.rules.abilities import ABILITIES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.derived import armor_class, save_bonus
+from isekai_dm.rules.derived import armor_class, save_bonus, speed
+from isekai_dm.rules.feats import feat_names
 from isekai_dm.rules.features import RESOURCES, max_uses, uses_left
 from isekai_dm.rules.gift_uses import character_gift, gift_max_uses, gift_recharge, gift_uses_left
 from isekai_dm.rules.reskins import resolve_weapon
@@ -30,11 +31,14 @@ def status_lines(srd: Srd, ch: Character) -> list[str]:
     saves = ", ".join(f"{a.upper()} {save_bonus(ch, a):+d}" for a in ABILITIES if a in ch.save_proficiencies)
     lines += [
         "",
-        f"HP {ch.current_hp}/{ch.max_hp}   AC {armor_class(srd, ch)}   Speed {ch.speed} ft",
+        f"HP {ch.current_hp}/{ch.max_hp}   AC {armor_class(srd, ch)}   Speed {speed(srd, ch)} ft",
         f"Prof {proficiency_bonus(ch.level):+d}    Saves: {saves}",
     ]
     if ch.weapons:
         lines.append("Weapons: " + ", ".join(resolve_weapon(srd, w).display_name for w in ch.weapons))
+    feats = feat_names(srd, ch)
+    if feats:
+        lines.append(f"Feats: {', '.join(feats)}")
     top = max_uses(srd, ch)
     if top:
         left = uses_left(srd, ch)

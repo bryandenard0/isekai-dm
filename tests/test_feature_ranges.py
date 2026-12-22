@@ -9,6 +9,8 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.teaching import TIPS
 from isekai_dm.rules.features import uses_left
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 GOB = [("goblin-warrior", "goblin-1")]
 UNDEAD = [("skeleton", "skeleton-1")]
 

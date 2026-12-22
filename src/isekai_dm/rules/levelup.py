@@ -1,4 +1,4 @@
-"""Leveling up from 1 to 3: fixed HP, subclass, class choices and prepared spells (SRD 5.2.1)."""
+"""Leveling up from 1 to 5: fixed HP, subclass, ability scores or a feat, class choices and prepared spells (SRD 5.2.1)."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -6,7 +6,8 @@ from dataclasses import replace
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character, _class_skill_choice
 from isekai_dm.rules.errors import CreationError
-from isekai_dm.rules.features import LANDS, apply_choices, choices_at, feature_indexes, pick_wild_forms
+from isekai_dm.rules.feats import level_choice
+from isekai_dm.rules.features import LANDS, add_mastery, apply_choices, choices_at, feature_indexes, pick_wild_forms
 from isekai_dm.rules.invocations import invocation_names
 from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import (
@@ -14,11 +15,12 @@ from isekai_dm.rules.spellcasting import (
     SpellError,
     casting_ability,
     change_prepared,
+    learn_cantrips,
     max_spell_level,
 )
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
-MAX_LEVEL_NOW = 3
+MAX_LEVEL_NOW = 5
 HUNTERS_PREY = ("colossus-slayer", "horde-breaker")
 PREPARES_ON_LEVEL_UP = ("paladin", "ranger")
 
@@ -62,15 +64,25 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
              spellbook_add: list[str] | None = None, bonus_skills=(), savant=(), wild_forms=(),
              land: str | None = None, metamagic=(), replace_metamagic: tuple[str, str] | None = None,
              invocations=(), replace_invocation: tuple[str, str] | None = None, pact_weapon: str | None = None,
-             pact_damage: str | None = None, tome_cantrips=(), tome_rituals=()) -> Character:
+             pact_damage: str | None = None, tome_cantrips=(), tome_rituals=(),
+             increase: dict[str, int] | None = None, feat: str | None = None, feat_skills=(),
+             weapon_mastery: str | None = None) -> Character:
     """The character at the next level. Raises CreationError and leaves `ch` unchanged on any problem."""
     if ch.level >= MAX_LEVEL_NOW:
-        raise CreationError("Levels above 3 arrive with a later update.")
+        raise CreationError("Levels above 5 arrive with a later update.")
     level = ch.level + 1
     grants = choices_at(ch.class_index, level)
     class_name = srd.cls(ch.class_index)["name"]
     gain = hp_gain(srd, ch)
     new = replace(ch, level=level, max_hp=ch.max_hp + gain, current_hp=ch.current_hp + gain)
+    new = level_choice(srd, new, increase, feat, feat_skills)
+
+    if "mastery" in grants:
+        if weapon_mastery is None:
+            raise CreationError(f"At level {level} a {class_name} picks one more weapon mastery.")
+        new = replace(new, weapon_masteries=add_mastery(srd, new, new.weapon_masteries, weapon_mastery))
+    elif weapon_mastery is not None:
+        raise CreationError(f"A level {level} {class_name} doesn't pick a weapon mastery.")
 
     if "subclass" in grants:
         if subclass is None:
@@ -88,8 +100,8 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
 
     if "wild_forms" in grants:
         if not wild_forms:
-            raise CreationError(f"At level {level} a {class_name} learns 4 Wild Shape forms; pass `wild_forms`.")
-        new = replace(new, wild_forms=pick_wild_forms(srd, ch, wild_forms))
+            raise CreationError(f"At level {level} a {class_name} knows {grants['wild_forms']} Wild Shape forms; pass `wild_forms`.")
+        new = replace(new, wild_forms=pick_wild_forms(srd, new, wild_forms))
     elif wild_forms:
         raise CreationError(f"A level {level} {class_name} doesn't learn Wild Shape forms.")
 
@@ -144,6 +156,11 @@ def _lore_skills(srd: Srd, ch: Character, names: list[str]) -> Character:
     return replace(ch, skill_proficiencies=ch.skill_proficiencies | picked)
 
 
+def savant_spells(subclass: str | None, level: int) -> int:
+    """How many free Evocation spells an Evoker adds: two on joining, one with each new level of slots."""
+    return {3: 2, 5: 1}.get(level, 0) if subclass == "evoker" else 0
+
+
 def _wizard_spells(srd: Srd, ch: Character, names: list[str], *, label: str) -> list[str]:
     top = max_spell_level(srd, ch)
     out: list[str] = []
@@ -180,31 +197,33 @@ def _spell_growth(srd: Srd, before: Character, ch: Character, *, prepared, cantr
                                 f"you added {len(spellbook_add or [])}.")
         book = list(ch.spellbook) + _wizard_spells(srd, ch, list(spellbook_add), label="spellbook")
         ch = replace(ch, spellbook=tuple(book))
-        if ch.subclass == "evoker" and ch.level == 3:
-            if len(savant) != 2:
-                raise CreationError("Evocation Savant adds 2 Evocation spells to the spellbook; "
-                                    f"you named {len(savant)}.")
+        free = savant_spells(ch.subclass, ch.level)
+        if free:
+            top = max_spell_level(srd, ch)
+            if len(savant) != free:
+                raise CreationError(f"Evocation Savant adds {free} Evocation spell{'s' if free > 1 else ''} to the "
+                                    f"spellbook; you named {len(savant)}.")
             for name in savant:
                 try:
                     record = srd.spell(name)
                 except SrdLookupError as e:
                     raise CreationError(str(e)) from e
-                if record["school"]["index"] != "evocation" or record["level"] > 2:
-                    raise CreationError(f"Evocation Savant takes Evocation spells of level 1 or 2; "
+                if record["school"]["index"] != "evocation" or record["level"] > top:
+                    raise CreationError(f"Evocation Savant takes Evocation spells of level 1 to {top}; "
                                         f"{record['name']} isn't one.")
             ch = replace(ch, spellbook=ch.spellbook + tuple(_wizard_spells(srd, ch, savant, label="spellbook")))
         elif savant:
-            raise CreationError("Only a level 3 Evoker picks Evocation Savant spells.")
+            raise CreationError("Only an Evoker picks Evocation Savant spells, at levels 3 and 5.")
     elif spellbook_add or savant:
         raise CreationError("Only Wizards keep a spellbook.")
     grows = new_row.get("prepared_spells", 0) > old_row.get("prepared_spells", 0)
     if prepared is None and (grows or ch.class_index in PREPARES_ON_LEVEL_UP):
         raise CreationError(f"At level {ch.level} a {class_name} prepares a new list of spells; "
                             "pass `prepared` with the full list.")
-    if new_row.get("cantrips_known", 0) > old_row.get("cantrips_known", 0):
-        # Cantrips grow at levels 4 and 10, which arrive with a later update (levels above 3 are blocked).
-        raise CreationError(f"At level {ch.level} a {class_name} learns a new cantrip; that comes with a later update.")
-    if cantrips is not None:
+    more = new_row.get("cantrips_known", 0) - old_row.get("cantrips_known", 0)
+    if more > 0:
+        ch = learn_cantrips(srd, ch, list(cantrips or []), more)
+    elif cantrips is not None:
         raise CreationError(f"A level {ch.level} {class_name} doesn't learn a new cantrip.")
     try:
         if prepared is not None:
@@ -236,6 +255,12 @@ def level_up_summary(srd: Srd, before: Character, after: Character) -> list[str]
         lines.append(f"New: {', '.join(class_new)}.")
     if after.subclass and sub_new:
         lines.append(f"New subclass: {srd.subclass(after.subclass)['name']} — {', '.join(sub_new)}.")
+    raised = [f"{a.upper()} {n} → {after.ability_scores[a]}" for a, n in before.ability_scores.items()
+              if after.ability_scores[a] != n]
+    if raised:
+        lines.append(f"Ability scores: {', '.join(raised)}.")
+    if after.feats != before.feats:
+        lines.append(f"Feat: {', '.join(srd.feat(f)['name'] for f in after.feats if f not in before.feats)}.")
     if after.wild_forms != before.wild_forms:
         lines.append(f"Wild Shape forms: {', '.join(srd.monster(f)['name'] for f in after.wild_forms)}.")
     if after.land != before.land and after.land:

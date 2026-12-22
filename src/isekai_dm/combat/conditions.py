@@ -85,10 +85,14 @@ def d20_penalty(c: Combatant) -> int:
 
 
 def effective_speed(c: Combatant, base: int) -> int:
-    if any(x in c.conditions for x in _SPEED_ZERO):
+    if any(x in c.conditions for x in _SPEED_ZERO) or "hypnotized" in c.effects:
         return 0
     slow = 10 if "slowed" in c.effects else 0  # Slow mastery
-    return max(0, base - 5 * c.exhaustion - slow)
+    speed = max(0, base - 5 * c.exhaustion - slow)
+    for halving in ("halved", "slow-spell"):  # Stunning Strike, resisted; the Slow spell
+        if halving in c.effects:
+            speed //= 2
+    return speed
 
 
 def _context(adv: list[str], dis: list[str], **flags) -> RollContext:
@@ -118,6 +122,8 @@ def attack_context(attacker: Combatant, target: Combatant, *, within_5ft: bool, 
         dis.append(f"Disadvantage: {t} is Invisible.")
     if "reckless" in target.effects:
         adv.append(f"Advantage: {t} is attacking recklessly.")
+    if "staggered" in target.effects:
+        adv.append(f"Advantage: {t} is still reeling from a Stunning Strike.")
     if "prone" in target.conditions:
         if within_5ft:
             adv.append(f"Advantage: {t} is Prone and {a} is within 5 feet.")

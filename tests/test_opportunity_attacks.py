@@ -4,6 +4,8 @@ from helpers import board_fight
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.conditions import add_condition
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def lay(party=("A1",), goblins=("B2", "H8"), walls=()):
     return {"size": [8, 8], "terrain": {"wall": list(walls)},

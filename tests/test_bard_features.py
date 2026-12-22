@@ -4,6 +4,8 @@ from helpers import fight
 from isekai_dm.combat import ActionError
 from isekai_dm.rules.features import uses_left
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def mei_then_goro(srd, bard, barbarian3, after):
     enc, mei, gobs = fight(srd, bard, after, allies=[barbarian3])

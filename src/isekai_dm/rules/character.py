@@ -11,7 +11,7 @@ from isekai_dm.srd import Srd, SrdLookupError
 _SKILL_PREFIX = "skill-"
 _SAVE_PREFIX = "saving-throw-"
 _SPELL_LISTS = ("cantrips", "prepared_spells", "spellbook")
-_TUPLES = ("wild_forms", "metamagic", "invocations", "tome_spells")
+_TUPLES = ("wild_forms", "metamagic", "invocations", "tome_spells", "feats")
 _SETS = ("save_proficiencies", "skill_proficiencies", "weapon_proficiencies", "expertise")
 
 
@@ -58,6 +58,7 @@ class Character:
     familiar: str | None = None
     familiar_source: str | None = None  # "wild-companion" | "find-familiar" | "pact-of-the-chain"
     created_slots: dict[int, int] = field(default_factory=dict)  # Font of Magic slots (gone on a Long Rest)
+    feats: tuple[str, ...] = ()  # chosen at level 4; the background's feat isn't listed here
     gift_quest_done: bool = False  # the A or S Gift quest is complete: its drawback is lessened (never removed)
 
     def to_dict(self) -> dict:

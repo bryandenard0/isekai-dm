@@ -7,6 +7,8 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.conditions import attack_context
 from isekai_dm.rules.dice import RollMode
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def test_sap(srd, fighter1):
     enc, mira, gobs = fight(srd, fighter1, [15, 4])             # Katana hits: 4 + 3 = 7

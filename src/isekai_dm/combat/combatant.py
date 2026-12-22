@@ -52,6 +52,11 @@ class Combatant:
         return not self.dead and self.hp > 0 and "unconscious" not in self.conditions
 
     @property
+    def down(self) -> bool:
+        """Out of the fight: dead, at 0 HP, or knocked out (a nonlethal knockout leaves 1 HP)."""
+        return self.dead or self.hp <= 0 or self.knocked_out
+
+    @property
     def bloodied(self) -> bool:
         return self.hp <= self.max_hp // 2
 
@@ -66,7 +71,7 @@ def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: b
         speed=speed(srd, ch) + gift.get("speed", 0),
         ability_scores=dict(ch.ability_scores),
         save_bonuses={a: save_bonus(ch, a) for a in ABILITIES},
-        initiative_bonus=initiative_bonus(ch),
+        initiative_bonus=initiative_bonus(srd, ch),
         exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
         features=feature_indexes(srd, ch), effects=set(gift.get("effects", ())),
         weak_saves=gift.get("weak_saves", frozenset()), weak_save_types=gift.get("weak_save_types", frozenset()),

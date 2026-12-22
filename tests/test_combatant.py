@@ -7,7 +7,7 @@ from isekai_dm.srd import SrdLookupError
 def test_kaito_combatant(srd, kaito):
     c = from_character(srd, kaito, protected=True)
     assert (c.id, c.side, c.kind, c.ac, c.hp, c.max_hp, c.speed, c.save_bonuses["dex"], c.initiative_bonus,
-            c.protected) == ("Kaito", "party", "character", 14, 10, 10, 30, 5, 3, True)
+            c.protected) == ("Kaito", "party", "character", 14, 10, 10, 30, 5, 5, True)
     assert c.conscious and not c.bloodied and c.character is kaito
 
 

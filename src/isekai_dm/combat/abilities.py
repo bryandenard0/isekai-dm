@@ -12,6 +12,7 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack
 from isekai_dm.combat.class_features import mastery_of_index
 from isekai_dm.combat.monk import OPEN_HAND_TECHNIQUES
+from isekai_dm.combat.rogue import CUNNING_STRIKES, NO_POISON
 from isekai_dm.combat.tactics import attack_text
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.parts import TRIGGERS
@@ -199,6 +200,8 @@ _CLASS = (
     Ability("bardic-inspiration", "Bardic Inspiration", B, "Give an ally a die to add to a roll that failed.",
             lambda enc, srd, me, s: enc.inspire(srd, s["target"]), "bard-bardic-inspiration", target="needed",
             uses="bardic-inspiration"),
+    Ability("regain-inspiration", "Regain Inspiration", F, "Turn a spell slot into one use of Bardic Inspiration.",
+            lambda enc, srd, me, s: enc.regain_inspiration(srd, s.get("amount")), "bard-font-of-inspiration", amount=True),
     Ability("divine-spark", "Divine Spark", A, "Heal someone, or harm them with holy light, within 30 feet.",
             _divine_spark, "cleric-channel-divinity", target="needed", options=("heal", "harm", "radiant", "necrotic"),
             uses="channel-divinity"),
@@ -211,6 +214,9 @@ _CLASS = (
             uses="wild-shape"),
     Ability("leave-wild-shape", "Leave Wild Shape", B, "Return to your own shape.",
             lambda enc, srd, me, s: enc.leave_wild_shape(), "druid-wild-shape"),
+    Ability("wild-resurgence", "Wild Resurgence", F, "Trade a spell slot for Wild Shape, or Wild Shape for a level 1 slot.",
+            lambda enc, srd, me, s: enc.wild_resurgence(srd, s["option"], s.get("amount")), "druid-wild-resurgence",
+            options=("wild-shape", "spell-slot"), option_needed=True, amount=True),
     Ability("lands-aid", "Land's Aid", A, "Thorns hurt a foe and those near it, and flowers heal one ally there.",
             _lands_aid, "land-lands-aid", target="needed", uses="wild-shape"),
     Ability("second-wind", "Second Wind", B, "Catch your breath and regain some HP.",
@@ -227,6 +233,8 @@ _CLASS = (
     Ability("step-of-the-wind", "Step of the Wind", B, "Dash. With the option focus (1 point), Disengage as well.",
             lambda enc, srd, me, s: enc.step_of_the_wind(srd, focus=s.get("option") == "focus"), "monk-monks-focus",
             options=("focus",), uses="focus", free_too=True),
+    Ability("stunning-strike", "Stunning Strike", "after a hit", "Once a turn, for 1 Focus Point: your foe may be Stunned.",
+            lambda enc, srd, me, s: enc.stunning_strike(srd), "monk-stunning-strike", ON_HIT, uses="focus"),
     Ability("lay-on-hands", "Lay on Hands", B, "Heal someone you can touch from your pool, or cure poison.",
             _lay_on_hands, "paladin-lay-on-hands", target="needed", options=("cure",), amount=True, uses="lay-on-hands"),
     Ability("divine-smite", "Divine Smite", B, "After a melee hit, add a burst of Radiant damage.", _smite,
@@ -241,6 +249,9 @@ _CLASS = (
             "hunter-hunters-prey", target="needed"),
     Ability("cunning-action", "Cunning Action", B, "Dash, Disengage or Hide without using your action.", _cunning,
             "rogue-cunning-action", options=("dash", "disengage", "hide"), option_needed=True),
+    Ability("cunning-strike", "Cunning Strike", "with an attack",
+            "Give up a Sneak Attack die to trip your foe, or to slip away after.", None, "rogue-cunning-strike",
+            NEXT_ATTACK, options=CUNNING_STRIKES, option_needed=True),
     Ability("steady-aim", "Steady Aim", B, "Don't move this turn, and your next attack has Advantage.",
             lambda enc, srd, me, s: enc.steady_aim(), "rogue-steady-aim"),
     Ability("innate-sorcery", "Innate Sorcery", B, "For 1 minute your spells are harder to resist and hit better.",
@@ -346,9 +357,16 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
 def _match_option(ch: Character, a: Ability, text: str) -> str:
     found = next((o for o in a.options if fold(o) == fold(text)), None)
     if found is None:
+        if a.key == "cunning-strike" and fold(text) == "poison":
+            raise ActionError(NO_POISON)
         raise ActionError(f"{a.name}'s options: {', '.join(a.options)}." if a.options
                           else f"{a.name} has no options.")
     return found
+
+
+# (ability, option) -> the resource it brings back, for a plan that uses it right after
+REFILLS = {("convert-spell-slot", None): "sorcery-points", ("regain-inspiration", None): "bardic-inspiration",
+           ("wild-resurgence", "wild-shape"): "wild-shape"}
 
 
 def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str], before: list[dict]) -> dict:
@@ -381,7 +399,7 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         raise ActionError(f"{a.name} needs a hit: add an attack first.")
     left = ability_uses(srd, ch, a)
     going = a.key == "rage" and me.id in enc.rage_added
-    refilled = any(x.get("name") == "convert-spell-slot" for x in before)
+    refilled = any(REFILLS.get((x.get("name"), x.get("option"))) == a.uses for x in before if x["kind"] == "ability")
     if left == 0 and not (a.free_too and s.get("option") != "focus") and not going and not refilled:
         raise ActionError(f"{ch.name} has no uses of {a.name} left; a rest brings them back.")
     return s
@@ -405,7 +423,7 @@ def check_timing(srd: Srd, ch: Character, steps: list[dict]) -> None:
         raise ActionError(f"That Metamagic costs {points} Sorcery Points; {ch.name} has {left}.")
 
 
-def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict]) -> tuple[dict, list[dict], list[tuple[dict, str]]]:
+def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict], target: str) -> tuple[dict, list[dict], list[tuple[dict, str]]]:
     """What the plan's changes do to this attack: (flags for Encounter.attack, the changes used, [(change, why not)])."""
     flags, used, refused = {}, [], []
     for s in changes:
@@ -417,6 +435,9 @@ def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict]) -> tuple[
                 ranged = enc._attack_shape(srd, me, weapon, None)[0]
                 enc._sacred_weapon_ready(srd, me, weapon, ranged=ranged, reaction=False)
                 flags["sacred_weapon"] = True
+            elif s["name"] == "cunning-strike":
+                enc._cunning_ready(srd, me, s["option"], enc.combatants[target])
+                flags["cunning_strike"] = s["option"]
             else:
                 continue
         except ActionError as e:
@@ -453,6 +474,7 @@ def run_ability(enc, srd: Srd, step: dict) -> list[str]:
         raise ActionError(f"{a.name} changes the next {'attack' if a.timing == NEXT_ATTACK else 'spell'}.")
     if a.timing == ON_HIT:
         landed = {"divine-smite": me.id in enc._melee_hits, "gift": me.id in enc._gift_hits,
+                  "stunning-strike": me.id in enc._gift_hits,
                   "cleave": _last_weapon(enc, srd, me, hit=True) is not None}[a.key]
         if not landed:
             return [f"{me.name}'s {a.name} needed a hit, so nothing was spent."]

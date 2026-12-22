@@ -9,6 +9,8 @@ from isekai_dm.combat.board import Square
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.rules.spellcasting import SpellError, slots_left
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 COLUMN = {"wall": [f"C{r}" for r in range(1, 9)]}
 
 

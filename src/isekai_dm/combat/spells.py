@@ -42,6 +42,7 @@ class SpellResult:
     concentration_ended: str | None  # index of a concentration spell this casting replaced
     notes: tuple[str, ...]
     dc: int | None = None
+    again: bool = False  # a spell already up, called on again with no new slot
 
 
 DISCIPLE_OF_LIFE = "life-disciple-of-life"
@@ -134,6 +135,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 rescue = rescue_roll(rescue_die, rng)
                 rescue_die = None
                 hit = d20.total + bonus + rescue >= ac
+            target.effects.discard("staggered")  # Stunning Strike, resisted: only the next attack roll
             critical = hit and (d20.natural == 20 or ctx.auto_crit)
             report = None
             reasons = ctx.reasons

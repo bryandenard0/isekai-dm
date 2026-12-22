@@ -15,6 +15,7 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import (
     NEXT_ATTACK,
     NEXT_SPELL,
+    ON_HIT,
     change_attack,
     check_ability,
     check_timing,
@@ -26,7 +27,10 @@ from isekai_dm.combat.abilities import (
 )
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
+from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
+from isekai_dm.combat.lasting import HYPNOTIZED
+from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.present.board_text import render_board_text
@@ -36,11 +40,12 @@ from isekai_dm.rules.features import uses_left
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
+from isekai_dm.srd.spell_profiles import spell_profile
 
 FORMAT = 1
 ROUND_SECONDS = 120.0
 EXTEND_SECONDS = 120.0
-XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225}     # house rule: the enemies' total XP per fighter, by the top level
+XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP for each fighter, by their own level
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
@@ -124,7 +129,7 @@ def _cr(value) -> float:
 
 
 def cr_cap(level: int) -> float:
-    return max(0.25, level / 4)
+    return {4: 1, 5: 2}.get(level, max(0.25, level / 4))
 
 
 def _present_fighters(store, server: str, party: dict, now: float, players=None) -> dict[str, str]:
@@ -162,7 +167,7 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     if not fighters:
         raise FightError("No one in the party is here to fight.")
     characters = {p: store.character_of(server, p) for p in fighters}
-    level = min(3, max(ch.level for ch in characters.values()))
+    level = min(max(XP_PER_FIGHTER), max(ch.level for ch in characters.values()))
     from isekai_dm.bot.profiles import load_profile
     graduated = {p: bool(load_profile(store, server, characters[p].name).get("graduated")) for p in fighters}
     if kind == "tutorial" and any(graduated.values()):
@@ -190,10 +195,9 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
         xp += m["xp"] * count
     if not enemies:
         raise FightError("A fight needs at least one enemy.")
-    budget = XP_PER_FIGHTER[level] * len(fighters)
-    if xp > budget:
-        raise FightError(f"Those enemies are worth {xp} XP; {len(fighters)} level-{level} fighter(s) can face "
-                         f"{budget} at most.")
+    budget = sum(XP_PER_FIGHTER[min(ch.level, max(XP_PER_FIGHTER))] for ch in characters.values())
+    if kind in ("tutorial", "adventure") and xp > budget:
+        raise FightError(f"Those enemies are worth {xp} XP; this party can face {budget} at most.")
     light = LIGHT.get(spec.get("light", "bright"))
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
@@ -440,7 +444,9 @@ def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
         return ""
     saved = enc.turns[me.id].disengaged
     enc.turns[me.id].disengaged = False
-    provoked = enc._provocations(srd, me, board.positions[me.id], found[1])
+    shift = "fighter-tactical-shift" in me.features and any(s.get("name") == "second-wind" for s in steps[:move])
+    free = effective_speed(me, me.speed) // 2 if shift else 0
+    provoked = enc._provocations(srd, me, board.positions[me.id], found[1], free)
     enc.turns[me.id].disengaged = saved
     if not provoked:
         return ""
@@ -549,6 +555,22 @@ class RoundResult:
     dying: list[str] = field(default_factory=list)   # graduates at 0 HP and rolling death saves
 
 
+def cast_targets(enc: Encounter, srd: Srd, me: Combatant, s: dict) -> list[str] | None:
+    """Who a planned spell is for: the target named, and for a group heal the most hurt allies in range as well."""
+    named = [s["target"]] if s.get("target") else []
+    p = spell_profile(srd, s["spell"])
+    if p.kind == "heal" and (p.max_targets or 1) > 1:
+        hurt = [c for c in enc.combatants.values()
+                if c.side == me.side and not c.dead and c.hp < c.max_hp and c.id not in named
+                and enc.board.distance_between(me.id, c.id) <= (p.range_ft or 0)
+                and (c.id == me.id or enc._cover(me, c).level != "total")]
+        named += [c.id for c in sorted(hurt, key=lambda c: (c.hp / c.max_hp, c.name))]
+        if not named:
+            raise ActionError("No one in range is hurt.")
+        return named[:p.max_targets]
+    return named or None
+
+
 def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | None = None) -> list[str]:
     """One step through the engine; its refusals propagate with the reason. `changes`: planned abilities that wait for
     the next attack or spell; the ones used here are taken off it."""
@@ -567,7 +589,7 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
                 fight.hurt.add(me.id)
         return lines
     if k == "attack":
-        flags, used, refused = change_attack(enc, srd, me, s["weapon"], changes)
+        flags, used, refused = change_attack(enc, srd, me, s["weapon"], changes, s["target"])
         a = enc.attack(srd, s["target"], s["weapon"], at=s.get("square"), **flags)
         _spent(fight, me, changes, used)
         fight.attacked.add(me.id)
@@ -578,13 +600,13 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
             changes.remove(x)
         return lines + attack_text(enc, a)
     if k == "cast":
-        free = (fold(s["spell"]) == "huntersmark" and not s.get("slot")
-                and uses_left(srd, me.character).get("favored-enemy", 0) > 0)       # Favored Enemy pays first
+        feature, resource = FREE_CASTS.get(srd.spell(s["spell"])["index"], ("", ""))      # Favored Enemy pays first
+        free = (feature in me.features and not s.get("slot") and uses_left(srd, me.character).get(resource, 0) > 0)
         meta = metamagic_of(changes, s)
-        r = enc.cast(srd, s["spell"], targets=[s["target"]] if s.get("target") else None, at=s.get("square"),
+        r = enc.cast(srd, s["spell"], targets=cast_targets(enc, srd, me, s), at=s.get("square"),
                      aim=s.get("aim"), slot_level=s.get("slot"), free=free, metamagic=meta or None)
         _spent(fight, me, changes, [x for x in changes if x["name"] in meta])
-        if free:
+        if free and resource == "favored-enemy":
             _tried(fight, me.id, "move-hunters-mark")          # the same feature: Favored Enemy
         if any(o.damage and o.damage.taken for o in r.outcomes):
             fight.hurt.add(me.id)
@@ -660,9 +682,18 @@ def _note_reactions(fight: Fight) -> None:
 def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
     lines: list[str] = []
     changes: list[dict] = []
-    for s in fight.plans.get(me.id, []):
+    swing: dict | None = None            # the attack whose extra attack the plan leaves to the engine
+    plan = fight.plans.get(me.id, [])
+    for i, s in enumerate(plan):
+        if swing is not None and not (_waits_for_hit(srd, me, s) and _landed(fight, me)):
+            lines += _extra_attacks(fight, srd, me, swing, changes)
+            swing = None
         if not me.conscious:
             break
+        if s["kind"] == "attack":
+            s = _still_standing(fight, srd, me, s, plan[:i])
+            if s is None:
+                continue
         try:
             lines += _step(fight, srd, me, s, changes)
         except (ActionError, BoardError, SpellError, SrdLookupError) as e:
@@ -670,11 +701,83 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         except (ValueError, LookupError):
             log.exception("A step failed in %s's fight: %s", fight.party, s)
             lines.append(_refusal(fight, me, s, "something went wrong."))
+        else:
+            if s["kind"] == "attack" and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
+                swing = s
+        lines += _opportunities(fight, srd)
+    return lines + (_extra_attacks(fight, srd, me, swing, changes) if swing is not None else [])
+
+
+def _opportunities(fight: Fight, srd: Srd) -> list[str]:
+    try:
+        return auto_opportunities(fight.enc, srd)
+    except (ValueError, LookupError):
+        log.exception("An opportunity attack failed in %s's fight", fight.party)
+        return []
+
+
+# --- Extra Attack: a plan with one attack still makes both ------------------------------------------------------
+def _attacks_ahead(steps: list[dict]) -> int:
+    """Attacks the plan still makes with the action already taken (Action Surge starts a new one)."""
+    n = 0
+    for s in steps:
+        if s.get("name") == "action-surge":
+            break
+        n += s["kind"] == "attack"
+    return n
+
+
+def _waits_for_hit(srd: Srd, me: Combatant, s: dict) -> bool:
+    return s["kind"] == "ability" and find_ability(srd, me.character, s["name"]).timing == ON_HIT
+
+
+def _landed(fight: Fight, me: Combatant) -> bool:
+    """The latest attack hit, and its target is still up."""
+    last = fight.enc._turn_attacks.get(me.id, [])[-1:]
+    return bool(last) and last[0][2] and not fight.enc.combatants[last[0][0]].down
+
+
+def next_target(enc, srd: Srd, me: Combatant, weapon: str, last: str) -> str | None:
+    """Whom an extra attack goes to: the same target while it's up, else the nearest foe the weapon can reach from
+    here (then the most hurt), leaving alone those a blow would wake or free. None: no one."""
+    def reachable(c: Combatant) -> bool:
+        if c.side == me.side or c.down or enc._hidden_from(me, c):
+            return False
+        if c.id != last and (not c.conscious or HYPNOTIZED in c.effects or c.id in enc.turned):
+            return False
         try:
-            lines += auto_opportunities(fight.enc, srd)
-        except (ValueError, LookupError):
-            log.exception("An opportunity attack failed in %s's fight", fight.party)
+            enc._geometry(srd, me, c, weapon, None)
+        except (ActionError, BoardError):
+            return False
+        return True
+    foes = [c for c in enc.combatants.values() if reachable(c)]
+    if not foes:
+        return None
+    return min(foes, key=lambda c: (c.id != last, enc.board.distance_between(me.id, c.id), c.hp, c.name)).id
+
+
+def _extra_attacks(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict]) -> list[str]:
+    lines: list[str] = []
+    while me.conscious and fight.enc.turns[me.id].extra_attacks > 0:
+        target = next_target(fight.enc, srd, me, s["weapon"], s["target"])
+        if target is None:
+            break
+        try:
+            lines += _step(fight, srd, me, {"kind": "attack", "target": target, "weapon": s["weapon"]}, changes)
+        except (ValueError, LookupError):               # nothing the player asked for: no refusal to show
+            break
+        lines += _opportunities(fight, srd)
     return lines
+
+
+def _still_standing(fight: Fight, srd: Srd, me: Combatant, s: dict, before: list[dict]) -> dict | None:
+    """A planned second attack on a foe this turn's first attack felled goes to the next one, or is let go."""
+    enc = fight.enc
+    if (enc.turns[me.id].extra_attacks < 1 or not enc.combatants[s["target"]].down
+            or not any(x["kind"] == "attack" and x["target"] == s["target"] for x in before)):
+        return s
+    target = next_target(enc, srd, me, s["weapon"], s["target"])
+    return None if target is None else {"kind": "attack", "target": target, "weapon": s["weapon"]}
 
 
 def _refusal(fight: Fight, me: Combatant, s: dict, why: str) -> str:

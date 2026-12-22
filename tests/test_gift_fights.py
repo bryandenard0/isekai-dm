@@ -13,6 +13,8 @@ from isekai_dm.gifts.parts import THEMES, TRIGGERS
 from isekai_dm.rules.dice import FixedRng, RollMode
 from isekai_dm.rules.gift_uses import gift_uses_left
 
+pytestmark = pytest.mark.usefixtures("no_feats")
+
 
 def _gift(test=lambda g: True, **parts):
     return next(g for g in load_library().gifts if all(getattr(g, k) == v for k, v in parts.items()) and test(g))

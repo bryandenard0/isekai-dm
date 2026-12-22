@@ -42,10 +42,11 @@ FIGHT_TOOL = {
 MILESTONE_TOOL = {
     "name": "milestone",
     "description": (
-        "Mark a story milestone: every member of the party goes up one level (absent members too). Call it when the "
+        "Mark a story milestone: every member of the party goes up one level (absent members too), except those at "
+        "their highest: level 3 in the tutorial, level 5 for a graduate. Call it when the "
         "story has truly earned it: level 2 after the party's first real victory once the story moves on, level 3 "
-        "when the tutorial arc is ready for the tournament. At most once a session, never during a fight, and not "
-        "past level 3. The bot sends each player a Status Update; you narrate the story beat that marks the moment."),
+        "when the tutorial arc is ready for the tournament, levels 4 and 5 at the end of a chapter. At most once a "
+        "session and never during a fight. The bot sends each player a Status Update; you narrate the story beat that marks the moment."),
     "strict": True,
     "input_schema": {
         "type": "object",
@@ -54,6 +55,26 @@ MILESTONE_TOOL = {
         "additionalProperties": False,
     },
 }
+
+
+REST_TOOL = {
+    "name": "rest",
+    "description": (
+        "Let the whole party rest, when the story gives them a safe place and the time. short: about an hour, to "
+        "catch their breath and patch wounds. long: a night's sleep, everything restored. At most two short rests and "
+        "one long rest a session, never during a fight. The engine works out and posts what each character regains; "
+        "you narrate the quiet moment."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"kind": {"type": "string", "enum": ["short", "long"]},
+                       "reason": {"type": "string", "description": "Where and why they rest, in one sentence."}},
+        "required": ["kind", "reason"],
+        "additionalProperties": False,
+    },
+}
+RESTED = ("The party has rested; what each regained is posted. Narrate the quiet moment in a sentence or two, without "
+          "numbers.")
 
 
 TOURNAMENT_TOOL = {
@@ -75,9 +96,11 @@ TOURNAMENT_OPENED = ("The tournament is open; the bot posts the format vote or t
                      "Describe the party's arrival in a sentence or two and stop.")
 
 
-def milestone_result(levelled: list[tuple[str, int]]) -> str:
+def milestone_result(levelled: list[tuple[str, int]], awakened: list[tuple[str, str]] = ()) -> str:
     who = ", ".join(f"{name} reached level {level}" for name, level in levelled)
-    return (f"{who}. Each player has their Status Update. Narrate the story beat that marks it in a sentence or two: "
+    gifts = "".join(f" {name}'s Gift, {what}, awakens and grows stronger: show it in the story."
+                    for name, what in awakened)
+    return (f"{who}.{gifts} Each player has their Status Update. Narrate the story beat that marks it in a sentence or two: "
             "a moment that shows them growing. Don't list the new rules; the Status Update does.")
 
 
@@ -111,7 +134,8 @@ attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Med
 ability (ability: a name from the character's abilities below, never any other; target: who it is for, if it needs
 someone; option: one of its options, or null; amount: points or a slot level if they name one, else null).
 An ability marked "with an attack" or "with a spell" goes right before that step; one used "after a hit" goes right
-after the attack.
+after the attack. One attack is enough even for someone who can attack twice: the engine makes the second attack.
+Write two only when the player names two targets.
 Squares are a column letter and a row number, like E5. At most 6 steps. If the message isn't an action in the fight,
 return no steps."""
 

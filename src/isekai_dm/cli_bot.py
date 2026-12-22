@@ -756,7 +756,10 @@ class FightClient:
         return self.dm.pop(0)
 
 
-def fight_dry_run(seed: int = DM_SEED, boards: str | None = None) -> None:
+FIGHT_SEED = 96
+
+
+def fight_dry_run(seed: int = FIGHT_SEED, boards: str | None = None) -> None:
     """A fight: the DM sets the board, the players plan in words and commands, and the engine plays it out.
     `boards`: a folder to save every board image the fight posts."""
     from isekai_dm.bot.fights import load_fight
@@ -830,16 +833,16 @@ def fight_dry_run(seed: int = DM_SEED, boards: str | None = None) -> None:
     print("=== An evening in the shrine ===")
     for player, name in who.items():
         core.command(SERVER, player, "pregen", name=name)
-    ch = core.store.character_of(SERVER, "u2")
-    from dataclasses import replace
-    core.store.save_character(SERVER, "u2", replace(ch, current_hp=4))
-    print("(Kaito and Mira have taken ready-made characters. Mira is still bruised from the road: 4 HP.)")
+    print("(Kaito and Mira have taken ready-made characters.)")
     core.command(SERVER, "u1", "party_create", name="Lanterns")
     core.thread_created(SERVER, "Lanterns", THREAD)
     core.command(SERVER, "u1", "party_invite", invitee="u2")
     core.command(SERVER, "u2", "party_join", name="Lanterns")
     core.command(SERVER, "u2", "here")
     cmd("u1", "session_start", "session start")
+    from dataclasses import replace
+    core.store.save_character(SERVER, "u2", replace(core.store.character_of(SERVER, "u2"), current_hp=4))
+    print("(A loose step on the shrine stairs: Mira is down to 4 HP.)")
     wait(1)
     say("u1", "I step past the altar to see what's moving.")
     wait()

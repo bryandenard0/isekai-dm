@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -68,7 +69,7 @@ def test_a_fight_that_wont_load_ends_with_a_note():
     ({"enemies": [{"monster": "Beholder", "count": 1, "squares": ["F3"]}]}, "No monster named 'Beholder'"),
     ({"enemies": [{"monster": "Goblin Warrior", "count": 2, "squares": ["F3"]}]}, "2 Goblin Warrior need 2 squares"),
     ({"enemies": [{"monster": "Goblin Warrior", "count": 4, "squares": ["F1", "F2", "F3", "F4"]}]},
-     "worth 200 XP; 2 level-1 fighter(s) can face 150 at most"),
+     "worth 200 XP; this party can face 150 at most"),
     ({"enemies": [{"monster": "Bugbear Warrior", "count": 1, "squares": ["F3"]}]}, "too strong for level 1"),
     ({"size": [20, 8]}, "8 to 12 squares"),
     ({"party_start": ["A4"]}, "party_start has too few squares"),
@@ -201,3 +202,37 @@ def test_do_help_on_a_downed_ally_stabilizes_and_on_a_foe_still_helps():
     enc.board.positions["goblin-warrior-1"] = enc.board.square("C4")
     lines = _step(f, SRD, enc.combatants["Mira"], {"kind": "help", "target": "goblin-warrior-1"})
     assert lines == ["🤝 Mira helps against Goblin Warrior 1."]
+
+
+@pytest.mark.parametrize(("level", "budget", "cr"), [(3, 225, 0.75), (4, 375, 1), (5, 750, 2)])
+def test_budgets_and_challenge_ratings_by_level(level, budget, cr):
+    from isekai_dm.bot.fights import XP_PER_FIGHTER, cr_cap
+    assert (XP_PER_FIGHTER[level], cr_cap(level)) == (budget, cr)
+
+
+def test_a_level_5_party_faces_more():
+    store = party()
+    for p in ("u1", "u2"):
+        store.save_character("g", p, replace(store.character_of("g", p), level=5))
+    ogre = {**SPEC, "enemies": [{"monster": "Ogre", "count": 3, "squares": ["F3", "F6", "H4"]}]}
+    assert len(fight(store, ogre)[1].enc.combatants) == 5              # 1350 XP of 1500, CR 2
+    store.delete_fight("g", "Lanterns")
+    with pytest.raises(FightError, match="this party can face 1500 at most"):
+        fight(store, {**ogre, "enemies": [{"monster": "Ogre", "count": 4, "squares": ["F3", "F6", "H4", "H2"]}]})
+
+
+def test_a_mixed_party_adds_up_each_ones_budget():
+    store = party()
+    store.save_character("g", "u1", replace(store.character_of("g", "u1"), level=5))       # 750 + 75
+    ogres = {**SPEC, "enemies": [{"monster": "Ogre", "count": 2, "squares": ["F3", "F6"]}]}
+    with pytest.raises(FightError, match="900 XP; this party can face 825 at most"):
+        fight(store, ogres)
+    one = {**SPEC, "enemies": [{"monster": "Ogre", "count": 1, "squares": ["F3"]}]}
+    assert len(fight(store, one)[1].enc.combatants) == 3
+
+
+def test_a_tournament_match_has_no_budget():
+    """The bracket, not the DM, picks who fights: a newcomer on the team can't stop the match."""
+    store = party()
+    ogres = {**SPEC, "enemies": [{"monster": "Ogre", "count": 2, "squares": ["F3", "F6"]}]}
+    assert start_fight(SRD, store, "g", "Lanterns", ogres, random.Random(5), 1.0, kind="tournament")
