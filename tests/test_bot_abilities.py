@@ -507,3 +507,10 @@ def test_the_advice_works_in_discord(ren2, lin3):
     core, _, _ = core_with(lin3)
     assert "/ability name:Deflect Attacks option:off" in core.command(
         "g", "u1", "ability", name="deflect attacks")[0].text
+
+
+def test_a_weapon_planned_for_a_shape_that_stayed_says_why(hana2):
+    _, f, _ = fight_with(replace(hana2, weapons=("quarterstaff",)))
+    play(f, ability("wild-shape", option="Wolf"))
+    f.plans["Hana"] = [attack(target="goblin-warrior-1", weapon="quarterstaff")]     # leaving the shape was refused
+    assert "Its attacks: Bite" in "\n".join(resolve_round(f, SRD).lines)

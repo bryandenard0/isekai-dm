@@ -665,7 +665,7 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
             break
         try:
             lines += _step(fight, srd, me, s, changes)
-        except (ActionError, BoardError, SpellError) as e:
+        except (ActionError, BoardError, SpellError, SrdLookupError) as e:
             lines.append(_refusal(fight, me, s, str(e)))
         except (ValueError, LookupError):
             log.exception("A step failed in %s's fight: %s", fight.party, s)
