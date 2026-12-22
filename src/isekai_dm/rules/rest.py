@@ -50,6 +50,8 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng, *, keep_below: int 
         del resources[GIFT_KEY]
         notes += (f"🌀 {character_gift(ch).name}: uses restored.",)
     new = replace(ch, current_hp=hp, hit_dice_spent=spent, slots_expended=slots, resources_spent=resources)
+    if ch.class_index == "pugilist":        # Brace Up lasts 10 minutes, Bloodied But Unbowed until a Short Rest
+        new = replace(new, temp_hp=0)
     return RestResult(new, hp - ch.current_hp, tuple(rolls), notes)
 
 

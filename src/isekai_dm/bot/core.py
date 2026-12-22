@@ -150,6 +150,7 @@ from isekai_dm.bot.void import set_thread as set_void_thread
 from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_tour
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import abilities_for, find_ability, fold
+from isekai_dm.combat.combatant import sync_to_character
 from isekai_dm.combat.reactions import find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
@@ -167,6 +168,8 @@ SRD_ATTRIBUTION = (
 CREDITS = f"""📜 Credits
 {SRD_ATTRIBUTION}
 Rules data in machine-readable form comes from 5e-bits/5e-database (MIT License).
+The Pugilist's game mechanics are from The Pugilist Class, published by Sterling Vermin Adventuring Co. under the Open Game License version 1.0a. Copyright 2014 Sterling Vermin Adventuring Co. All Rights Reserved. The licence is in the project's repository, in src/isekai_dm/homebrew.
+The Iaijutsu Practitioner is our own version of a class by StevTheRenegade, inspired by the Iaijutsu Swordsman by D&D Wiki user Quel.
 Item icons from game-icons.net, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
 🌀 Gifts are this world's house rules, not standard D&D."""
 
@@ -248,6 +251,13 @@ def _replies(text: str, **kw) -> list[Reply]:
     return [Reply(part, **kw) for part in split_message(text, code=kw.get("code", False))]
 
 
+def do_step(action: str, target: str | None) -> dict:
+    """A plan step for one of /do's choices."""
+    if action == "knock down":
+        return {"kind": "shove", "target": target, "option": "prone"}
+    return {"kind": "release" if action == "let go" else action, "target": target}
+
+
 class BotCore:
     def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
                  rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None,
@@ -322,7 +332,17 @@ class BotCore:
                         *_replies(render_status(self.srd, fallen, fallen=True), ephemeral=True, code=True)]
             raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
                            "with /character pregen.")
-        return _replies(render_status(self.srd, ch), ephemeral=True, code=True)
+        fighter = self._in_the_fight(server, player)
+        ch = sync_to_character(fighter) if fighter else ch
+        return _replies(render_status(self.srd, ch, fallen=ch.dead, fighter=fighter), ephemeral=True, code=True)
+
+    def _in_the_fight(self, server: str, player: str):
+        """The player's combatant in the fight they are in, or None."""
+        party = party_of(self.store, server, player)
+        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
+        if fight is None or player not in fight.fighters:
+            return None
+        return fight.enc.combatants[fight.fighters[player]]
 
     def _last_fallen(self, server: str, player: str):
         """The player's most recent character to die (not retire), if any."""
@@ -1213,7 +1233,7 @@ class BotCore:
         return [n for n in names if fold(typed) in fold(n)][:25]
 
     def _cmd_do(self, server, player, action: str, target: str | None = None):
-        return self._add_step(server, player, {"kind": action, "target": target})
+        return self._add_step(server, player, do_step(action, target))
 
     def _cmd_bracket(self, server, player):
         """The party's tournament bracket, privately."""

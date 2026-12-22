@@ -67,14 +67,16 @@ class MovementFeatures:
             raise ActionError(f"{goal} is taken by {self.combatants[occupant].name}.")
         if effective_speed(mover, mover.speed) == 0 or "incapacitated" in mover.conditions:
             raise ActionError(f"{mover.name} can't move right now (speed 0).")
-        found = shortest_path(board, board.positions[mover.id], goal, blocked=self._enemy_squares(mover))
+        found = shortest_path(board, board.positions[mover.id], goal, blocked=self._enemy_squares(mover),
+                              extra=self._drag_cost(mover))
         if found is None:
             raise ActionError(f"There's no path to {goal}.")
         cost, path = found
         turn = self.turns[mover.id]
         left = turn.movement + turn.free_move
         if cost > left:
-            raise ActionError(f"{goal} is {cost} ft away by the shortest path; {mover.name} has {left} ft of "
+            tow = f" with {self.combatants[mover.grappling].name} in tow" if mover.grappling else ""
+            raise ActionError(f"{goal} is {cost} ft away by the shortest path{tow}; {mover.name} has {left} ft of "
                               "movement left.")
         return cost, path, goal
 
@@ -100,15 +102,15 @@ class MovementFeatures:
             return []
         out: list[tuple[int, str]] = []
         seen: set[str] = set()
-        prev, walked = start, 0
+        prev, walked, tow = start, 0, self._drag_cost(mover)
         for i, sq in enumerate(path):
-            walked += step_cost(self.board, sq)
+            walked += step_cost(self.board, sq) + tow
             if walked <= free:
                 prev = sq
                 continue
             for cid, at in self.board.positions.items():
                 e = self.combatants[cid]
-                if (cid in seen or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
+                if (cid in seen or cid == mover.grappling or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
                         or "addled" in e.effects or not _has_melee(srd, e)
                         or not self.turns[cid].reaction or not can_see(self, srd, cid, mover.id)):
                     continue  # (an Opportunity Attack needs a creature you can see leaving your reach)
@@ -137,6 +139,7 @@ class MovementFeatures:
                               notes=(f"⚠️ Moving to {goal} leaves {warn}. Move anyway, or Disengage first?",))
         turn.moved = True
         attacks, offers, walked = [], [], []
+        spent, towed = 0, mover.grappling
         spotted: list[str] = []
         at_step = {i: [cid for j, cid in provoked if j == i] for i, _ in provoked}
         for i, sq in enumerate(path):
@@ -150,22 +153,27 @@ class MovementFeatures:
                     self.offer_squares[cid] = self.board.positions[mover.id]  # the square being left
             if mover.hp == 0 or mover.dead:
                 break
-            step = step_cost(self.board, sq)
+            step = step_cost(self.board, sq) + self._drag_cost(mover)
             free = min(step, turn.free_move)
             if step - free > turn.movement and not self._sharing(mover):
                 break  # something slowed it on the way
             among = self._among_spirits()
             walked.append(sq)
+            spent += step
             turn.free_move -= free
             turn.movement = max(0, turn.movement - (step - free))
+            left = self.board.positions[mover.id]
             self.board.positions[mover.id] = sq
+            self._trail(mover, left)
             if self.hide_totals and sq != path[-1]:  # crossing open ground gives a hider away on the spot
                 spotted += self._reveal_hidden(srd)
             spotted += self._spirit_entries(among)
         turn.free_move = 0  # it was one move, right away
-        spent = sum(step_cost(self.board, sq) for sq in walked)
+        loose = self._settle_drag(mover)
         where = self.board.positions[mover.id]
-        notes = [f"🏃 {mover.name} moves to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
+        tow = f", dragging {self.combatants[towed].name} along," if towed and mover.grappling == towed else ""
+        notes = [f"🏃 {mover.name} moves{tow} to {where} ({spent} ft, {turn.movement} ft left)."] if walked else []
+        notes += loose
         if any(self.board.terrain_at(sq) in DIFFICULT for sq in walked):
             notes.append("Difficult terrain costs double.")
         notes += spotted + self._reveal_hidden(srd)
@@ -383,7 +391,7 @@ class GeometryFeatures:
         from isekai_dm.srd import load_srd
 
         return " ".join([f"{target.name} is pushed to {at}.", *self._reveal_hidden(load_srd()),
-                         *self._spirit_entries(among)])
+                         *self._spirit_entries(among), *self._grapple_lapses()])
 
 
 def _has_melee(srd: Srd, c) -> bool:

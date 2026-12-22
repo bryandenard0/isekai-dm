@@ -12,11 +12,13 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack
 from isekai_dm.combat.class_features import mastery_of_index
 from isekai_dm.combat.monk import OPEN_HAND_TECHNIQUES
+from isekai_dm.combat.pugilist import BLESSINGS
 from isekai_dm.combat.rogue import CUNNING_STRIKES, NO_POISON
 from isekai_dm.combat.tactics import attack_text
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.parts import TRIGGERS
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.feats import has_feat
 from isekai_dm.rules.features import feature_indexes, uses_left
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.invocations import has_invocation
@@ -42,8 +44,9 @@ class Ability:
     options: tuple[str, ...] = ()
     option_needed: bool = False
     amount: bool = False                     # takes a number
+    square: bool = False                     # its option is a board square; a target means the square past them
     uses: str | None = None                  # the resource it draws on
-    free_too: bool = False                   # it also works with nothing left to spend
+    free_with: tuple[str | None, ...] = ()   # the options (None: no option) that work with nothing left to spend
 
 
 def fold(text: str) -> str:
@@ -121,7 +124,7 @@ def _flurry(enc, srd, me, s):
 
 def _lay_on_hands(enc, srd, me, s):
     t = enc.combatants[s["target"]]
-    pool = uses_left(srd, me.character).get("lay-on-hands", 0)
+    pool = uses_left(srd, me.character).get(s["name"], 0)
     missing = t.max_hp - t.hp
     cure = s.get("option") == "cure" or (not missing and not s.get("amount") and "poisoned" in t.conditions)
     amount = s.get("amount") or (0 if cure else max(1, min(pool, missing)))
@@ -150,6 +153,10 @@ def _cunning(enc, srd, me, s):
         return f"💨 {me.name} dashes as a Bonus Action."
     enc.disengage(bonus=True)
     return f"🦶 {me.name} disengages as a Bonus Action."
+
+
+def _passing_cut(enc, srd, me, s):
+    return enc.passing_cut(srd, s.get("option") or enc.past(s["target"]))
 
 
 def _convert(enc, srd, me, s):
@@ -191,6 +198,7 @@ def _horde_breaker(enc, srd, me, s):
 
 # --- the registry ---------------------------------------------------------------------------------------
 B, A, F = "bonus action", "action", "no action"
+GRABS = ("grapple", "push", "prone")
 _CLASS = (
     Ability("rage", "Rage", B, "Hit harder with Strength and take half damage from weapons. Again: keep it going.", _rage,
             "barbarian-rage", uses="rage"),
@@ -229,10 +237,10 @@ _CLASS = (
             "monk-monks-focus", target="strike", uses="focus"),
     Ability("patient-defense", "Patient Defense", B, "Disengage. With the option focus (1 point), Dodge as well.",
             lambda enc, srd, me, s: enc.patient_defense(srd, focus=s.get("option") == "focus"), "monk-monks-focus",
-            options=("focus",), uses="focus", free_too=True),
+            options=("focus",), uses="focus", free_with=(None,)),
     Ability("step-of-the-wind", "Step of the Wind", B, "Dash. With the option focus (1 point), Disengage as well.",
             lambda enc, srd, me, s: enc.step_of_the_wind(srd, focus=s.get("option") == "focus"), "monk-monks-focus",
-            options=("focus",), uses="focus", free_too=True),
+            options=("focus",), uses="focus", free_with=(None,)),
     Ability("stunning-strike", "Stunning Strike", "after a hit", "Once a turn, for 1 Focus Point: your foe may be Stunned.",
             lambda enc, srd, me, s: enc.stunning_strike(srd), "monk-stunning-strike", ON_HIT, uses="focus"),
     Ability("lay-on-hands", "Lay on Hands", B, "Heal someone you can touch from your pool, or cure poison.",
@@ -254,6 +262,42 @@ _CLASS = (
             NEXT_ATTACK, options=CUNNING_STRIKES, option_needed=True),
     Ability("steady-aim", "Steady Aim", B, "Don't move this turn, and your next attack has Advantage.",
             lambda enc, srd, me, s: enc.steady_aim(), "rogue-steady-aim"),
+    Ability("bonus-punch", "Bonus Punch", B, "One extra punch, after fists, a simple melee weapon or anything you grabbed.",
+            lambda enc, srd, me, s: enc.bonus_punch(srd, s["target"], s.get("option")), "pugilist-fisticuffs",
+            target="strike"),
+    Ability("brace-up", "Brace Up", B, "1 Moxie Point: toughen up and gain temporary HP.",
+            lambda enc, srd, me, s: enc.brace_up(srd), "pugilist-moxie", uses="moxie"),
+    Ability("one-two-punch", "One-Two Punch", B, "1 Moxie Point: two extra punches.",
+            lambda enc, srd, me, s: enc.one_two_punch(srd, [s["target"]], s.get("option")), "pugilist-moxie",
+            target="strike", uses="moxie"),
+    Ability("stick-and-move", "Stick and Move", B, "1 Moxie Point: one extra punch, and Dash or Disengage.",
+            lambda enc, srd, me, s: enc.stick_and_move(srd, s["target"], s["option"]), "pugilist-moxie", target="strike",
+            options=("dash", "disengage"), option_needed=True, uses="moxie"),
+    Ability("heavy-hitter", "Heavy Hitter", "with an attack", "If your punch lands, also grab your foe, push it or knock "
+            "it prone.", None, "pugilist-heavy-hitter", NEXT_ATTACK, options=GRABS, option_needed=True),
+    Ability("dig-deep", "Dig Deep", B, "Take half damage from weapons. Option exhaustion: again, for a level of it.",
+            lambda enc, srd, me, s: enc.dig_deep(srd, tired=s.get("option") == "exhaustion"), "pugilist-dig-deep",
+            options=("exhaustion",), uses="dig-deep", free_with=("exhaustion",)),
+    Ability("haymaker", "Haymaker", "with an attack", "Bet 1 Moxie Point: a hit does full damage and gives it back.",
+            None, "pugilist-haymaker", NEXT_ATTACK, uses="moxie"),
+    Ability("street-blessing", "Street Blessing", B, "For a minute: burning fists, or grace (better saves).",
+            lambda enc, srd, me, s: enc.street_blessing(srd, s["option"]), "street-saint-street-blessing",
+            options=BLESSINGS, option_needed=True, uses="street-blessing"),
+    Ability("healing-hands", "Healing Hands", B, "Heal someone you can touch from your pool, or cure poison.",
+            _lay_on_hands, "street-saint-healing-hands", target="needed", options=("cure",), amount=True,
+            uses="healing-hands"),
+    Ability("fighting-words", "Fighting Words", B, "Insult a foe within 60 feet: it may be hurt, and fixated on you.",
+            lambda enc, srd, me, s: enc.fighting_words(srd, s["target"]), "piss-and-vinegar-fighting-words",
+            target="needed"),
+    Ability("sheathe", "Sheathe", B, "Put the blade back in its scabbard, so your next attack is a draw again.",
+            lambda enc, srd, me, s: enc.sheathe(srd), "iaijutsu-draw"),
+    Ability("concentrated-blow", "Concentrated Blow", "the whole turn",
+            "Sheathe and focus. Your next draw has Advantage and double damage.",
+            lambda enc, srd, me, s: enc.concentrated_blow(srd), "school-of-patience-concentrated-blow"),
+    Ability("passing-cut", "Passing Cut", F, "After a draw, dash 10 feet in a line and cut each other foe you pass.",
+            _passing_cut, "school-of-persistence-passing-cut", square=True),
+    Ability("quiet-steps", "Quiet Steps", B, "Hide without using your action.",
+            lambda enc, srd, me, s: hide_lines(enc, me, enc.hide(srd, bonus=True)), "school-of-silence-quiet-steps"),
     Ability("innate-sorcery", "Innate Sorcery", B, "For 1 minute your spells are harder to resist and hit better.",
             lambda enc, srd, me, s: enc.innate_sorcery(srd), "sorcerer-innate-sorcery", uses="innate-sorcery"),
     Ability("create-spell-slot", "Create Spell Slot", B, "Turn Sorcery Points into a spell slot (level 1: 2 points).",
@@ -279,7 +323,8 @@ _INVOKED = {"armor-of-shadows": ("Armor of Shadows", "Wrap yourself in shadow: A
 
 
 ABILITY_NAMES = {a.key: a.name for a in _CLASS} | {k: m.name for k, m in METAMAGIC.items()} | {
-    k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave"}
+    k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave",
+    "punch-and-grab": "Punch and Grab"}
 
 
 def _gift_ability(ch: Character) -> Ability | None:
@@ -303,6 +348,10 @@ def abilities_for(srd: Srd, ch: Character) -> list[Ability]:
             continue
         if a.key == "flurry-of-blows" and "open-hand-technique" in has:
             a = replace(a, options=OPEN_HAND_TECHNIQUES)
+        if a.key in ("bonus-punch", "one-two-punch") and "pugilist-heavy-hitter" in has:
+            a = replace(a, options=GRABS)
+        if a.key == "heavy-hitter" and "squared-circle-bone-bender" in has:
+            a = replace(a, options=(*GRABS, "grapple-prone"))
         if a.key == "wild-shape":
             a = replace(a, options=tuple(srd.monster(f)["name"] for f in ch.wild_forms))
         out.append(a)
@@ -314,6 +363,9 @@ def abilities_for(srd: Srd, ch: Character) -> list[Ability]:
             for k, (name, line) in _INVOKED.items() if has_invocation(ch, k)]
     mine = _gift_ability(ch)
     out += [mine] if mine else []
+    if has_feat(srd, ch, "grappler") and "pugilist-heavy-hitter" not in has:
+        out.append(Ability("punch-and-grab", "Punch and Grab", "with an attack",
+                           "Once a turn, an Unarmed Strike that hits can also Grapple.", None, None, NEXT_ATTACK))
     light = _light(srd, ch)
     if len({_index(srd, w) for w in light}) > 1:
         out.append(Ability("off-hand-attack", "Off-hand Attack", B, "After attacking with a Light weapon, strike with "
@@ -386,7 +438,13 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         s["target"] = last
     elif a.target == "needed":
         raise ActionError(WHO)
-    if raw.get("option"):
+    if a.square:
+        where = raw.get("option") or raw.get("square")
+        if not where and "target" not in s:
+            raise ActionError(f"Where to? {a.name} needs a square, or the foe to dash past.")
+        if where:
+            s["option"] = str(where).upper()
+    elif raw.get("option"):
         s["option"] = _match_option(ch, a, raw["option"])
     elif a.option_needed:
         raise ActionError(f"Which one? {a.name}'s options: {', '.join(a.options)}.")
@@ -397,11 +455,16 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         s["amount"] = n
     if a.timing == ON_HIT and not any(x["kind"] == "attack" for x in before):
         raise ActionError(f"{a.name} needs a hit: add an attack first.")
+    if a.key == "passing-cut" and not any(x["kind"] == "attack" for x in before):
+        raise ActionError(f"{a.name} follows a draw: add the attack first.")
     left = ability_uses(srd, ch, a)
     going = a.key == "rage" and me.id in enc.rage_added
     refilled = any(REFILLS.get((x.get("name"), x.get("option"))) == a.uses for x in before if x["kind"] == "ability")
-    if left == 0 and not (a.free_too and s.get("option") != "focus") and not going and not refilled:
-        raise ActionError(f"{ch.name} has no uses of {a.name} left; a rest brings them back.")
+    if left == 0 and s.get("option") not in a.free_with and not going and not refilled:
+        more = " Or add the option exhaustion." if a.key == "dig-deep" else ""
+        if a.uses == "moxie":
+            raise ActionError(f"{ch.name} has no Moxie left for {a.name}; a rest brings it back.")
+        raise ActionError(f"{ch.name} has no uses of {a.name} left; a rest brings them back.{more}")
     return s
 
 
@@ -438,6 +501,16 @@ def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict], target: s
             elif s["name"] == "cunning-strike":
                 enc._cunning_ready(srd, me, s["option"], enc.combatants[target])
                 flags["cunning_strike"] = s["option"]
+            elif s["name"] == "punch-and-grab":
+                enc._then_ready(srd, me, enc.combatants[target], weapon, ("grapple",), reaction=False)
+                flags["then"] = ("grapple",)
+            elif s["name"] == "heavy-hitter":
+                then = tuple(s["option"].split("-"))
+                enc._then_ready(srd, me, enc.combatants[target], weapon, then, reaction=False)
+                flags["then"] = then
+            elif s["name"] == "haymaker":
+                enc._haymaker_ready(srd, me, weapon)
+                flags["haymaker"] = True
             else:
                 continue
         except ActionError as e:

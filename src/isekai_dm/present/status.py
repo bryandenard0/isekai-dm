@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import textwrap
+from typing import TYPE_CHECKING
 
 from isekai_dm.gifts.model import drawback_text, heat_text, power_text
 from isekai_dm.rules.abilities import ABILITIES, modifier, proficiency_bonus
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.derived import armor_class, save_bonus, speed
+from isekai_dm.rules.derived import armor_class, blade_sheathed, carries_iai_blade, save_bonus, speed
 from isekai_dm.rules.feats import feat_names
 from isekai_dm.rules.features import RESOURCES, max_uses, uses_left
 from isekai_dm.rules.gift_uses import character_gift, gift_max_uses, gift_recharge, gift_uses_left
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
+
+if TYPE_CHECKING:
+    from isekai_dm.combat.combatant import Combatant
 
 STAR = "★"
 WIDTH = 36  # columns: fits a Discord code block on a phone, so no line wraps
@@ -23,19 +27,32 @@ def _cell(ch: Character, ability: str) -> str:
     return f"{ability.upper()} {score:>2} ({modifier(score):+d}){mark}"
 
 
-def status_lines(srd: Srd, ch: Character) -> list[str]:
+def _blade(srd: Srd, ch: Character, fighter: Combatant | None) -> str:
+    """How an Iaijutsu Practitioner's blade is: the draw needs it in its scabbard and a hand free."""
+    if not carries_iai_blade(srd, ch):
+        return "none carried"
+    if ch.shield:
+        return "no free hand"
+    return "sheathed" if (fighter.sheathed if fighter else blade_sheathed(srd, ch)) else "drawn"
+
+
+def status_lines(srd: Srd, ch: Character, *, fighter: Combatant | None = None) -> list[str]:
     """The card's lines before wrapping: abilities paired body/mind (★ = a saving throw you're proficient in),
     then the numbers you look up most, then weapons, resources and the Gift."""
     body, mind = ABILITIES[:3], ABILITIES[3:]
     lines = [(_cell(ch, b) + "   " + _cell(ch, m)).rstrip() for b, m in zip(body, mind, strict=True)]
     saves = ", ".join(f"{a.upper()} {save_bonus(ch, a):+d}" for a in ABILITIES if a in ch.save_proficiencies)
+    extra = f" +{ch.temp_hp} temp" if ch.temp_hp else ""
+    ac, feet = (fighter.ac, fighter.speed) if fighter else (armor_class(srd, ch), speed(srd, ch))
     lines += [
         "",
-        f"HP {ch.current_hp}/{ch.max_hp}   AC {armor_class(srd, ch)}   Speed {speed(srd, ch)} ft",
+        f"HP {ch.current_hp}/{ch.max_hp}{extra}   AC {ac}   Speed {feet} ft",
         f"Prof {proficiency_bonus(ch.level):+d}    Saves: {saves}",
     ]
     if ch.weapons:
         lines.append("Weapons: " + ", ".join(resolve_weapon(srd, w).display_name for w in ch.weapons))
+    if ch.class_index == "iaijutsu-practitioner":
+        lines.append(f"Iai Blade: {_blade(srd, ch, fighter)}")
     feats = feat_names(srd, ch)
     if feats:
         lines.append(f"Feats: {', '.join(feats)}")
@@ -80,11 +97,12 @@ def _wrap(line: str) -> list[str]:
     return wrapper.wrap(line.strip()) or [""]
 
 
-def render_status(srd: Srd, ch: Character, *, fallen: bool = False) -> str:
-    """The status window, sized for a phone: a title, a rule, and lines that never run past WIDTH."""
+def render_status(srd: Srd, ch: Character, *, fallen: bool = False, fighter: Combatant | None = None) -> str:
+    """The status window, sized for a phone: a title, a rule, and lines that never run past WIDTH. `fighter`: the
+    character in the fight they are in, whose Armor Class, Speed and blade are the ones that count."""
     class_name = srd.cls(ch.class_index)["name"]
     mark = " ✝" if fallen else ""
     out = _wrap(f"STATUS · {ch.name}{mark} · Lv {ch.level} {class_name}") + ["═" * WIDTH]
-    for line in status_lines(srd, ch):
+    for line in status_lines(srd, ch, fighter=fighter):
         out += _wrap(line)
     return "\n".join(out)

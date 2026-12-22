@@ -298,3 +298,47 @@ def no_feats(monkeypatch):
     Criminals don't add Alert. The feats have their own tests (test_feats.py)."""
     for module in ("combat.class_features", "rules.derived"):
         monkeypatch.setattr(f"isekai_dm.{module}.has_feat", lambda srd, ch, index: False)
+
+
+@pytest.fixture
+def iris1(srd):
+    return build_character(
+        srd, name="Iris", class_name="Iaijutsu Practitioner", species_name="Human", background_name="Sage",
+        scores={"str": 8, "dex": 15, "con": 13, "int": 10, "wis": 12, "cha": 14},
+        background_increase={"con": 1, "wis": 2}, class_skills=["Acrobatics", "Insight", "Persuasion"],
+        armor="leather-armor", weapons=("Iai Blade",),
+    )
+
+
+@pytest.fixture
+def iris(srd, iris1):
+    """Iris at level 3 or higher: iris("School of Patience"), iris("School of Silence", 5)."""
+    def at(school="School of Resilience", level=3):
+        ch = level_up(srd, level_up(srd, iris1), subclass=school)
+        if level >= 4:
+            ch = level_up(srd, ch, increase={"cha": 2})
+        return level_up(srd, ch) if level >= 5 else ch
+    return at
+
+
+@pytest.fixture
+def rocco1(srd):
+    return build_character(
+        srd, name="Rocco", class_name="Pugilist", species_name="Human", background_name="Sage",
+        scores={"str": 15, "dex": 12, "con": 14, "int": 8, "wis": 10, "cha": 13},
+        background_increase={"con": 2, "wis": 1}, class_skills=["Athletics", "Perception"],
+        weapons=("Club", "Handaxe"),
+    )
+
+
+@pytest.fixture
+def rocco(srd, rocco1):
+    """Rocco at any level: rocco(2), rocco(3, "Street Saint"), rocco(5)."""
+    def at(level, style="Sweet Science"):
+        ch = rocco1
+        while ch.level < level:
+            picks = {3: {"subclass": style} | ({"skill": "Acrobatics"} if style == "Squared Circle" else {}),
+                     4: {"increase": {"con": 2}}}.get(ch.level + 1, {})
+            ch = level_up(srd, ch, **picks)
+        return ch
+    return at

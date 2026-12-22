@@ -77,6 +77,18 @@ The bot teaches by playing. The rules engine writes every tip, so a tip can't te
 
 `isekai-dm bot --dry-run teach` shows all of it offline.
 
+### New classes
+
+Two homebrew classes sit beside the twelve in the free rules, from the White Void to level 5. The class list marks them "(Homebrew)".
+
+- **Pugilist:** a brawler who fights with bare fists, simple melee weapons or anything within reach. Tough without armor, and fueled by **Moxie Points**: brace for blows, throw a one-two punch, or slip away. Subclasses: Sweet Science (a boxer), Squared Circle (a wrestler), Street Saint and Piss and Vinegar.
+- **Iaijutsu Practitioner:** a duelist whose **draw** hits hardest. The first strike from the scabbard adds Charisma to its damage; **`/ability Sheathe`** readies the next one. Subclasses: the Schools of Resilience, Patience, Persistence and Silence.
+- **Your card:** **`/status`** shows Moxie, or whether the blade is sheathed, and in a fight it shows the fight's own numbers.
+- **Grappling and shoving, for everyone:** **`/do grapple`**, **`/do shove`**, **`/do knock down`**, **`/do escape`** and **`/do let go`**, by the free rules.
+- **They fire by themselves:** Cross Counter, Bloodied But Unbowed and Swagger Streak. **`/ability name:Cross Counter option:off`** switches one off.
+
+`isekai-dm bot --dry-run classes` makes one of each in the White Void and follows them from level 1 to level 5, offline. Where each class comes from, and the Pugilist's Open Game License, are in [SOURCE.md](src/isekai_dm/homebrew/SOURCE.md).
+
 ### Reincarnation
 
 New players make their own character in the White Void, guided by the goddess.
@@ -173,5 +185,9 @@ The bot reads its settings from SSM when `SSM_PREFIX` is set; the environment wi
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
 
 Rules data in machine-readable form comes from [5e-bits/5e-database](https://github.com/5e-bits/5e-database) (MIT License). See `src/isekai_dm/srd/data/SOURCE.md`.
+
+The Pugilist's game mechanics are Open Game Content from The Pugilist Class, published by Sterling Vermin Adventuring Co. under the Open Game License version 1.0a. Copyright 2014 Sterling Vermin Adventuring Co. All Rights Reserved. The licence, and what it covers, are in `src/isekai_dm/homebrew/`.
+
+The Iaijutsu Practitioner is our own version of a class by StevTheRenegade, inspired by the "Iaijutsu Swordsman" by D&D Wiki user Quel.
 
 Item icons will come from [game-icons.net](https://game-icons.net), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The bot shows these credits with `/credits`.

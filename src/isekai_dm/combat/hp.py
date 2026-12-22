@@ -158,6 +158,7 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
     if c.dead or c.hp > 0 or c.stable or c.protected or c.kind != "character":
         raise ValueError(f"{c.name} doesn't need to make a death saving throw.")
     roll = rng.randint(1, 20)
+    grace = rng.randint(1, 4) if "street-grace" in c.effects else 0       # Street Blessing helps every save
     regained = False
     if roll == 20:
         c.hp = 1
@@ -165,7 +166,7 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
         regained = True
     elif roll == 1:
         c.death_failures += 2
-    elif roll >= 10:
+    elif roll + grace >= 10:
         c.death_successes += 1
     else:
         c.death_failures += 1
@@ -175,7 +176,7 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
     elif c.death_successes >= 3:
         c.stable = True
         c.death_successes = c.death_failures = 0
-    return DeathSaveResult(roll, roll >= 10, successes, failures, c.stable, c.dead, regained)
+    return DeathSaveResult(roll, roll != 1 and roll + grace >= 10, successes, failures, c.stable, c.dead, regained)
 
 
 REVIVIFY_ROUNDS = 10   # one minute

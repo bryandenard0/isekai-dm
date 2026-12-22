@@ -25,12 +25,14 @@ from isekai_dm.rules.spellcasting import (
     learn_cantrips,
     max_spell_level,
 )
+from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, SrdLookupError
 
 MAX_LEVEL_NOW = 5
 TUTORIAL_CAP = 3                       # the tutorial's last level; graduates go on
 GROWS_AT = (3, 5)                      # the levels at which a Gift awakens
-MAIN_ABILITY = {"barbarian": "str", "bard": "cha", "cleric": "wis", "druid": "wis", "monk": "dex", "paladin": "str",
+MAIN_ABILITY = {"barbarian": "str", "bard": "cha", "cleric": "wis", "druid": "wis", "iaijutsu-practitioner": "dex",
+                "monk": "dex", "paladin": "str", "pugilist": "str",
                 "ranger": "dex", "rogue": "dex", "sorcerer": "cha", "warlock": "cha", "wizard": "int"}
 MASTERY_PICKS = {"barbarian": ("Greataxe", "Warhammer", "Battleaxe", "Javelin"),
                  "fighter": ("Warhammer", "Halberd", "Battleaxe", "Javelin")}
@@ -50,6 +52,10 @@ PICK_NAMES = {"increase": "Ability scores", "feat": "A feat", "weapon_mastery": 
 # the level 3 spells the fights play out; the suggestions leave the others alone
 PLAYED_LEVEL_3 = ("Fireball", "Lightning Bolt", "Mass Healing Word", "Spirit Guardians", "Call Lightning",
                   "Vampiric Touch", "Fear", "Hypnotic Pattern", "Slow")
+SUBCLASS_WHY = {"sweet-science": "a boxer, the simplest style to play: more critical hits, and a punch back when they hit "
+                                 "you",
+                "school-of-resilience": "the simplest school to play: +1 AC while your blade is sheathed, and a safety net "
+                                        "when a draw misses"}
 FIGHTING_STYLE = {"paladin": ("Defense", "Defense: +1 AC while you wear armor, and you always do."),
                   "ranger": ("Archery", "Archery: +2 to hit with ranged weapons, which a Ranger lives by.")}
 METAMAGIC_PICKS = ("quickened", "careful")
@@ -84,6 +90,11 @@ SPELLS = {  # preferred new spells, in order; any other legal spell follows, hig
 }
 WIZARD_BOOK = ("Fireball", "Slow", "Misty Step", "Hold Person", "Invisibility", "Feather Fall", "Find Familiar", "Comprehend Languages")
 SAVANT = ("Lightning Bolt", "Shatter", "Scorching Ray", "Thunderwave", "Chromatic Orb", "Magic Missile", "Burning Hands")
+
+
+def pick_name(key: str, cls: str) -> str:
+    """What a choice is called: a "skill" is Primal Knowledge for a Barbarian, Ring Training for a Pugilist."""
+    return "Ring Training" if key == "skill" and cls == "pugilist" else PICK_NAMES[key]
 
 
 @dataclass(frozen=True)
@@ -186,7 +197,7 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
     def pick(key: str, value, *reasons: str) -> None:
         if key in fixed:
             kw[key] = fixed[key]
-            why.append(f"{PICK_NAMES[key]}, your pick: {_text(fixed[key])}.")
+            why.append(f"{pick_name(key, cls)}, your pick: {_text(fixed[key])}.")
         else:
             kw[key] = value
             why.extend(reasons)
@@ -201,7 +212,7 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
             up = _increase(cls, ch.ability_scores)
             why_up = ("both were odd, so each bonus goes up" if len(up) == 2 and set(up.values()) == {1}
                       and all(ch.ability_scores[a] % 2 for a in up)
-                      else f"what a {srd.cls(cls)['name']} leans on most" if "con" not in up
+                      else f"what {a_or_an(srd.cls(cls)['name'])} leans on most" if "con" not in up
                       else "your main ability is as high as it goes, and Constitution is hit points")
             pick("increase", up, f"Ability scores, {_text(up)}: {why_up}.")
     if "mastery" in grants:
@@ -209,8 +220,12 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
         pick("weapon_mastery", name, f"Weapon mastery, {name}: one more weapon whose special effect you can use.")
     if "subclass" in grants:
         sub = next(s for s in srd.subclasses() if s["class"]["index"] == cls)
-        pick("subclass", sub["name"])
-        new = replace(new, subclass=sub["index"])
+        reasons = [f"Subclass, {sub['name']}: {SUBCLASS_WHY[sub['index']]}."] if sub["index"] in SUBCLASS_WHY else []
+        pick("subclass", sub["name"], *reasons)
+        try:
+            new = replace(new, subclass=srd.subclass(kw["subclass"])["index"])
+        except SrdLookupError:
+            pass                                     # level_up refuses it, with the class's own list
     if "fighting_style" in grants:
         name, reason = FIGHTING_STYLE[cls]
         pick("fighting_style", name, f"Fighting Style, {reason}")
@@ -252,6 +267,9 @@ def suggested_choices(srd: Srd, ch: Character, fixed: dict | None = None) -> Pic
         _count, options = _class_skill_choice(srd.cls(cls))
         skill = _skill_name(srd, next(s for s in options if s not in ch.skill_proficiencies))
         pick("skill", skill, f"Primal Knowledge, {skill}: a Barbarian skill you didn't have yet.")
+    if new.subclass == "squared-circle" and ch.subclass is None:
+        better = "doubles" if "athletics" in ch.skill_proficiencies else "adds"
+        pick("skill", "Athletics", f"Ring Training, Athletics: the skill of wrestlers. It {better} your proficiency bonus.")
     if "hunters_prey" in grants:
         pick("hunters_prey", "colossus-slayer",
              "Hunter's Prey, Colossus Slayer: an extra 1d8 damage once a turn against a wounded target.")

@@ -1,0 +1,290 @@
+[
+ {
+  "index": "pugilist",
+  "name": "Pugilist",
+  "source": "homebrew",
+  "primary_ability": {
+   "desc": "Strength",
+   "ability_scores": [
+    {
+     "index": "str",
+     "name": "STR"
+    }
+   ]
+  },
+  "hit_die": 10,
+  "proficiency_choices": [
+   {
+    "desc": "Choose 2 skills",
+    "choose": 2,
+    "type": "proficiencies",
+    "from": {
+     "option_set_type": "options_array",
+     "options": [
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-acrobatics",
+        "name": "Skill: Acrobatics"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-athletics",
+        "name": "Skill: Athletics"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-deception",
+        "name": "Skill: Deception"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-intimidation",
+        "name": "Skill: Intimidation"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-perception",
+        "name": "Skill: Perception"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-sleight-of-hand",
+        "name": "Skill: Sleight of Hand"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-stealth",
+        "name": "Skill: Stealth"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "proficiencies": [
+   {
+    "index": "light-armor",
+    "name": "Light Armor"
+   },
+   {
+    "index": "simple-weapons",
+    "name": "Simple Weapons"
+   },
+   {
+    "index": "improvised-weapons",
+    "name": "Improvised Weapons"
+   },
+   {
+    "index": "saving-throw-str",
+    "name": "Saving Throw: STR"
+   },
+   {
+    "index": "saving-throw-con",
+    "name": "Saving Throw: CON"
+   }
+  ],
+  "saving_throws": [
+   {
+    "index": "str",
+    "name": "STR"
+   },
+   {
+    "index": "con",
+    "name": "CON"
+   }
+  ],
+  "starting_equipment_options": [
+   {
+    "desc": "A club, a handaxe, a gaming set, a dungeoneer's pack and 31 GP; or 50 GP",
+    "choose": 1,
+    "type": "equipment"
+   }
+  ],
+  "subclasses": [
+   {
+    "index": "sweet-science",
+    "name": "Sweet Science"
+   },
+   {
+    "index": "squared-circle",
+    "name": "Squared Circle"
+   },
+   {
+    "index": "street-saint",
+    "name": "Street Saint"
+   },
+   {
+    "index": "piss-and-vinegar",
+    "name": "Piss and Vinegar"
+   }
+  ]
+ },
+ {
+  "index": "iaijutsu-practitioner",
+  "name": "Iaijutsu Practitioner",
+  "source": "homebrew",
+  "primary_ability": {
+   "desc": "Dexterity and Charisma",
+   "ability_scores": [
+    {
+     "index": "dex",
+     "name": "DEX"
+    },
+    {
+     "index": "cha",
+     "name": "CHA"
+    }
+   ]
+  },
+  "hit_die": 10,
+  "proficiency_choices": [
+   {
+    "desc": "Choose 3 skills",
+    "choose": 3,
+    "type": "proficiencies",
+    "from": {
+     "option_set_type": "options_array",
+     "options": [
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-acrobatics",
+        "name": "Skill: Acrobatics"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-animal-handling",
+        "name": "Skill: Animal Handling"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-athletics",
+        "name": "Skill: Athletics"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-history",
+        "name": "Skill: History"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-insight",
+        "name": "Skill: Insight"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-persuasion",
+        "name": "Skill: Persuasion"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-perception",
+        "name": "Skill: Perception"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-sleight-of-hand",
+        "name": "Skill: Sleight of Hand"
+       }
+      },
+      {
+       "option_type": "reference",
+       "item": {
+        "index": "skill-survival",
+        "name": "Skill: Survival"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "proficiencies": [
+   {
+    "index": "light-armor",
+    "name": "Light Armor"
+   },
+   {
+    "index": "medium-armor",
+    "name": "Medium Armor"
+   },
+   {
+    "index": "iai-blades",
+    "name": "Iai Blades"
+   },
+   {
+    "index": "improvised-weapons",
+    "name": "Improvised Weapons"
+   },
+   {
+    "index": "saving-throw-dex",
+    "name": "Saving Throw: DEX"
+   },
+   {
+    "index": "saving-throw-cha",
+    "name": "Saving Throw: CHA"
+   }
+  ],
+  "saving_throws": [
+   {
+    "index": "dex",
+    "name": "DEX"
+   },
+   {
+    "index": "cha",
+    "name": "CHA"
+   }
+  ],
+  "starting_equipment_options": [
+   {
+    "desc": "An Iai Blade and its scabbard, leather armor or scale mail, and a pack",
+    "choose": 1,
+    "type": "equipment"
+   }
+  ],
+  "subclasses": [
+   {
+    "index": "school-of-resilience",
+    "name": "School of Resilience"
+   },
+   {
+    "index": "school-of-patience",
+    "name": "School of Patience"
+   },
+   {
+    "index": "school-of-persistence",
+    "name": "School of Persistence"
+   },
+   {
+    "index": "school-of-silence",
+    "name": "School of Silence"
+   }
+  ]
+ }
+]

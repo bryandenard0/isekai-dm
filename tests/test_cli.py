@@ -369,3 +369,23 @@ def test_levels_dry_run_is_reproducible(capsys):
         assert found >= 0, step
         at = found + len(step)
     assert "⛔" not in out and "is Stunned" in out and "has died" not in out
+
+
+def test_classes_dry_run_is_reproducible(capsys):
+    assert main(["bot", "--dry-run", "classes"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "classes"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Two new classes in the White Void ===", "Pugilist: A brawler", "Rocco's player presses [Pugilist]",
+             "Weapons: Club, Handaxe", "Rocco wakes", "Iris's player presses [Iaijutsu Practitioner]",
+             "Weapons: Iai Blade", "Iris wakes", "=== Level 1: the ferry landing ===", "/ability Bonus Punch",
+             "Iris draws: +", "/ability Sheathe", "Iai Blade: drawn", "🏁 The fight is over: the party wins.",
+             "=== Level 3: a subclass each ===", "⬆️ Rocco reaches level 3.", "✅ Subclass: School of Resilience → School of Patience",
+             "=== Level 5: the old mill ===", "⬆️ Rocco reaches level 5.", "/do grapple", "is Grappled", "Concentrated Blow",
+             "One-Two Punch", "Haymaker", "double damage", "🏁 The fight is over: the party wins.", "Moxie"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    assert "⛔" not in out and "has died" not in out

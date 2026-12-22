@@ -90,12 +90,11 @@ def test_skilled(srd, rogue3):
 
 
 def test_feats_that_wait(srd, rogue3):
-    for name in ("Grappler", "Magic Initiate"):
-        with pytest.raises(CreationError, match="comes with a later update"):
-            up(srd, rogue3, feat=name)
+    with pytest.raises(CreationError, match="comes with a later update"):
+        up(srd, rogue3, feat="Magic Initiate")
     with pytest.raises(CreationError, match="needs level 19"):
         up(srd, rogue3, feat="Boon of Fate")
-    with pytest.raises(CreationError, match="Alert, Savage Attacker, Skilled"):
+    with pytest.raises(CreationError, match="Alert, Grappler, Savage Attacker, Skilled"):
         up(srd, rogue3, feat="Archery")
     with pytest.raises(CreationError, match="No feat"):
         up(srd, rogue3, feat="Sharpshooter Deluxe")

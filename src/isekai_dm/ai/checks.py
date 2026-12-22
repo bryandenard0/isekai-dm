@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.features import swagger_can_help, swagger_streak
 from isekai_dm.rules.resolve import CheckResult, ability_check, saving_throw
 from isekai_dm.srd import Srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -54,8 +55,9 @@ def _plus(value: int) -> str:
     return f"+ {value}" if value >= 0 else f"- {-value}"
 
 
-def resolve_check(srd: Srd, party: dict[str, tuple], call: dict, rng) -> CheckOutcome:
-    """`party` maps lower-case names to (Character, present). Nothing is rolled unless the whole request is valid."""
+def resolve_check(srd: Srd, party: dict[str, tuple], call: dict, rng, *, quiet: frozenset[str] = frozenset()) -> CheckOutcome:
+    """`party` maps lower-case names to (Character, present). Nothing is rolled unless the whole request is valid.
+    `quiet`: the lower-case names of those who switched Swagger Streak off. The outcome's character may have spent it."""
     missing = [k for k in CHECK_TOOL["input_schema"]["required"] if k not in call]
     if missing:
         return _refuse(f"The request is missing {', '.join(missing)}.")
@@ -94,7 +96,11 @@ def resolve_check(srd: Srd, party: dict[str, tuple], call: dict, rng) -> CheckOu
     else:
         r = ability_check(srd, ch, ability, dc=dc, rng=rng, skill=skill["name"] if skill else None)
         label = f"{skill['name']} ({ABILITY_NAMES[ability]}) check" if skill else f"{ABILITY_NAMES[ability]} check"
-    return CheckOutcome(_line(ch.name, label, r), _result(ch.name, label, r), False, r, ch)
+    line = _line(ch.name, label, r)
+    if ch.name.lower() not in quiet and swagger_can_help(srd, ch, r):
+        r, ch = swagger_streak(srd, ch, r, rng)
+        line = "\n".join([line, *r.notes])
+    return CheckOutcome(line, _result(ch.name, label, r), False, r, ch)
 
 
 def _line(name: str, label: str, r: CheckResult) -> str:

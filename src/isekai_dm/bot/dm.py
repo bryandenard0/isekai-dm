@@ -178,7 +178,10 @@ class DM:
                         text = FIGHT_STARTED
                     answers.append(_tool_answer(call["id"], text, is_error))
                     continue
-                outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng)
+                roll_party = self._as_stored(server, roll_party)
+                outcome = resolve_check(self.srd, roll_party, call.get("input", {}), self.rng,
+                                        quiet=self._no_swagger(server, party_name, roll_party))
+                self._keep_spent(server, roll_party, outcome)
                 if outcome.line:
                     posts += self._post(server, party_name, ["roll"], [outcome.line])
                 if outcome.check is not None:
@@ -218,6 +221,24 @@ class DM:
         except FightError as e:
             return f"The engine refused that layout: {e} Fix it and call start_fight again.", True
         return opening_text(fight), False
+
+    def _keep_spent(self, server: str, roll_party: dict, outcome) -> None:
+        """Save what a check spent (Swagger Streak)."""
+        ch = outcome.character
+        if ch is not None and ch != roll_party[ch.name.lower()][0]:
+            self.store.save_character(server, self.store.character_named(server, ch.name)[0], ch)
+
+    def _as_stored(self, server: str, roll_party: dict) -> dict:
+        """The party as it is now: a rest, a level or an earlier check in this same turn may have changed it."""
+        found = {k: self.store.character_named(server, ch.name) for k, (ch, _) in roll_party.items()}
+        return {k: (found[k][1] if found[k] else ch, here) for k, (ch, here) in roll_party.items()}
+
+    def _no_swagger(self, server: str, party_name: str, roll_party: dict) -> frozenset[str]:
+        """Who won't use Swagger Streak: anyone who switched it off, and everyone in a fight, which keeps its own count."""
+        if self.store.load_fight(server, party_name) is not None:
+            return frozenset(roll_party)
+        return frozenset(k for k, (ch, _) in roll_party.items()
+                         if "swagger-streak" in load_profile(self.store, server, ch.name)["reactions_off"])
 
     def _teach(self, server: str, outcome, session_started: float) -> str:
         """Mark the roll's lesson learned and decide its tip, in one profile write. Tips on: once per kind of roll

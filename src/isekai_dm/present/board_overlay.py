@@ -27,7 +27,8 @@ def overlay_for(enc, srd: Srd, viewer: str, plan: list[dict] | None = None) -> O
     blocked = enc._enemy_squares(me)
     occupied = frozenset(sq for cid, sq in board.positions.items() if cid != viewer)
     speed = effective_speed(me, me.speed) if me.conscious else 0
-    reach = frozenset(reachable(board, start, speed, blocked=blocked, occupied=occupied))
+    reach = frozenset(reachable(board, start, speed, blocked=blocked, occupied=occupied,
+                                extra=enc._drag_cost(me)))
     threat: set[Square] = set()
     for cid, c in enc.combatants.items():
         if (c.side == me.side or not c.conscious or cid not in board.positions
@@ -42,7 +43,8 @@ def overlay_for(enc, srd: Srd, viewer: str, plan: list[dict] | None = None) -> O
     path, cost = (), 0
     move = next((s for s in plan or [] if s.get("kind") == "move"), None)
     if move is not None:
-        found = shortest_path(board, start, board.square(move["square"]), blocked=blocked)
+        found = shortest_path(board, start, board.square(move["square"]), blocked=blocked,
+                              extra=enc._drag_cost(me))
         if found is not None:
             cost, path = found
     hide_line = enc.can_hide(srd, viewer)[1] if me.conscious else ""

@@ -1,0 +1,470 @@
+[
+ {
+  "index": "pugilist-fisticuffs",
+  "name": "Fisticuffs",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-1",
+   "name": "Pugilist 1"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "Your fists, simple melee weapons and anything you grab hit with your fist die, and you can throw one more punch as a Bonus Action. It needs light or no armor and no shield."
+ },
+ {
+  "index": "pugilist-iron-chin",
+  "name": "Iron Chin",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-1",
+   "name": "Pugilist 1"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "You're hard to hurt: your Armor Class is 12 plus your Constitution modifier when that beats your armor. No shield, and nothing heavier than light armor."
+ },
+ {
+  "index": "pugilist-moxie",
+  "name": "Moxie",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-2",
+   "name": "Pugilist 2"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "You have Moxie Points, back after any rest. Spend one as a Bonus Action to toughen up, throw two punches, or punch and get moving."
+ },
+ {
+  "index": "pugilist-bloodied-but-unbowed",
+  "name": "Bloodied But Unbowed",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-2",
+   "name": "Pugilist 2"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "Once per rest, getting hurt gives you all your Moxie back. If you're at half health or worse, you also gain temporary HP."
+ },
+ {
+  "index": "pugilist-swagger-streak",
+  "name": "Swagger Streak",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-2",
+   "name": "Pugilist 2"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "Failed a Strength, Dexterity, Constitution or Charisma check? Spend a Moxie Point and add your fist die. If that isn't enough, you keep the point, but must rest first."
+ },
+ {
+  "index": "pugilist-heavy-hitter",
+  "name": "Heavy Hitter",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-3",
+   "name": "Pugilist 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "When your fist lands, you can also grab your foe, knock it over or shove it back."
+ },
+ {
+  "index": "pugilist-subclass",
+  "name": "Pugilist Subclass",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-3",
+   "name": "Pugilist 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "Choose the style of brawling that suits you."
+ },
+ {
+  "index": "pugilist-ability-score-improvement",
+  "name": "Ability Score Improvement",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-4",
+   "name": "Pugilist 4"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "Raise one ability score by 2, or two of them by 1. Or take a feat instead."
+ },
+ {
+  "index": "pugilist-dig-deep",
+  "name": "Dig Deep",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-4",
+   "name": "Pugilist 4"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "For 10 minutes, ordinary blows do half damage and exhaustion can't slow you. Once per Long Rest, or again for a level of exhaustion."
+ },
+ {
+  "index": "pugilist-extra-attack",
+  "name": "Extra Attack",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-5",
+   "name": "Pugilist 5"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "Your Attack action holds two attacks instead of one."
+ },
+ {
+  "index": "pugilist-haymaker",
+  "name": "Haymaker",
+  "source": "homebrew",
+  "level": {
+   "index": "pugilist-5",
+   "name": "Pugilist 5"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "description": "Bet a Moxie Point on a punch. If it lands, it does all the damage it can and you get the point back; if it misses, the point is gone."
+ },
+ {
+  "index": "sweet-science-knockout-artist",
+  "name": "Knockout Artist",
+  "source": "homebrew",
+  "level": {
+   "index": "sweet-science-3",
+   "name": "Sweet Science 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "sweet-science",
+   "name": "Sweet Science"
+  },
+  "description": "Your punches are critical hits on a 19 or a 20."
+ },
+ {
+  "index": "sweet-science-cross-counter",
+  "name": "Cross Counter",
+  "source": "homebrew",
+  "level": {
+   "index": "sweet-science-3",
+   "name": "Sweet Science 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "sweet-science",
+   "name": "Sweet Science"
+  },
+  "description": "When a melee attack hurts you, spend a Moxie Point to roll with it and lose less HP. Take no damage at all, and you hit back at once."
+ },
+ {
+  "index": "squared-circle-bone-bender",
+  "name": "Bone Bender",
+  "source": "homebrew",
+  "level": {
+   "index": "squared-circle-3",
+   "name": "Squared Circle 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "squared-circle",
+   "name": "Squared Circle"
+  },
+  "description": "A foe in your grip takes damage at the start of your turn, and a landed punch can both grab and knock over. A Moxie Point makes the grip harder to escape."
+ },
+ {
+  "index": "squared-circle-ring-training",
+  "name": "Ring Training",
+  "source": "homebrew",
+  "level": {
+   "index": "squared-circle-3",
+   "name": "Squared Circle 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "squared-circle",
+   "name": "Squared Circle"
+  },
+  "description": "You're trained in Athletics or Acrobatics, whichever you pick. If you already were, your proficiency bonus counts double for it."
+ },
+ {
+  "index": "street-saint-street-blessing",
+  "name": "Street Blessing",
+  "source": "homebrew",
+  "level": {
+   "index": "street-saint-3",
+   "name": "Street Saint 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "street-saint",
+   "name": "Street Saint"
+  },
+  "description": "Once per rest, for a minute: your fists burn with holy light, or you resist Necrotic damage and add 1d4 to your saves."
+ },
+ {
+  "index": "street-saint-healing-hands",
+  "name": "Healing Hands",
+  "source": "homebrew",
+  "level": {
+   "index": "street-saint-3",
+   "name": "Street Saint 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "street-saint",
+   "name": "Street Saint"
+  },
+  "description": "A pool of healing to give by touch, three HP for each of your levels. Five HP from it can cure poison instead. It refills on a Long Rest."
+ },
+ {
+  "index": "piss-and-vinegar-bad-attitude",
+  "name": "Bad Attitude",
+  "source": "homebrew",
+  "level": {
+   "index": "piss-and-vinegar-3",
+   "name": "Piss and Vinegar 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "piss-and-vinegar",
+   "name": "Piss and Vinegar"
+  },
+  "description": "You're trained in Intimidation, and you add your Strength modifier to it as well, always at least 1."
+ },
+ {
+  "index": "piss-and-vinegar-fighting-words",
+  "name": "Fighting Words",
+  "source": "homebrew",
+  "level": {
+   "index": "piss-and-vinegar-3",
+   "name": "Piss and Vinegar 3"
+  },
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "piss-and-vinegar",
+   "name": "Piss and Vinegar"
+  },
+  "description": "Insult a foe within 60 feet as a Bonus Action. If its Wisdom save fails, it takes Psychic damage and has trouble hitting anyone but you."
+ },
+ {
+  "index": "iaijutsu-iai-blade",
+  "name": "Iai Blade",
+  "source": "homebrew",
+  "level": {
+   "index": "iaijutsu-practitioner-1",
+   "name": "Iaijutsu Practitioner 1"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "description": "Your own sword and its scabbard. It gets sharper in your hands as you gain levels."
+ },
+ {
+  "index": "iaijutsu-draw",
+  "name": "The Draw",
+  "source": "homebrew",
+  "level": {
+   "index": "iaijutsu-practitioner-1",
+   "name": "Iaijutsu Practitioner 1"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "description": "A strike straight from the scabbard adds your Charisma modifier to its damage. Sheathe the blade as a Bonus Action to be ready again. It needs a free hand."
+ },
+ {
+  "index": "iaijutsu-breathing-technique",
+  "name": "Breathing Technique",
+  "source": "homebrew",
+  "level": {
+   "index": "iaijutsu-practitioner-2",
+   "name": "Iaijutsu Practitioner 2"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "description": "While your blade rests in its scabbard during a fight, you have Advantage on Dexterity and Constitution saves."
+ },
+ {
+  "index": "iaijutsu-subclass",
+  "name": "Iaijutsu Practitioner Subclass",
+  "source": "homebrew",
+  "level": {
+   "index": "iaijutsu-practitioner-3",
+   "name": "Iaijutsu Practitioner 3"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "description": "Choose the Iai School that shapes your sword."
+ },
+ {
+  "index": "iaijutsu-weapon-refinement",
+  "name": "Weapon Refinement (comes with treasure)",
+  "source": "homebrew",
+  "level": {
+   "index": "iaijutsu-practitioner-3",
+   "name": "Iaijutsu Practitioner 3"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "description": "One day you'll fuse a magic weapon into your blade. This arrives together with magic items."
+ },
+ {
+  "index": "iaijutsu-ability-score-improvement",
+  "name": "Ability Score Improvement",
+  "source": "homebrew",
+  "level": {
+   "index": "iaijutsu-practitioner-4",
+   "name": "Iaijutsu Practitioner 4"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "description": "Raise one ability score by 2, or two of them by 1. Or take a feat instead."
+ },
+ {
+  "index": "iaijutsu-quick-hands",
+  "name": "Quick Hands",
+  "source": "homebrew",
+  "level": {
+   "index": "iaijutsu-practitioner-5",
+   "name": "Iaijutsu Practitioner 5"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "description": "Training in Sleight of Hand, or double your proficiency bonus if you already had it. Your draw also adds twice your Charisma."
+ },
+ {
+  "index": "school-of-resilience-guarded-scabbard",
+  "name": "Guarded Scabbard",
+  "source": "homebrew",
+  "level": {
+   "index": "school-of-resilience-3",
+   "name": "School of Resilience 3"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-resilience",
+   "name": "School of Resilience"
+  },
+  "description": "Your scabbard turns blows aside: +1 Armor Class while your blade is in it."
+ },
+ {
+  "index": "school-of-patience-concentrated-blow",
+  "name": "Concentrated Blow",
+  "source": "homebrew",
+  "level": {
+   "index": "school-of-patience-3",
+   "name": "School of Patience 3"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-patience",
+   "name": "School of Patience"
+  },
+  "description": "Give up a whole turn to sheathe your blade and focus. Your next draw has Advantage and does double damage, unless your focus breaks first."
+ },
+ {
+  "index": "school-of-persistence-passing-cut",
+  "name": "Passing Cut",
+  "source": "homebrew",
+  "level": {
+   "index": "school-of-persistence-3",
+   "name": "School of Persistence 3"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-persistence",
+   "name": "School of Persistence"
+  },
+  "description": "Draw and dash up to 10 feet in a straight line, right through your foes. Any foe you pass, other than the one you drew on, is cut. No one gets an opportunity attack."
+ },
+ {
+  "index": "school-of-silence-quiet-steps",
+  "name": "Quiet Steps",
+  "source": "homebrew",
+  "level": {
+   "index": "school-of-silence-3",
+   "name": "School of Silence 3"
+  },
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-silence",
+   "name": "School of Silence"
+  },
+  "description": "You're trained in Stealth, and you can Hide as a Bonus Action."
+ }
+]

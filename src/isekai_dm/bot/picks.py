@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from dataclasses import fields, replace
 
-from isekai_dm.bot.levelups import LORE_SKILLS, PICK_NAMES, new_spell_count, suggested_choices
+from isekai_dm.bot.levelups import LORE_SKILLS, new_spell_count, pick_name, suggested_choices
 from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.rules.abilities import ABILITY_NAMES, normalize_ability
@@ -15,7 +15,7 @@ from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.feats import ABILITY_FEAT_LEVEL, FEATS, has_feat
 from isekai_dm.rules.features import FIGHTING_STYLES, LANDS, SCHOLAR_SKILLS, add_mastery, wild_shape_forms
 from isekai_dm.rules.invocations import INVOCATIONS, has_invocation, invocation_key
-from isekai_dm.rules.levelup import HUNTERS_PREY, level_up
+from isekai_dm.rules.levelup import HUNTERS_PREY, RING_SKILLS, level_up
 from isekai_dm.rules.sorcery import METAMAGIC
 from isekai_dm.rules.spellcasting import _check_spells, always_prepared, learn_cantrips
 from isekai_dm.srd import Srd, SrdLookupError
@@ -41,8 +41,13 @@ def _recorded(store, server: str, player: str) -> tuple[Character, dict] | None:
     return (ch, picks) if picks and picks["level"] == ch.level else None
 
 
-def _available(srd: Srd, before: Character) -> list[str]:
-    kwargs = suggested_choices(srd, before).kwargs
+def _style(picks: dict) -> dict:
+    """The player's own subclass, if they changed it: some subclasses bring a choice of their own."""
+    return {k: v for k, v in picks.get("chosen", {}).items() if k == "subclass"}
+
+
+def _available(srd: Srd, before: Character, style: dict | None = None) -> list[str]:
+    kwargs = suggested_choices(srd, before, style).kwargs
     return [name for name, key in CHOICES.items()
             if key in kwargs or (name == "feat" and before.level + 1 == ABILITY_FEAT_LEVEL)
             or (name == "spells" and "prepared" in kwargs and new_spell_count(srd, before) > 0)]
@@ -51,7 +56,7 @@ def _available(srd: Srd, before: Character) -> list[str]:
 def pick_choices(srd: Srd, store, server: str, player: str) -> list[str]:
     """The choices the player can change now."""
     found = _recorded(store, server, player)
-    return _available(srd, Character.from_dict(found[1]["before"])) if found else []
+    return _available(srd, Character.from_dict(found[1]["before"]), _style(found[1])) if found else []
 
 
 # --- showing them ---------------------------------------------------------------------------------------------
@@ -101,6 +106,8 @@ def _options(srd: Srd, before: Character, choice: str) -> list[str]:
         return [s.replace("-", " ").title() for s in FIGHTING_STYLES]
     if choice == "expertise":
         return [s for s in skills if cls != "wizard" or srd.skill(s)["index"] in SCHOLAR_SKILLS]
+    if choice == "skill" and cls == "pugilist":
+        return [srd.skill(s)["name"] for s in RING_SKILLS]
     if choice == "skill":
         _count, allowed = _class_skill_choice(srd.cls(cls))
         return sorted(srd.skill(s)["name"] for s in allowed if s not in before.skill_proficiencies)
@@ -150,7 +157,7 @@ def _current(srd: Srd, before: Character, kwargs: dict, choice: str) -> str:
             return _said(kwargs["spellbook_add"])
         old = set(before.prepared_spells)
         return _said([n for n in kwargs["prepared"] if srd.spell(n)["index"] not in old])
-    return _said(kwargs[CHOICES[choice]])
+    return _said(kwargs[CHOICES[choice]]) if CHOICES[choice] in kwargs else "none"
 
 
 def _shorten(names: list[str], room: int) -> str:
@@ -170,7 +177,7 @@ def picks_text(srd: Srd, store, server: str, player: str) -> str:
     ch, picks = found
     before = Character.from_dict(picks["before"])
     lines = [f"🎯 {ch.name}'s picks for level {ch.level}"]
-    for choice in _available(srd, before):
+    for choice in _available(srd, before, _style(picks)):
         options = ABILITY_HELP if choice == "ability" else _shorten(_options(srd, before, choice), OPTIONS_SHOWN)
         lines.append(f"**{choice}:** {_current(srd, before, picks['kwargs'], choice)}\n   Options: {options}")
     how = ("Change one: /character pick, with the choice and its new value. Leave the value out to see every option. "
@@ -184,14 +191,14 @@ def options_text(srd: Srd, store, server: str, player: str, choice: str) -> str:
     if found is None:
         return NO_PICKS
     before = Character.from_dict(found[1]["before"])
-    choice = _named(srd, before, choice)
+    choice = _named(srd, before, choice, _style(found[1]))
     options = ABILITY_HELP if choice == "ability" else ", ".join(_options(srd, before, choice))
     return f"🎯 {choice}: {_current(srd, before, found[1]['kwargs'], choice)}\nOptions: {options}"
 
 
 # --- changing one ---------------------------------------------------------------------------------------------
-def _named(srd: Srd, before: Character, choice: str) -> str:
-    available = _available(srd, before)
+def _named(srd: Srd, before: Character, choice: str, style: dict) -> str:
+    available = _available(srd, before, style)
     want = choice.strip().lower()
     if want not in available:
         raise CreationError(f"This level's choices are: {', '.join(available)}.")
@@ -285,7 +292,7 @@ def change_pick(srd: Srd, store, server: str, player: str, choice: str, value: s
         raise CreationError(NO_PICKS)
     now, picks = found
     before = Character.from_dict(picks["before"])
-    choice = _named(srd, before, choice)
+    choice = _named(srd, before, choice, _style(picks))
     try:
         mine = _parse(srd, before, choice, value)
         chosen = {**picks.get("chosen", {}), **mine}
@@ -306,10 +313,10 @@ def change_pick(srd: Srd, store, server: str, player: str, choice: str, value: s
 
 def _changes(srd: Srd, before: Character, old: dict, new: dict, was: Character, now: Character) -> list[str]:
     lines = []
-    for choice in _available(srd, before):
+    for choice in _available(srd, before, {"subclass": new["subclass"]} if "subclass" in new else None):
         a, b = (_current(srd, before, kw, choice) for kw in (old, new))
         if a != b:
-            lines.append(f"{PICK_NAMES[CHOICES[choice]]}: {a} → {b}")
+            lines.append(f"{pick_name(CHOICES[choice], before.class_index)}: {a} → {b}")
     if now.max_hp != was.max_hp:
         lines.append(f"Hit points: {was.current_hp}/{was.max_hp} → {now.current_hp}/{now.max_hp}")
     return lines or ["That was already your pick."]

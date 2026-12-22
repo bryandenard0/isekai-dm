@@ -8,7 +8,7 @@ from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.kits import ARRANGEMENTS
 from isekai_dm.bot.levelups import milestone
-from isekai_dm.bot.picks import NO_PICKS, change_pick, pick_choices, picks_text
+from isekai_dm.bot.picks import NO_PICKS, change_pick, options_text, pick_choices, picks_text
 from isekai_dm.bot.profiles import load_profile
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.errors import CreationError
@@ -71,7 +71,7 @@ def test_every_choice_changes(cls, level, choice, value, check):
 
 @pytest.mark.parametrize(("choice", "value", "message"), [
     ("ability", "str 3", r"\+2 to one ability"), ("ability", "luck 2", "luck"), ("ability", "more", "str 1, con 1"),
-    ("feat", "Grappler", "later update"), ("feat", "Lucky", "Lucky"), ("mastery", "Katana", "picked twice"),
+    ("feat", "Magic Initiate", "later update"), ("feat", "Lucky", "Lucky"), ("mastery", "Katana", "picked twice"),
     ("spells", "Bless", "This level's choices"), ("wings", "yes", "This level's choices"),
 ])
 def test_an_illegal_value_changes_nothing(choice, value, message):
@@ -167,3 +167,37 @@ def test_status_updates_say_a_pick_can_change():
     store = world(("u1", hero("Kaito"), True))
     [up] = milestone(SRD, store, "g", "Lanterns")
     assert up.update.endswith("Change a pick any time before your next level: /character pick")
+
+
+# --- the homebrew classes (Plan 11b, Task 8) ------------------------------------------------------------------------
+HOMEBREW = [(s["class"]["name"], s["name"], s["index"]) for s in SRD.subclasses()
+            if s["class"]["index"] in ("pugilist", "iaijutsu-practitioner")]
+
+
+@pytest.mark.parametrize(("cls", "name", "index"), HOMEBREW)
+def test_every_homebrew_subclass_can_be_chosen(cls, name, index):
+    assert len(HOMEBREW) == 8
+    store = levelled(cls, 3)
+    change(store, "subclass", name)
+    assert me(store).subclass == index
+    assert name in picks_text(SRD, store, "g", "u1")
+
+
+def test_the_squared_circle_brings_a_skill():
+    store = levelled("Pugilist", 3)
+    assert "skill" not in pick_choices(SRD, store, "g", "u1")
+    before = me(store)
+    _, lines = change(store, "subclass", "Squared Circle")
+    assert "athletics" in me(store).skill_proficiencies and "Ring Training: none → Athletics" in lines
+    assert "skill" in pick_choices(SRD, store, "g", "u1")
+    assert "Options: Athletics, Acrobatics" in options_text(SRD, store, "g", "u1", "skill")
+    _, lines = change(store, "skill", "Acrobatics")
+    assert lines == ["Ring Training: Athletics → Acrobatics"] and "acrobatics" in me(store).skill_proficiencies
+    change(store, "subclass", "Sweet Science")
+    assert me(store).skill_proficiencies == before.skill_proficiencies and me(store).expertise == before.expertise
+
+
+def test_a_mistyped_subclass_lists_the_real_ones():
+    store = levelled("Bard", 3)
+    with pytest.raises(CreationError, match="isn't a Bard subclass. Choose: College of Lore."):
+        change(store, "subclass", "nonsense")

@@ -8,7 +8,11 @@ HIT_DICE = {"barbarian": 12, "bard": 8, "cleric": 8, "druid": 8, "fighter": 10, 
 
 def test_all_twelve_classes_with_hit_dice():
     srd = load_srd()
-    assert {c["index"]: c["hit_die"] for c in srd.classes()} == HIT_DICE
+    assert {c["index"]: c["hit_die"] for c in srd.classes() if c.get("source") != "homebrew"} == HIT_DICE
+
+
+def test_fourteen_classes_in_all():
+    assert {c["index"] for c in load_srd().classes()} == {*HIT_DICE, "pugilist", "iaijutsu-practitioner"}
 
 
 def test_rogue_saves_and_skill_choice():

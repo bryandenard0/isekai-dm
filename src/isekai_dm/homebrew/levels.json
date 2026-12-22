@@ -1,0 +1,420 @@
+[
+ {
+  "index": "pugilist-1",
+  "name": "Pugilist 1",
+  "source": "homebrew",
+  "level": 1,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "pugilist-fisticuffs",
+    "name": "Fisticuffs"
+   },
+   {
+    "index": "pugilist-iron-chin",
+    "name": "Iron Chin"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "class_specific": {
+   "fist_die": 8,
+   "moxie": 0
+  }
+ },
+ {
+  "index": "pugilist-2",
+  "name": "Pugilist 2",
+  "source": "homebrew",
+  "level": 2,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "pugilist-moxie",
+    "name": "Moxie"
+   },
+   {
+    "index": "pugilist-bloodied-but-unbowed",
+    "name": "Bloodied But Unbowed"
+   },
+   {
+    "index": "pugilist-swagger-streak",
+    "name": "Swagger Streak"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "class_specific": {
+   "fist_die": 8,
+   "moxie": 2
+  }
+ },
+ {
+  "index": "pugilist-3",
+  "name": "Pugilist 3",
+  "source": "homebrew",
+  "level": 3,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "pugilist-heavy-hitter",
+    "name": "Heavy Hitter"
+   },
+   {
+    "index": "pugilist-subclass",
+    "name": "Pugilist Subclass"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "class_specific": {
+   "fist_die": 8,
+   "moxie": 2
+  }
+ },
+ {
+  "index": "pugilist-4",
+  "name": "Pugilist 4",
+  "source": "homebrew",
+  "level": 4,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "pugilist-ability-score-improvement",
+    "name": "Ability Score Improvement"
+   },
+   {
+    "index": "pugilist-dig-deep",
+    "name": "Dig Deep"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "class_specific": {
+   "fist_die": 8,
+   "moxie": 3
+  }
+ },
+ {
+  "index": "pugilist-5",
+  "name": "Pugilist 5",
+  "source": "homebrew",
+  "level": 5,
+  "prof_bonus": 3,
+  "features": [
+   {
+    "index": "pugilist-extra-attack",
+    "name": "Extra Attack"
+   },
+   {
+    "index": "pugilist-haymaker",
+    "name": "Haymaker"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "class_specific": {
+   "fist_die": 10,
+   "moxie": 3
+  }
+ },
+ {
+  "index": "sweet-science-3",
+  "name": "Sweet Science 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "sweet-science-knockout-artist",
+    "name": "Knockout Artist"
+   },
+   {
+    "index": "sweet-science-cross-counter",
+    "name": "Cross Counter"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "sweet-science",
+   "name": "Sweet Science"
+  }
+ },
+ {
+  "index": "squared-circle-3",
+  "name": "Squared Circle 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "squared-circle-bone-bender",
+    "name": "Bone Bender"
+   },
+   {
+    "index": "squared-circle-ring-training",
+    "name": "Ring Training"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "squared-circle",
+   "name": "Squared Circle"
+  }
+ },
+ {
+  "index": "street-saint-3",
+  "name": "Street Saint 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "street-saint-street-blessing",
+    "name": "Street Blessing"
+   },
+   {
+    "index": "street-saint-healing-hands",
+    "name": "Healing Hands"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "street-saint",
+   "name": "Street Saint"
+  }
+ },
+ {
+  "index": "piss-and-vinegar-3",
+  "name": "Piss and Vinegar 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "piss-and-vinegar-bad-attitude",
+    "name": "Bad Attitude"
+   },
+   {
+    "index": "piss-and-vinegar-fighting-words",
+    "name": "Fighting Words"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "piss-and-vinegar",
+   "name": "Piss and Vinegar"
+  }
+ },
+ {
+  "index": "iaijutsu-practitioner-1",
+  "name": "Iaijutsu Practitioner 1",
+  "source": "homebrew",
+  "level": 1,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "iaijutsu-iai-blade",
+    "name": "Iai Blade"
+   },
+   {
+    "index": "iaijutsu-draw",
+    "name": "The Draw"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "class_specific": {
+   "blade_die": 6,
+   "draw_multiplier": 1
+  }
+ },
+ {
+  "index": "iaijutsu-practitioner-2",
+  "name": "Iaijutsu Practitioner 2",
+  "source": "homebrew",
+  "level": 2,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "iaijutsu-breathing-technique",
+    "name": "Breathing Technique"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "class_specific": {
+   "blade_die": 6,
+   "draw_multiplier": 1
+  }
+ },
+ {
+  "index": "iaijutsu-practitioner-3",
+  "name": "Iaijutsu Practitioner 3",
+  "source": "homebrew",
+  "level": 3,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "iaijutsu-subclass",
+    "name": "Iaijutsu Practitioner Subclass"
+   },
+   {
+    "index": "iaijutsu-weapon-refinement",
+    "name": "Weapon Refinement (comes with treasure)"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "class_specific": {
+   "blade_die": 6,
+   "draw_multiplier": 1
+  }
+ },
+ {
+  "index": "iaijutsu-practitioner-4",
+  "name": "Iaijutsu Practitioner 4",
+  "source": "homebrew",
+  "level": 4,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "index": "iaijutsu-ability-score-improvement",
+    "name": "Ability Score Improvement"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "class_specific": {
+   "blade_die": 6,
+   "draw_multiplier": 1
+  }
+ },
+ {
+  "index": "iaijutsu-practitioner-5",
+  "name": "Iaijutsu Practitioner 5",
+  "source": "homebrew",
+  "level": 5,
+  "prof_bonus": 3,
+  "features": [
+   {
+    "index": "iaijutsu-quick-hands",
+    "name": "Quick Hands"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "class_specific": {
+   "blade_die": 8,
+   "draw_multiplier": 2
+  }
+ },
+ {
+  "index": "school-of-resilience-3",
+  "name": "School of Resilience 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "school-of-resilience-guarded-scabbard",
+    "name": "Guarded Scabbard"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-resilience",
+   "name": "School of Resilience"
+  }
+ },
+ {
+  "index": "school-of-patience-3",
+  "name": "School of Patience 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "school-of-patience-concentrated-blow",
+    "name": "Concentrated Blow"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-patience",
+   "name": "School of Patience"
+  }
+ },
+ {
+  "index": "school-of-persistence-3",
+  "name": "School of Persistence 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "school-of-persistence-passing-cut",
+    "name": "Passing Cut"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-persistence",
+   "name": "School of Persistence"
+  }
+ },
+ {
+  "index": "school-of-silence-3",
+  "name": "School of Silence 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "school-of-silence-quiet-steps",
+    "name": "Quiet Steps"
+   }
+  ],
+  "class": {
+   "index": "iaijutsu-practitioner",
+   "name": "Iaijutsu Practitioner"
+  },
+  "subclass": {
+   "index": "school-of-silence",
+   "name": "School of Silence"
+  }
+ }
+]

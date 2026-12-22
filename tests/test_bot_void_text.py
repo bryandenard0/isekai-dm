@@ -27,7 +27,7 @@ def _c(**kw):
 def test_class_screen():
     s = screen(SRD, _c())
     assert PITCHES["Rogue"] == "Sneaky, precise, hits hard when the enemy is not looking."
-    assert len(PITCHES) == 12 and [b.label for b in s.buttons] == list(PITCHES)
+    assert len(PITCHES) == 14 and [b.label for b in s.buttons] == list(PITCHES)
     assert "Rogue: Sneaky, precise" in s.text and s.text.endswith(ASK)
     assert chosen_text(SRD, "class", _c(**{"class": "Rogue"})).startswith("Rogue it is. Your class sets")
 
@@ -78,3 +78,21 @@ def test_status_tour(kaito):
     tour = status_tour(SRD, kaito)
     assert "Saves: the ★ marks the two you're trained in, Dexterity and Intelligence" in tour
     assert "◆" not in tour
+
+
+def test_the_class_buttons_fit_discord():
+    """25 buttons a message, 80 characters a label, 100 an id, with real server and player ids; 2,000 a message."""
+    s = screen(SRD, _c())
+    assert len(s.buttons) <= 25 and len(s.text) < 2000
+    for b in s.buttons:
+        assert len(b.label) <= 80 and len(f"isekai:void:{'1' * 20}:{'2' * 20}:class:{b.value}") <= 100
+    assert all("(Homebrew)" in PITCHES[c] for c in ("Pugilist", "Iaijutsu Practitioner"))
+
+
+def test_an_iaijutsu_practitioner_not_a():
+    from isekai_dm.bot.kits import ARRANGEMENTS
+    from isekai_dm.rules.words import a_or_an
+    c = _c(step="scores", background="Criminal", scores=ARRANGEMENTS["Iaijutsu Practitioner"], increase={"dex": 2, "cha": 1},
+           **{"class": "Iaijutsu Practitioner"})
+    assert "for an Iaijutsu Practitioner," in screen(SRD, c).text
+    assert a_or_an("Monk") == "a Monk" and a_or_an("Iaijutsu Practitioner") == "an Iaijutsu Practitioner"

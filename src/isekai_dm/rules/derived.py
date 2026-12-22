@@ -4,7 +4,26 @@ from __future__ import annotations
 from isekai_dm.rules.abilities import modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.feats import has_feat
+from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
+
+IAI_BLADE = "iai-blade"
+
+
+def carries_iai_blade(srd: Srd, ch: Character) -> bool:
+    return any(resolve_weapon(srd, w).rules_index == IAI_BLADE for w in ch.weapons)
+
+
+def blade_sheathed(srd: Srd, ch: Character) -> bool:
+    """Outside a fight, and at the start of one, an Iaijutsu Practitioner's blade is sheathed. A Shield takes the hand
+    that would draw it."""
+    return ch.class_index == "iaijutsu-practitioner" and not ch.shield and carries_iai_blade(srd, ch)
+
+
+def light_or_no_armor(srd: Srd, ch: Character) -> bool:
+    if ch.armor is None:
+        return True
+    return "light-armor" in {c["index"] for c in srd.equipment(ch.armor).get("equipment_categories", [])}
 
 
 def armor_class(srd: Srd, ch: Character) -> int:
@@ -24,9 +43,13 @@ def armor_class(srd: Srd, ch: Character) -> int:
             ac = rule["base"] + (min(dex, cap) if cap is not None else dex)
         else:
             ac = rule["base"]
+    if ch.class_index == "pugilist" and not ch.shield and light_or_no_armor(srd, ch):       # Iron Chin
+        ac = max(ac, 12 + modifier(ch.ability_scores["con"]))
     if ch.shield:
         ac += srd.equipment("shield")["armor_class"]["base"]
     if ch.fighting_style == "defense" and ch.armor is not None:
+        ac += 1
+    if ch.subclass == "school-of-resilience" and blade_sheathed(srd, ch):    # Guarded Scabbard
         ac += 1
     return ac
 

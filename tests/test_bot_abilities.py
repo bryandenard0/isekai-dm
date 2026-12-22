@@ -514,3 +514,118 @@ def test_a_weapon_planned_for_a_shape_that_stayed_says_why(hana2):
     play(f, ability("wild-shape", option="Wolf"))
     f.plans["Hana"] = [attack(target="goblin-warrior-1", weapon="quarterstaff")]     # leaving the shape was refused
     assert "Its attacks: Bite" in "\n".join(resolve_round(f, SRD).lines)
+
+
+def test_status_in_a_fight_shows_the_fight(iris):
+    """The card is never out of date: the blade, the AC and the hit points are the fight's (Plan 11b, Task 8)."""
+    ch = iris("School of Resilience", 5)
+    core, f, me = core_with(ch)
+
+    def card():
+        return core.command("g", "u1", "status")[0].text
+    before = card()
+    me.hp -= 7
+    me.sheathed, me.ac = False, me.ac - 1
+    from isekai_dm.bot.fights import save_fight
+    save_fight(core.store, "g", f)
+    after = card()
+    assert "Iai Blade: sheathed" in before and "Iai Blade: drawn" in after
+    assert f"AC {me.ac + 1} " in before and f"AC {me.ac} " in after and f"HP {ch.max_hp - 7}/{ch.max_hp}" in after
+
+
+# --- fixes from the Plan 11b review ------------------------------------------------------------------------------------
+def held(f, me, foe):
+    """`me` has hold of `foe`, standing next to it."""
+    from isekai_dm.combat.conditions import add_condition
+    add_condition(foe, "grappled")
+    me.grappling = foe.id
+
+
+def test_a_grip_that_wins_the_fight_ends_the_turn(rocco):
+    _store, f, me = fight_with(rocco(5, "Squared Circle"), "B4")
+    foe = f.enc.combatants["goblin-warrior-1"]
+    held(f, me, foe)
+    f.plans[me.id] = check_steps(f, "u1", [ability("Dig Deep"), attack("Goblin Warrior 1", weapon="Unarmed Strike")])
+    foe.hp = 1
+    r = resolve_round(f, SRD)
+    text = "\n".join(r.lines)
+    assert r.over == "party" and "grip grinds" in text and "attacks" not in text
+    assert "dig-deep" not in me.character.resources_spent
+
+
+def test_an_attack_on_a_fallen_foe_goes_to_the_next_one(rocco):
+    _store, f, me = fight_with(rocco(3, "Squared Circle"), "B4", "B5")
+    foe = f.enc.combatants["goblin-warrior-1"]
+    held(f, me, foe)
+    f.plans[me.id] = check_steps(f, "u1", [attack("Goblin Warrior 1", weapon="Unarmed Strike")])
+    foe.hp = 1
+    text = "\n".join(resolve_round(f, SRD).lines)
+    assert "Rocco attacks Goblin Warrior 2" in text and "Rocco attacks Goblin Warrior 1" not in text
+
+
+def test_an_attack_with_nobody_left_in_reach_says_so(rocco):
+    _store, f, me = fight_with(rocco(3, "Squared Circle"), "B4", "H8")
+    held(f, me, f.enc.combatants["goblin-warrior-1"])
+    f.plans[me.id] = check_steps(f, "u1", [attack("Goblin Warrior 1")])
+    f.enc.combatants["goblin-warrior-1"].hp = 1
+    text = "\n".join(resolve_round(f, SRD).lines)
+    assert "Goblin Warrior 1 is already down." in text and f"{me.name} attacks" not in text
+
+
+def test_a_grappler_attacks_with_a_hand_free():
+    from test_bot_levelups import kit, to_three
+    _store, f, me = fight_with(to_three(kit("Barbarian"))[0], "B4")
+    foe = f.enc.combatants["goblin-warrior-1"]
+    [plain] = check_steps(f, "u1", [attack("Goblin Warrior 1")])
+    assert plain["weapon"] == "Nodachi"
+    grab = {"kind": "grapple", "target": "Goblin Warrior 1"}
+    assert check_steps(f, "u1", [grab, attack("Goblin Warrior 1")])[1]["weapon"] == "Handaxe"
+    held(f, me, foe)
+    assert check_steps(f, "u1", [attack("Goblin Warrior 1")])[0]["weapon"] == "Handaxe"
+    assert check_steps(f, "u1", [{"kind": "release"}, attack("Goblin Warrior 1")])[1]["weapon"] == "Nodachi"
+    with pytest.raises(FightError, match="needs two hands"):
+        check_steps(f, "u1", [attack("Goblin Warrior 1", weapon="Nodachi")])
+
+
+def test_a_grappler_still_takes_opportunity_attacks():
+    from test_bot_levelups import kit, to_three
+
+    from isekai_dm.combat.board import Square
+    from isekai_dm.combat.tactics import auto_opportunities
+    _store, f, me = fight_with(to_three(kit("Barbarian"))[0], "B4", "B5")
+    enc = f.enc
+    held(f, me, enc.combatants["goblin-warrior-1"])
+    enc.end_turn()
+    enc.start_turn()
+    while enc.current != "goblin-warrior-2":
+        enc.end_turn()
+        enc.start_turn()
+    enc.board.positions[me.id] = Square(0, 3)
+    enc.move(SRD, "E5", confirm=True)
+    assert any("Handaxe" in line for line in auto_opportunities(enc, SRD))
+
+
+def test_a_knocked_out_foe_slips_from_the_grip(rocco):
+    _store, f, me = fight_with(rocco(3, "Squared Circle"), "B4", "B5")
+    f.enc.nonlethal = True
+    foe = f.enc.combatants["goblin-warrior-1"]
+    held(f, me, foe)
+    foe.hp = 1
+    f.enc.start_turn()
+    assert foe.down and me.grappling is None and "grappled" not in foe.conditions
+
+
+def test_status_in_a_fight_shows_a_beast_temporary_hp_and_a_death(hana3, rocco):
+    core, f, me = core_with(hana3)
+    me.ac, me.speed = 12, 40
+    from isekai_dm.bot.fights import save_fight
+    save_fight(core.store, "g", f)
+    text = core.command("g", "u1", "status")[0].text
+    assert "AC 12   Speed 40 ft" in text
+    core, f, me = core_with(rocco(3))
+    me.temp_hp = 6
+    save_fight(core.store, "g", f)
+    assert f"HP {me.hp}/{me.max_hp} +6 temp" in core.command("g", "u1", "status")[0].text
+    me.hp, me.dead = 0, True
+    save_fight(core.store, "g", f)
+    assert "✝" in core.command("g", "u1", "status")[0].text

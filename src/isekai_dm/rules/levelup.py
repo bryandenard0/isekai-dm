@@ -18,6 +18,7 @@ from isekai_dm.rules.spellcasting import (
     learn_cantrips,
     max_spell_level,
 )
+from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, SrdLookupError, normalize
 
 MAX_LEVEL_NOW = 5
@@ -26,6 +27,7 @@ PREPARES_ON_LEVEL_UP = ("paladin", "ranger")
 
 
 DRACONIC_HP_AT_3 = 3
+QUICK_HANDS_LEVEL = 5
 
 
 def hp_gain(srd: Srd, ch: Character) -> int:
@@ -41,7 +43,7 @@ def _subclass(srd: Srd, ch: Character, name: str) -> str:
     except SrdLookupError:
         record = None
     if record is None or record["class"]["index"] != ch.class_index:
-        raise CreationError(f"'{name}' isn't a {class_name} subclass. Choose: {', '.join(s['name'] for s in options)}.")
+        raise CreationError(f"'{name}' isn't {a_or_an(class_name)} subclass. Choose: {', '.join(s['name'] for s in options)}.")
     return record["index"]
 
 
@@ -56,6 +58,9 @@ def _primal_skill(srd: Srd, ch: Character, name: str) -> str:
     if skill in ch.skill_proficiencies:
         raise CreationError(f"{ch.name} is already proficient in {srd.skill(skill)['name']}; pick another skill.")
     return skill
+
+
+RING_SKILLS = ("athletics", "acrobatics")
 
 
 def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_style: str | None = None,
@@ -86,16 +91,22 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
 
     if "subclass" in grants:
         if subclass is None:
-            raise CreationError(f"At level {level} a {class_name} chooses a subclass.")
+            raise CreationError(f"At level {level} {a_or_an(class_name)} chooses a subclass.")
         new = replace(new, subclass=_subclass(srd, ch, subclass))
     elif subclass is not None:
         raise CreationError(f"A {class_name} chooses a subclass at level 3, not level {level}.")
 
+    wrestler = new.subclass == "squared-circle" and ch.subclass is None              # Ring Training
+    if wrestler:
+        pick = normalize(skill or "")
+        if pick not in RING_SKILLS:
+            raise CreationError("The Squared Circle trains Athletics or Acrobatics: pick one.")
+        new = train_or_double(new, pick)
     if "skill" in grants:
         if skill is None:
             raise CreationError(f"At level {level} a {class_name} picks one more skill (Primal Knowledge).")
         new = replace(new, skill_proficiencies=new.skill_proficiencies | {_primal_skill(srd, ch, skill)})
-    elif skill is not None:
+    elif skill is not None and not wrestler:
         raise CreationError(f"A level {level} {class_name} doesn't pick a new skill.")
 
     if "wild_forms" in grants:
@@ -117,6 +128,13 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
         bonus = DRACONIC_HP_AT_3 if ch.subclass is None else 1
         new = replace(new, max_hp=new.max_hp + bonus, current_hp=new.current_hp + bonus)
 
+    if new.subclass == "school-of-silence" and ch.subclass is None:                  # Quiet Steps
+        new = replace(new, skill_proficiencies=new.skill_proficiencies | {"stealth"})
+    if new.subclass == "piss-and-vinegar" and ch.subclass is None:                   # Bad Attitude
+        new = replace(new, skill_proficiencies=new.skill_proficiencies | {"intimidation"})
+    if ch.class_index == "iaijutsu-practitioner" and level == QUICK_HANDS_LEVEL:
+        new = train_or_double(new, "sleight-of-hand")
+
     if "hunters_prey" in grants:
         key = normalize(hunters_prey or "")
         if key not in HUNTERS_PREY:
@@ -133,6 +151,13 @@ def level_up(srd: Srd, ch: Character, *, subclass: str | None = None, fighting_s
     new = _spell_growth(srd, ch, new, prepared=prepared, cantrips=cantrips, spellbook_add=spellbook_add,
                         savant=list(savant))
     return new
+
+
+def train_or_double(ch: Character, skill: str) -> Character:
+    """Proficiency in a skill, or Expertise for someone already proficient."""
+    if skill in ch.skill_proficiencies:
+        return replace(ch, expertise=ch.expertise | {skill})
+    return replace(ch, skill_proficiencies=ch.skill_proficiencies | {skill})
 
 
 def _lore_skills(srd: Srd, ch: Character, names: list[str]) -> Character:
