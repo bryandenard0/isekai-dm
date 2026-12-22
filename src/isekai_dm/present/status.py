@@ -87,7 +87,7 @@ def _width(line: str) -> int:
     return len(line) + sum(1 for ch in line if ord(ch) >= 0x1F300)
 
 
-def _wrap(line: str) -> list[str]:
+def wrap_line(line: str) -> list[str]:
     """One logical line as card lines of at most WIDTH columns; a continuation is indented under its first line."""
     if not line:
         return [""]
@@ -98,11 +98,13 @@ def _wrap(line: str) -> list[str]:
 
 
 def render_status(srd: Srd, ch: Character, *, fallen: bool = False, fighter: Combatant | None = None) -> str:
-    """The status window, sized for a phone: a title, a rule, and lines that never run past WIDTH. `fighter`: the
+    """The status window, sized for a phone: a title (on two lines when it is long), a rule, and lines that never run past WIDTH. `fighter`: the
     character in the fight they are in, whose Armor Class, Speed and blade are the ones that count."""
     class_name = srd.cls(ch.class_index)["name"]
     mark = " ✝" if fallen else ""
-    out = _wrap(f"STATUS · {ch.name}{mark} · Lv {ch.level} {class_name}") + ["═" * WIDTH]
+    name, level = f"STATUS · {ch.name}{mark}", f"Lv {ch.level} {class_name}"
+    title = f"{name} · {level}"
+    out = ([title] if _width(title) <= WIDTH else [*wrap_line(name), *wrap_line(level)]) + ["═" * WIDTH]
     for line in status_lines(srd, ch, fighter=fighter):
-        out += _wrap(line)
+        out += wrap_line(line)
     return "\n".join(out)

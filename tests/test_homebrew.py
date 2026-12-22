@@ -163,3 +163,8 @@ def test_credits_name_both_sources():
         for name in ("Sterling Vermin Adventuring Co.", "Open Game License", "StevTheRenegade", "Quel"):
             assert name in text, name
     assert len(CREDITS) < 2000
+
+
+def test_credits_links_open_no_previews():
+    import re
+    assert re.findall(r"https?://", CREDITS) and not re.findall(r"(?<!<)https?://", CREDITS)   # <link>: no preview

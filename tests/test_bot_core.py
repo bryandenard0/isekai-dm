@@ -577,7 +577,10 @@ def test_keep_arrives_in_aetheris(core):
     assert texts[1] == "Then it's yours."
     status = next(r for r in out if r.code)
     assert "STATUS · Haru" in status.text and status.channel == "v1"
-    assert any(t.startswith("The top line is your name, level and class.") for t in texts)
+    guide = next(t for t in texts if t.startswith("### 📖 How to read your Status"))
+    for part in (f"❤️ **HP {ch.max_hp}**", "🛡️ **AC ", "👟 **Speed 30 ft**", "💪 **STR to CHA**", "🎓 **Prof +2**",
+                 "★ **Saves**", "**Dexterity** and **Intelligence**", "🌀 **Gift**"):
+        assert sum(part in line for line in guide.splitlines()) == 1, part        # one idea to a line
     assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
                          "an invite.") and out[-1].archive
     p = core.store.load_profile("g", "Haru")

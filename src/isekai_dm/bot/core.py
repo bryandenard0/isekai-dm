@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -165,12 +166,13 @@ SRD_ATTRIBUTION = (
     "available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 "
     "International License, available at https://creativecommons.org/licenses/by/4.0/legalcode."
 )
+# A link in <angle brackets> opens no preview in Discord.
 CREDITS = f"""📜 Credits
-{SRD_ATTRIBUTION}
+{re.sub(r"(https://[^ ]+[^ .])", r"<\1>", SRD_ATTRIBUTION)}
 Rules data in machine-readable form comes from 5e-bits/5e-database (MIT License).
 The Pugilist's game mechanics are from The Pugilist Class, published by Sterling Vermin Adventuring Co. under the Open Game License version 1.0a. Copyright 2014 Sterling Vermin Adventuring Co. All Rights Reserved. The licence is in the project's repository, in src/isekai_dm/homebrew.
 The Iaijutsu Practitioner is our own version of a class by StevTheRenegade, inspired by the Iaijutsu Swordsman by D&D Wiki user Quel.
-Item icons from game-icons.net, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
+Item icons from game-icons.net, licensed under CC BY 3.0 (<https://creativecommons.org/licenses/by/3.0/>).
 🌀 Gifts are this world's house rules, not standard D&D."""
 
 
