@@ -1312,4 +1312,5 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                 else:
                     notes.append(f"{c.name} repeats the save against {conc.name}: {shown} vs DC {conc.dc}. "
                                  f"Still {EFFECT_WORDS.get(cond, cond.title())}.")
+        self._drop_empty_holds()
         return notes

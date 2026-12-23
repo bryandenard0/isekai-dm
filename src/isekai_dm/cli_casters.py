@@ -11,7 +11,7 @@ from isekai_dm.bot.store import SqliteStore
 from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to
 from isekai_dm.srd import load_srd
 
-CASTERS_SEED = 581
+CASTERS_SEED = 126
 WHO = {"u1": "Mira", "u2": "Sora", "u3": "Rin"}
 SPELLS = {"Sora": ("bless", "cure-wounds", "guiding-bolt", "healing-word", "spiritual-weapon"),
           "Rin": ("counterspell", "magic-missile", "shield", "sleep", "thunderwave", "scorching-ray")}
@@ -23,18 +23,24 @@ def _spec(reason: str, starts: list[str], **foes: str) -> dict:
 
 
 CELLAR = _spec("Two robed figures look up from a very secret meeting.", ["B4", "B5"], Cultist_Fanatic="F4",
-               Priest_Acolyte="F6")
+               Cultist="F6")
 CHAPEL = _spec("The Priest of the cellar chapel shuts the door behind him.", ["B4", "B5"], Priest="F4")
-GROVE = _spec("The last of the cult has made a friend in the grove.", ["B4", "B5", "A3"], Cultist_Fanatic="G4",
-              Dryad="H6")
+STAIRS = _spec("The last of the cult is waiting at the top of the stairs.", ["B4", "B5", "A3"], Cultist_Fanatic="G4",
+               Cultist="H6")
+GROVE = _spec("The grove has had enough of visitors.", ["B4", "B5", "A3"], Dryad="H4", Awakened_Tree="G6")
 TALES = ("One word from under the hood, and Mira stops mid-swing, eyes wide open.",
-         "Light falls on the cultist, the word breaks, and Mira's arm remembers what it was doing.",
-         "The cultist goes down among the candles.", "The last robe folds up on the floor, with nobody left to pray for.",
+         "Light falls on the cultist, the word breaks, and Mira's arm finishes what it started.",
+         "The hood slips. Whoever is under it has stopped smiling.",
+         "The cultist goes down among the candles, still trying to say something.",
          "Steel rings on the altar rail. The Priest hasn't raised his voice yet.",
          "Bleeding, he says the last prayer he has, and pale shapes begin to wheel around him.",
          "The shapes go out like lamps. So does he.",
-         "A spell comes apart in the air like wet paper. Then the ground itself takes hold of Sora.",
-         "The last of the cult falls. The tree with a face has not finished.", "The roots let go, all at once.")
+         "A spell comes apart in the air like wet paper. Rin turns a page.",
+         "The hood falls, and nobody is under orders any more.", "The stairs are clear.",
+         "The ground takes hold of Sora and Rin, root by root. Something large leans over Mira.",
+         "The Dryad flinches, and the vines forget what they were holding.",
+         "The face goes out of the bark. The tree it was hiding behind has not finished.",
+         "The last trunk comes down, slowly, the way trees do.")
 
 
 class CastersClient:
@@ -50,8 +56,11 @@ class CastersClient:
             tool_result("", ("c2", CHAPEL, "start_fight"), usage=WARM),
             text_result("He doesn't shout. He just starts to pray.", WARM),
             text_result("The chapel is quiet, and the way out leads up into trees.", WARM),
-            text_result("The stairs from the chapel come out in a grove, where Rin is waiting with a book.", WARM),
-            tool_result("", ("c3", GROVE, "start_fight"), usage=WARM),
+            text_result("Rin is waiting at the foot of the stairs, with a book.", WARM),
+            tool_result("", ("c3", STAIRS, "start_fight"), usage=WARM),
+            text_result("A hood turns. A hand comes up.", WARM),
+            text_result("Past the last step there are trees, and no birds at all.", WARM),
+            tool_result("", ("c4", GROVE, "start_fight"), usage=WARM),
             text_result("The trees lean in. One of them has a face.", WARM),
             text_result("The grove breathes out. It bears you no grudge, it seems.", WARM)]
 
@@ -75,7 +84,7 @@ def _hero(srd, name: str):
 
 
 def casters_dry_run(seed: int = CASTERS_SEED) -> None:
-    from isekai_dm.bot.fights import can_plan, load_fight
+    from isekai_dm.bot.fights import load_fight
     from isekai_dm.bot.profiles import change_profile
     clock = DemoClock()
     clock.now = DM_START
@@ -111,9 +120,11 @@ def casters_dry_run(seed: int = CASTERS_SEED) -> None:
 
     def turn(player: str, first: bool) -> None:
         fight = fighting()
-        if fight is None or player not in fight.fighters or not can_plan(fight, WHO[player]):
+        if fight is None or player not in fight.fighters:
             return
         me, board = fight.enc.combatants[WHO[player]], fight.enc.board
+        if not me.in_fight:                    # anyone only held posts a plan, in case someone frees them first
+            return
         foes = [c for c in fight.enc.combatants.values() if c.side == "enemy" and c.conscious]
         if "vines" in me.effects:
             cmd(player, "do", "do escape", action="escape")
@@ -167,7 +178,7 @@ def casters_dry_run(seed: int = CASTERS_SEED) -> None:
     play("I kick the door in.")
     print("=== The Priest's last word ===")
     play("Behind the altar. There's another door.")
-    print("=== The grove ===")
+    print("=== The top of the stairs ===")
     print("(The next session. Rin is here too, with Counterspell ready.)")
     core.command(SERVER, "u1", "session_end")
     wait()
@@ -177,3 +188,5 @@ def casters_dry_run(seed: int = CASTERS_SEED) -> None:
     cmd("u1", "session_start", "session start")
     wait(1)
     play("Up the stairs, before anyone hears us.")
+    print("=== The grove ===")
+    play("We walk into the trees. Politely.")

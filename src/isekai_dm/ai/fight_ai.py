@@ -12,7 +12,9 @@ FIGHT_TOOL = {
         "from then on runs every move, attack and enemy turn. After it starts, describe the moment the fight breaks "
         "out in a sentence or two and stop. Keep fights fair: level-1 characters face weak monsters (CR 1/4 at most). "
         "Some monsters cast spells: a Priest Acolyte or a Sprite fits any level, a Dust Mephit level 2 and up, a Dryad, "
-        "an Imp or a Quasit level 4 and up, a Cultist Fanatic, a Druid or a Priest level 5. The engine casts for them."),
+        "an Imp or a Quasit level 4 and up, a Cultist Fanatic, a Druid or a Priest level 5. Use at most "
+        "one Priest Acolyte, Dryad, Imp, Cultist Fanatic, Druid or Priest in a fight, with guards that don't cast; Sprites, "
+        "Dust Mephits and Quasits may come in groups. The engine casts for them."),
     "strict": True,
     "input_schema": {
         "type": "object",

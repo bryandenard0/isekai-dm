@@ -80,6 +80,7 @@ class HoldingFeatures:
             elif c.in_fight and self._fall_asleep(conc, c):
                 notes.append(f"💤 {c.name} falls asleep: {save.shown} vs DC {conc.dc}. Damage wakes them, or someone "
                              "within 5 feet using an action.")
+        self._drop_empty_holds()
         return notes
 
     def _fall_asleep(self: Encounter, conc: Concentration, c: Combatant) -> bool:
@@ -96,6 +97,12 @@ class HoldingFeatures:
         for _, name in mine:
             self._lift(c, name)
 
+    def _drop_empty_holds(self: Encounter) -> None:
+        """A hold that holds no one is over: its caster stops concentrating."""
+        for caster_id, conc in list(self.concentration.items()):
+            if conc.spell in HOLDERS and not conc.effects:
+                del self.concentration[caster_id]
+
     def _wakes(self: Encounter, c: Combatant) -> list[str]:
         """Sleep and Hypnotic Pattern let go of a creature that's hurt or shaken."""
         was = {x for x in (ASLEEP, DROWSY, HYPNOTIZED) if x in c.effects}
@@ -104,6 +111,7 @@ class HoldingFeatures:
         for conc in self.concentration.values():
             if conc.spell in ("sleep", "hypnotic-pattern"):
                 self._free_from(conc, c)
+        self._drop_empty_holds()
         c.effects -= was
         if not c.in_fight:
             return []

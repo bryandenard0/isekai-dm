@@ -89,7 +89,7 @@ def test_what_wakes_a_sleeper(wizard3, mira):
     enc, _, (gob, _) = party_fight(wizard3, [mira])
     asleep(enc, "Rin", "goblin-1")
     notes = enc.after_damage("goblin-1", apply_hit(gob, [(3, "slashing")]))
-    assert "☀️ Goblin Warrior wakes." in notes and gob.conscious and enc.concentration["Rin"].effects == []
+    assert "☀️ Goblin Warrior wakes." in notes and gob.conscious and "Rin" not in enc.concentration
     enc.concentration.clear()
     asleep(enc, "goblin-1", "Mira")
     asleep_too = enc.combatants["Mira"]
@@ -242,8 +242,10 @@ def test_the_round_does_not_wait(fighter1):
     paralyzed(f, me)
     assert not can_plan(f, me.name) and waiting(f) == [] and everyone_planned(f)
     assert f"💫 {me.name} is Paralyzed and can't act." in round_prompt(f)
-    with pytest.raises(FightError, match="Paralyzed"):
+    me.effects.add("groveling")
+    with pytest.raises(FightError, match="grovel"):                  # that turn is lost whatever anyone does
         check_steps(f, "u1", [{"kind": "dodge"}])
+    me.effects.discard("groveling")
     lines = resolve_round(f, SRD).lines
     assert lines.count(f"💫 {me.name} is Paralyzed and can't act.") == 1
     assert not any("hesitates" in line for line in lines)

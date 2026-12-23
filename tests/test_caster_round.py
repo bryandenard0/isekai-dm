@@ -45,7 +45,8 @@ def caster_round(kaito, mira):
     return resolve_round(f, SRD).lines
 
 
-def test_a_casters_round_reads_well(kaito, mira):
+def test_a_casters_round_reads_well(kaito, mira, monkeypatch):
+    monkeypatch.setattr("isekai_dm.bot.fights.LONE_CASTERS", frozenset())      # two at once, to read them both
     assert caster_round(kaito, mira) == [
         "🏃 Priest 1 moves to E4 (10 ft, 20 ft left).",
         "✨ Priest 1 casts Spirit Guardians.",

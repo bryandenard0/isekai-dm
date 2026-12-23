@@ -66,6 +66,7 @@ from isekai_dm.bot.fights import (
     end_fight,
     everyone_planned,
     extend,
+    fighter_line,
     fighter_of,
     hidden,
     hound_after,
@@ -962,8 +963,7 @@ class BotCore:
         engine = "\n".join(lines)
         self.store.append_log(server, party, now, "roll", "bot", engine)
         out = _replies(engine, channel=turn.thread) if engine else []
-        fighters = [f"{c.name}: {c.hp}/{c.max_hp} HP" + ("" if c.conscious else " (down)")
-                    for c in fight.enc.combatants.values() if c.side == "party" and not c.left]
+        fighters = [fighter_line(c) for c in fight.enc.combatants.values() if c.side == "party" and not c.left]
         story = self.dm.narrate_round(server, party, fighters, lines)
         if story:
             out += _replies(story, channel=turn.thread)

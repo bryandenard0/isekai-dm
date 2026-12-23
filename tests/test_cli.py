@@ -432,12 +432,13 @@ def test_casters_dry_run(capsys):
     main(["bot", "--dry-run", "casters"])
     assert capsys.readouterr().out == out
     steps = ["=== Two against the cellar ===", "Cultist Fanatic 1 casts Hold Person.", "Failure: Paralyzed.",
-             "Mira is Paralyzed and can't act", "to keep concentrating on Hold Person",
-             "concentration breaks: Hold Person ends", "🏁 The fight is over: the party wins.",
+             "Mira can still post a plan", "to keep concentrating on Hold Person",
+             "concentration breaks: Hold Person ends", "Mira attacks Cultist Fanatic 1", "🏁 The fight is over: the party wins.",
              "=== The Priest's last word ===", "Sora and Mira are blessed", "Priest 1 casts Spirit Guardians.",
-             "👻 Spirit Guardians: Sora", "concentration breaks: Spirit Guardians ends", "=== The grove ===",
+             "👻 Spirit Guardians: Sora", "concentration breaks: Spirit Guardians ends", "=== The top of the stairs ===",
              "Cultist Fanatic 1 casts Hold Person.", "↩️ Rin answers with Counterspell", "The spell comes to nothing.",
-             "Dryad 1 casts Entangle.", "Restrained", "Sora: /do escape", "The vines wither.",
+             "=== The grove ===", "Dryad 1 casts Entangle.", "Restrained", "Sora: /do escape", "The vines wither.",
+             "Sora is already free.",
              "🏁 The fight is over: the party wins."]
     at = 0
     for step in steps:

@@ -26,6 +26,7 @@ from isekai_dm.combat.abilities import (
     run_ability,
     same_name,
 )
+from isekai_dm.combat.blessings import _names
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
@@ -160,6 +161,18 @@ def _terrain(spec_terrain) -> dict[str, list[str]]:
     return out
 
 
+# Two of these in one fight cost a party far more than their XP says (tests/test_caster_balance.py)
+LONE_CASTERS = frozenset({"priest-acolyte", "dryad", "imp", "cultist-fanatic", "druid", "priest"})
+
+
+def _check_casters(enemies: list[Combatant]) -> None:
+    found = [c for c in enemies if c.monster_index in LONE_CASTERS]
+    if len(found) > 1:
+        raise FightError(f"Only one of these casters fits in a fight, not {len(found)}: Priest Acolyte, Dryad, Imp, "
+                         "Cultist Fanatic, Druid or Priest. Give it guards that don't cast; Sprites, Dust Mephits and "
+                         "Quasits may come in groups.")
+
+
 def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: random.Random,
                 now: float, players=None, kind: str = "tutorial") -> Fight:
     """Check the DM's layout against the rules and the budget, then roll initiative. Fighters are `players` (the
@@ -206,6 +219,8 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
     budget = sum(XP_PER_FIGHTER[min(ch.level, max(XP_PER_FIGHTER))] for ch in characters.values())
     if kind in ("tutorial", "adventure") and xp > budget:
         raise FightError(f"Those enemies are worth {xp} XP; this party can face {budget} at most.")
+    if kind in ("tutorial", "adventure"):
+        _check_casters(enemies)
     light = LIGHT.get(spec.get("light", "bright"))
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
@@ -272,6 +287,10 @@ def round_prompt(fight: Fight) -> str:
     idle = [why for n in fight.fighters.values() if (why := why_idle(fight.enc.combatants[n]))]
     if idle and not planners(fight):
         return "\n".join([f"Round {fight.round}.", *idle, "Nobody can act, so the round plays out now."])
+    held = [c.name for c in (fight.enc.combatants[n] for n in fight.fighters.values())
+            if why_idle(c) and GROVELING not in c.effects]
+    if held:
+        idle.append(f"{_names(held)} can still post a plan, in case someone frees them first.")
     return "".join(f"{why}\n" for why in idle) + (f"Round {fight.round}. Post what you do, in any order: move, attack, cast, hide… (A message starting with "
             f"( is table talk.) The round plays out when everyone has posted, or <t:{int(fight.deadline)}:R>.")
 
@@ -315,9 +334,9 @@ def fighter_of(fight: Fight, player: str) -> Combatant:
     if name is None:
         raise FightError("You're not in this fight.")
     c = fight.enc.combatants[name]
-    if why_idle(c):
+    if GROVELING in c.effects:               # nothing gives this turn back; anyone else held may be freed in time
         raise FightError(why_idle(c))
-    if not c.conscious:
+    if not c.in_fight:
         raise FightError(f"{c.name} is out of the fight for now.")
     return c
 
@@ -567,6 +586,12 @@ def echo(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
     return f"{text}\n{warn}" if warn else text
 
 
+def fighter_line(c: Combatant) -> str:
+    """A fighter as the narrator hears of them: asleep or held isn't down."""
+    from isekai_dm.present.board_text import state_words
+    return f"{c.name}: {c.hp}/{c.max_hp} HP" + (" (down)" if c.down else state_words(c))
+
+
 # --- the round timer ---------------------------------------------------------------------------------
 ALREADY_EXTENDED = "Someone already asked for more time this round."
 
@@ -636,6 +661,9 @@ def cast_targets(enc: Encounter, srd: Srd, me: Combatant, s: dict) -> list[str] 
         if not named:
             raise ActionError("No one in range is hurt.")
         return named[:p.max_targets]
+    if p.index == "bless" and named and enc.combatants[named[0]].side == me.side:      # a step names one: the rest go near
+        most = enc._boon_targets(me, p, [], s.get("slot") or p.level)
+        return [*named, *(n for n in most if n not in named)][:max(len(most), 1)]
     return named or None
 
 
@@ -721,6 +749,8 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
     if k in GRIPS:
         fight.attacked.add(me.id)
         return enc.grapple(srd, s["target"]) if k == "grapple" else enc.shove(srd, s["target"], s["option"])
+    if k == "escape" and not enc.grapplers_of(me.id) and enc._vines_on(me) is None:
+        return [f"🌿 {me.name} is already free."]            # it ended before their turn; the action isn't spent
     if k == "escape":
         return enc.escape_grapple(srd)[1]
     if k == "release":

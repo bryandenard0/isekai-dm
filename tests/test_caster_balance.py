@@ -9,7 +9,7 @@ from functools import cache
 import pytest
 from test_bot_levelups import SRD, kit, to_three
 
-from isekai_dm.bot.fights import MAX_PER_MONSTER, XP_PER_FIGHTER, cr_cap
+from isekai_dm.bot.fights import LONE_CASTERS, MAX_PER_MONSTER, XP_PER_FIGHTER, cr_cap
 from isekai_dm.bot.kits import ARRANGEMENTS
 from isekai_dm.bot.levelups import suggested_choices
 from isekai_dm.bot.pregens import build_pregen
@@ -109,10 +109,12 @@ def _fight(heroes, monsters: list[str], seed: int) -> bool:
 
 
 def lineup(caster: str | None, xp: int, level: int, seed: int) -> list[str]:
-    """A full budget of plain monsters worth `xp` each, with the caster in the first one's place."""
+    """A full budget of plain monsters worth `xp` each, with casters in the first places: one of a kind that start_fight
+    allows once, two of a kind that may come in groups."""
     count = min(MAX_PER_MONSTER, len(PARTY) * XP_PER_FIGHTER[level] // xp)
     monsters = [PLAIN[xp][(seed + i) % 3] for i in range(count)]
-    return [caster, *monsters[1:]] if caster else monsters
+    many = 0 if caster is None else 1 if caster in LONE_CASTERS else 2
+    return [caster] * many + monsters[many:]
 
 
 @cache

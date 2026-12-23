@@ -126,11 +126,12 @@ When combat breaks out, the DM describes the battlefield (SRD monsters, walls an
 **Enemies cast spells too.** Priest Acolytes, Sprites, Dust Mephits, Dryads, Imps, Quasits, Cultist Fanatics, Druids and Priests use the spells in their stat blocks, by fixed rules in the engine; the AI never picks a spell.
 
 - **What it costs them:** a use for the day, and concentration. Hit the caster: a failed Constitution save ends what it's holding.
-- **When it's you:** the thread says who can't act and why. A round never waits for someone who is asleep or Paralyzed. **`/do escape`** breaks out of vines, and **`/do help <ally>`** wakes a sleeper next to you.
+- **When it's you:** the thread says who can't act and why. A round never waits for someone who is asleep or Paralyzed, but they can still post a plan: it plays if someone frees them before their turn. **`/do escape`** breaks out of vines, and **`/do help <ally>`** wakes a sleeper next to you.
 - **Counterspell** works by itself, when a foe you can see within 60 feet casts a level 2 or higher spell. **`/ability name:Counterspell option:off`** switches it off.
+- **One dangerous caster a fight:** two at once are far deadlier than their XP says, so the engine lets the DM use only one Priest Acolyte, Dryad, Imp, Cultist Fanatic, Druid or Priest at a time. Sprites, Dust Mephits and Quasits may come in groups.
 - **A Priest saves Spirit Guardians** until it has lost half its hit points.
 
-`isekai-dm bot --dry-run casters` shows a Hold Person broken by a hit, a Priest's last prayer, a Counterspell and a Dryad's vines, offline.
+`isekai-dm bot --dry-run casters` shows a Hold Person, a Priest's last prayer, a Counterspell and a Dryad's vines, offline.
 
 A fight survives a bot restart and a session ending; it resumes at the next session. `isekai-dm bot --dry-run fight` shows a whole fight offline; add `--boards DIR` to save every board image it posts. The images need Pillow, which comes with the `bot` extra; without it, every post uses the text board.
 
