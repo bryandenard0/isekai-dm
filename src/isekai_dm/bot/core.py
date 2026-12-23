@@ -70,6 +70,7 @@ from isekai_dm.bot.fights import (
     fighter_of,
     hidden,
     hound_after,
+    last_revivify,
     load_fight,
     next_round,
     opening_text,
@@ -994,12 +995,13 @@ class BotCore:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
         now = self.clock()
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
+        saved = last_revivify(fight, self.srd)
         dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead]
         knocked = end_fight(self.store, server, fight)
         rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
                   for p, n in dead}
         notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
-        learned = []
+        learned = list(saved)
         for name in fight.fighters.values():
             if any(n == name for _, n in dead):
                 continue
@@ -1023,7 +1025,7 @@ class BotCore:
             self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))
             return _replies("\n".join([*lines, *learned]), channel=fight.thread)
         result = "won" if winner == "party" else "fell"
-        note = f"The fight is over: the party {result}."
+        note = " ".join([f"The fight is over: the party {result}.", *saved])
         if knocked:
             note += (f" Knocked out, now awake at 1 HP: {', '.join(knocked)}. Write what being knocked out cost "
                      "them (lost gold, an injury, a debt to whoever saved them).")

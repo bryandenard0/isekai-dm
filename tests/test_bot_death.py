@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from isekai_dm.bot.fights import _death_lines, resolve_round, start_fight
+from isekai_dm.bot.fights import _death_lines, last_revivify, load_fight, resolve_round, start_fight
 from isekai_dm.bot.pregens import build_pregen
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.bot.sessions import here
@@ -334,3 +334,61 @@ def test_a_newcomer_in_an_adventure_never_dies_round_after_round():
         f.plans = {n: [] for n in f.fighters.values()}
         resolve_round(f, SRD)
         assert not rin.dead and rin.death_failures == 0 and not f.enc.dying(rin)
+
+
+# --- Plan 13: the last chance -------------------------------------------------------------------------------------
+def _with_cleric(core, *, scroll=False, diamond=False, ago=2):
+    """Kaito has died `ago` rounds before the party wins; Mira is a level 5 Cleric with Revivify prepared."""
+    from dataclasses import replace
+
+    from isekai_dm.rules import gear
+    from isekai_dm.rules.items import Item
+    core_fight(core)
+    f = load_fight(core.store, "g", "Lanterns")
+    k, m = f.enc.combatants["Kaito"], f.enc.combatants["Mira"]
+    ch = replace(build_pregen(SRD, "sora"), name="Mira", level=5, prepared_spells=("revivify",))
+    if scroll:
+        ch = gear.add(SRD, ch, Item("", "spell-scroll", spell="revivify"))
+    if diamond:
+        ch = gear.add(SRD, ch, Item("", "diamond"))
+    m.character = ch
+    f.enc.round = 1 + ago
+    k.hp, k.dead, k.died_round = 0, True, 1
+    _over(f)
+    return f, k, m
+
+
+def _held(m):
+    from isekai_dm.rules import gear
+    return [i.key for i in gear.items_of(SRD, m.character) if i.key in ("diamond", "spell-scroll")]
+
+
+def test_the_last_chance(core):
+    f, k, m = _with_cleric(core, scroll=True, diamond=True)
+    [line] = last_revivify(f, SRD)
+    assert (k.dead, k.hp) == (False, 1) and _held(m) == ["diamond"]
+    assert "Mira" in line and "Kaito" in line and "Spell Scroll" in line
+    assert last_revivify(f, SRD) == []
+
+
+def test_the_last_chance_with_a_diamond_reaches_the_thread(core):
+    f, _, m = _with_cleric(core, diamond=True)
+    said = "\n".join(r.text for r in core._fight_over("g", f, "party"))
+    assert "Diamond" in said and "level 3 slot" in said and "has died" not in said
+    assert core.store.character_of("g", "u1").current_hp == 1 and _held(m) == []
+
+
+@pytest.mark.parametrize("why", ["late", "no diamond", "no slot", "helper down", "lost"])
+def test_when_the_death_stands(core, why):
+    f, k, m = _with_cleric(core, diamond=why != "no diamond", ago=11 if why == "late" else 10)
+    if why == "no slot":
+        from dataclasses import replace
+        m.character = replace(m.character, slots_expended={3: 2})
+    if why == "helper down":
+        m.hp = 0
+    if why == "lost":
+        for c in f.enc.combatants.values():
+            if c.side == "enemy":
+                c.dead, c.hp = False, 5
+        m.hp, m.knocked_out = 0, True
+    assert last_revivify(f, SRD) == [] and k.dead

@@ -1,4 +1,4 @@
-"""Using an item in a fight: potions, the Wand of Magic Missiles and the Pearl of Power. Mixed into Encounter."""
+"""Using an item in a fight: potions, Spell Scrolls, the Wand of Magic Missiles and the Pearl of Power. Mixed into Encounter."""
 from __future__ import annotations
 
 import re
@@ -12,12 +12,14 @@ from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import add_condition
 from isekai_dm.combat.hp import grant_temp_hp, heal
 from isekai_dm.rules import gear
+from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import parse, roll
-from isekai_dm.rules.items import Item, ItemError, item_name
-from isekai_dm.rules.spellcasting import SpellError
+from isekai_dm.rules.items import SCROLL, Item, ItemError, item_name, on_spell_list
+from isekai_dm.rules.spellcasting import SpellError, casting_ability, max_slots, spell_ability
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd
+from isekai_dm.srd.spell_profiles import spell_profile
 
 if TYPE_CHECKING:
     from isekai_dm.combat.encounter import Encounter
@@ -31,7 +33,12 @@ WAND_MOST = 3                    # charges in one use
 PEARL_MOST = 3                   # the highest slot level a pearl brings back
 INVISIBLE = "invisible"
 FILLER = frozenset({"a", "an", "the", "my", "our", "of", "one", "some", "last"})
+SCROLL_CHECK_DC = 10              # plus the spell's level, for a scroll above what the reader can cast
 OTHER_WORDS = {"health": "healing", "heal": "healing", "potions": "potion", "missile": "missiles"}
+
+
+class ScrollFails(Exception):
+    """The reader couldn't master a scroll above their level: the scroll is gone, and nothing is cast."""
 
 
 @dataclass(frozen=True)
@@ -42,13 +49,25 @@ class UseResult:
     spell: SpellResult | None = None
 
 
-def _usable(ch: Character, item: Item) -> bool:
+def _usable(srd: Srd, ch: Character, item: Item) -> bool:
+    if item.key == SCROLL:
+        return on_spell_list(srd, ch, item.spell)
     return item.key in (*POTIONS, gear.MISSILES) or (item.key == gear.PEARL and item.attuned)
 
 
 def usable_items(srd: Srd, ch: Character) -> list[Item]:
     """What this character could use on a turn."""
-    return [i for i in gear.items_of(srd, ch) if _usable(ch, i)]
+    return [i for i in gear.items_of(srd, ch) if _usable(srd, ch, i)]
+
+
+def _why_not(srd: Srd, c: Combatant, item: Item) -> str:
+    name = item_name(srd, item)
+    if item.key == SCROLL:
+        kind = srd.cls(c.character.class_index)["name"]
+        return f"{c.name} can't read the {name}: it isn't on the {kind} spell list."
+    if item.key == gear.PEARL:
+        return f"{c.name} isn't attuned to the {name}."
+    return f"The {name} isn't something to use in a fight."
 
 
 def _words(text: str) -> set[str]:
@@ -73,6 +92,9 @@ def find_usable(srd: Srd, c: Combatant, text: str, gone: set[str] = frozenset())
         spent = next((i for i in have if i.id == text), None) or next(iter(meant(have)), None)
         if spent is not None:
             raise ActionError(f"{c.name} has no other {item_name(srd, spent)}.")
+        other = next(iter(meant(gear.items_of(srd, ch))), None)
+        if other is not None:
+            raise ActionError(_why_not(srd, c, other))
         names = ", ".join(dict.fromkeys(item_name(srd, i) for i in left)) or "none"
         raise ActionError(f"{c.name} has no {text} to use. Items: {names}.")
     potions = sorted((i for i in found if i.key in HEALING), key=lambda i: list(HEALING).index(i.key))
@@ -83,8 +105,9 @@ def find_usable(srd: Srd, c: Combatant, text: str, gone: set[str] = frozenset())
 
 class ItemFeatures:
     def use_item(self: Encounter, srd: Srd, item_id: str, *, target: str | None = None, at: str | None = None,
-                 aim: str | None = None, amount: int | None = None) -> UseResult:
-        """The acting character uses something from their pack. Every check runs before anything is spent."""
+                 aim: str | None = None, amount: int | None = None, targets: list[str] | None = None) -> UseResult:
+        """The acting character uses something from their pack. Every check runs before anything is spent. `targets`: for a
+        scroll whose spell takes several."""
         c = self.actor
         if c.character is None:
             raise ActionError(f"{c.name} carries nothing to use.")
@@ -100,7 +123,44 @@ class ItemFeatures:
             return self._missiles(srd, c, item, target, 1 if amount is None else amount)
         if item.key == gear.PEARL:
             return self._pearl(srd, c, item)
-        raise ActionError(f"The {item_name(srd, item)} isn't something to use in a fight.")
+        if item.key == SCROLL:
+            return self._scroll(srd, c, item, targets or ([target] if target else []), at, aim)
+        raise ActionError(_why_not(srd, c, item))
+
+    def _scroll(self: Encounter, srd: Srd, c: Combatant, item: Item, targets: list[str], at: str | None,
+                aim: str | None) -> UseResult:
+        """Read a scroll: its spell with no slot. One above the reader's level takes an ability check first, and it's used
+        up either way."""
+        if not on_spell_list(srd, c.character, item.spell):
+            raise ActionError(_why_not(srd, c, item))
+        level = spell_profile(srd, item.spell).level
+        said: list[str] = []
+
+        def master() -> None:
+            ok, line = self.master_scroll(srd, c, item)
+            said.append(line)
+            if not ok:
+                raise ScrollFails
+        head = f"📜 {c.name} reads a {item_name(srd, item)}."
+        try:
+            result = self.cast(srd, item.spell, targets=targets, at=at, aim=aim, item_level=level, on_action=master)
+        except SpellError as e:
+            raise ActionError(str(e)) from e
+        except ScrollFails:
+            return UseResult(head + said[0])
+        return UseResult(head + said[0], spell=result)
+
+    def master_scroll(self: Encounter, srd: Srd, c: Combatant, item: Item) -> tuple[bool, str]:
+        """The scroll is used up, and a spell above the reader's level takes a check: (whether it works, what to say)."""
+        c.character = gear.remove(srd, c.character, item.id)[0]
+        level = spell_profile(srd, item.spell).level
+        if level <= max(max_slots(srd, c.character), default=0):
+            return True, ""
+        ability = spell_ability(srd, c.character, item.spell) or casting_ability(srd, c.character)
+        check = self._skill_check(srd, c, ability, None, SCROLL_CHECK_DC + level)
+        line = f" It's above {c.name}'s level: {ABILITY_NAMES[ability]} check {check.total} vs DC {check.dc}, "
+        return check.success, line + ("a success." if check.success else
+                                      "a failure. The words fade and the scroll is gone.")
 
     def _potion(self: Encounter, srd: Srd, c: Combatant, item: Item, who: Combatant) -> UseResult:
         name = item_name(srd, item)
@@ -155,7 +215,7 @@ class ItemFeatures:
     def _pearl(self: Encounter, srd: Srd, c: Combatant, item: Item) -> UseResult:
         name, ch = item_name(srd, item), c.character
         if not item.attuned:
-            raise ActionError(f"{c.name} isn't attuned to the {name}.")
+            raise ActionError(_why_not(srd, c, item))
         if item.spent:
             raise ActionError(f"The {name} is spent until a Long Rest.")
         level = max((n for n, spent in ch.slots_expended.items() if spent and n <= PEARL_MOST), default=None)

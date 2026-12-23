@@ -61,7 +61,7 @@ CATALOGUE: dict[str, MagicItem] = {m.key: m for m in (
            spellcaster=True),
     _magic("wand-of-the-war-mage-1", "Wand of the War Mage +1", "Uncommon", "held",
            "+1 to spell attack rolls, which ignore Half Cover.", attune=True, spellcaster=True),
-    _magic("wand-of-magic-missiles", "Wand of Magic Missiles", "Uncommon", "held",
+    _magic("wand-of-magic-missiles", "Wand of Magic Missiles", "Uncommon", None,
            "An action and 1 to 3 of its 7 charges cast Magic Missile at that level."),
     _magic("cloak-of-elvenkind", "Cloak of Elvenkind", "Uncommon", "cloak",
            "Advantage on Stealth checks, and you're harder to spot.", attune=True),

@@ -214,9 +214,8 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
 REVIVIFY_ROUNDS = 10   # one minute
 
 
-def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
-    """Revivify (SRD 5.2.1): a creature that died within the last minute returns with 1 Hit Point. The diamond
-    (300+ GP) is consumed; the caller spends it."""
+def check_revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
+    """Raise ActionError if Revivify can't bring this creature back."""
     if c.left:
         raise ActionError(f"{c.name} has run off.")
     if not c.dead:
@@ -225,6 +224,12 @@ def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
         raise ActionError("Too late: Revivify works within a minute of death.")
     if not diamond:
         raise ActionError("Revivify needs a diamond worth 300 gp, and it's used up.")
+
+
+def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
+    """Revivify (SRD 5.2.1): a creature that died within the last minute returns with 1 Hit Point. The diamond
+    (300+ GP) is consumed; the caller spends it."""
+    check_revivify(c, now_round, diamond=diamond)
     c.dead, c.died_round, c.hp = False, None, 1
     _wake(c)
 

@@ -11,9 +11,11 @@ from isekai_dm.combat.casting import casting_numbers, spell_save_edges
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import IMPLIES, add_condition, effective_speed, remove_condition
 from isekai_dm.combat.holding import ASLEEP, DROWSY, HYPNOTIZED, VINES
-from isekai_dm.combat.hp import apply_hit, heal, revivify
+from isekai_dm.combat.hp import apply_hit, check_revivify, heal, revivify
 from isekai_dm.combat.sight import can_see
+from isekai_dm.rules import gear
 from isekai_dm.rules.dice import parse, roll
+from isekai_dm.rules.items import DIAMOND, Item
 from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, spell_profile
@@ -28,11 +30,19 @@ EFFECT_WORDS = {SLOW: "slowed", HYPNOTIZED: "dazed", BLESSED: "blessed", DROWSY:
                 VINES: "caught in the vines"}
 
 
+def diamond_of(c: Combatant) -> Item | None:
+    """A diamond in this character's pack, for Revivify."""
+    if c.character is None:
+        return None
+    return next((i for i in gear.items_of(load_srd(), c.character) if i.key == DIAMOND), None)
+
+
 class LastingSpellFeatures:
     """What concentration spells do on later turns."""
 
     # --- before casting ----------------------------------------------------------------------------------------
-    def _castable_now(self: Encounter, p: SpellProfile, targets: list[str]) -> None:
+    def _castable_now(self: Encounter, p: SpellProfile, targets: list[str], caster: Combatant,
+                      from_item: bool = False) -> None:
         """Refuse what can't work, before anything is spent."""
         if p.index == "counterspell":
             raise SpellError("Counterspell works by itself, when a foe casts a level 2 or higher spell. Nothing was spent.")
@@ -40,7 +50,7 @@ class LastingSpellFeatures:
             if len(targets) != 1:
                 raise SpellError("Revivify touches one creature; name exactly one.")
             try:
-                revivify(self._get(targets[0]), self.round, diamond=False)
+                check_revivify(self._get(targets[0]), self.round, diamond=from_item or diamond_of(caster) is not None)
             except ActionError as e:
                 raise SpellError(str(e)) from e
 
@@ -53,6 +63,17 @@ class LastingSpellFeatures:
         if metamagic:
             raise SpellError(f"Metamagic changes a casting; {p.name} is already cast.")
         return True
+
+    def _revive(self: Encounter, p: SpellProfile, caster: Combatant, targets: list[Combatant],
+                from_item: bool) -> list[str]:
+        if p.index != "revivify":
+            return []
+        lost, diamond = [], None if from_item else diamond_of(caster)
+        if diamond is not None:
+            caster.character = gear.remove(load_srd(), caster.character, diamond.id)[0]
+            lost = ["💎 The Diamond is used up."]
+        revivify(targets[0], self.round, diamond=True)
+        return [f"💫 {targets[0].name} is alive again, with 1 HP.", *lost]
 
     # --- when it lands -----------------------------------------------------------------------------------------
     def _hold(self: Encounter, p: SpellProfile, outcomes) -> tuple[list[tuple[str, str]], list[str]]:

@@ -34,7 +34,9 @@ from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.grapple import one_handed, two_handed
 from isekai_dm.combat.holding import ASLEEP, DROWSY, GROVELING, HYPNOTIZED, why_idle
 from isekai_dm.combat.hound import HOUND, from_hound, has_hound, place_hound
-from isekai_dm.combat.item_use import find_usable
+from isekai_dm.combat.hp import check_revivify, revivify
+from isekai_dm.combat.item_use import find_usable, usable_items
+from isekai_dm.combat.lasting import diamond_of
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.gifts.library import holds
@@ -42,11 +44,12 @@ from isekai_dm.gifts.tricks.hooks import FROZEN
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
+from isekai_dm.rules import gear
 from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gear import weapon_in_hand
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.items import item_name
-from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
+from isekai_dm.rules.spellcasting import SpellError, always_prepared, expend_slot, slots_left
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -328,6 +331,7 @@ def end_fight(store, server: str, fight: Fight) -> list[str]:
 
 
 # --- plans -------------------------------------------------------------------------------------------
+REVIVIFY = "revivify"
 TABLE_TALK = "("
 UNREADABLE = "I couldn't turn that into an action. Try again, or use /move and /attack."
 OFFLINE = "The DM can't read plans right now. Use /move, /attack, /cast, /ability and /do."
@@ -404,7 +408,14 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             s["weapon"] = found
         elif kind == "cast":
             spells = castable(srd, ch)
+            conc = enc.concentration.get(me.id)
+            if conc is not None and conc.item_level is not None:       # a scroll's spell that strikes again
+                spells.append(srd.spell(conc.spell)["name"])
             spell = next((x for x in spells if fold(x) == fold(step.get("spell") or "")), None)
+            scroll = None if spell else _scroll_of(srd, me, step.get("spell"), out)
+            if scroll is not None:
+                out.append(_use_step(fight, me, {**step, "item": scroll}, out))
+                continue
             if spell is None:
                 raise FightError(f"{me.name} can't cast {step.get('spell')}."
                                  + (f" Spells: {', '.join(spells)}." if spells else ""))
@@ -432,17 +443,7 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             s["target"] = _target(fight, step.get("target"))
             s["option"] = "prone" if fold(step.get("option") or "") in ("prone", "down", "knockdown") else "push"
         elif kind == "use":
-            try:
-                item = find_usable(srd, me, step.get("item") or "item", {x["item"] for x in out if x.get("one_use")})
-            except ActionError as e:
-                raise FightError(str(e)) from e
-            s |= {"item": item.id, "name": item_name(srd, item)}
-            if item.magic.consumable:
-                s["one_use"] = True
-            if step.get("target"):
-                s["target"] = _target(fight, step.get("target"), me=me)
-            if step.get("amount"):
-                s["amount"] = step["amount"]
+            s = _use_step(fight, me, step, out)
         elif kind in ("search", "help", "grapple"):
             s["target"] = _target(fight, step.get("target"))
         if kind in ("attack", *GRIPS) and enc.combatants[s["target"]].owner == me.id:
@@ -453,6 +454,35 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
     except ActionError as e:
         raise FightError(str(e)) from e
     return out
+
+
+def _scroll_of(srd: Srd, me: Combatant, spell: str | None, before: list[dict]) -> str | None:
+    """The id of a scroll of this spell, for a "cast" step whose spell isn't one of the character's own."""
+    gone = {x["item"] for x in before if x.get("one_use")}
+    return next((i.id for i in usable_items(srd, me.character) if i.spell and i.id not in gone
+                 and fold(srd.spell(i.spell)["name"]) == fold(spell or "")), None)
+
+
+def _use_step(fight: Fight, me: Combatant, step: dict, before: list[dict]) -> dict:
+    srd = load_srd()
+    try:
+        item = find_usable(srd, me, step.get("item") or "item", {x["item"] for x in before if x.get("one_use")})
+    except ActionError as e:
+        raise FightError(str(e)) from e
+    s = {"kind": "use", "item": item.id, "name": item_name(srd, item)}
+    if item.magic.consumable:
+        s["one_use"] = True
+    if step.get("target"):
+        s["target"] = _target(fight, step.get("target"), me=me)
+    if item.spell:
+        s["spell"] = srd.spell(item.spell)["name"]
+        if step.get("square"):
+            s["square"] = _square(fight, step.get("square"))
+        if step.get("aim"):
+            s["aim"] = str(step["aim"])
+    elif step.get("amount"):
+        s["amount"] = step["amount"]
+    return s
 
 
 def _names_the_hound(enc: Encounter, me: Combatant, weapon: str | None) -> bool:
@@ -527,6 +557,9 @@ def use_text(s: dict, names: dict[str, str]) -> str:
     who = names.get(s.get("target") or "")
     if s["name"].startswith("Potion"):
         return f"give {who} {a_or_an(s['name'])}" if who else f"drink {a_or_an(s['name'])}"
+    if s.get("spell"):
+        at = who or s.get("square") or s.get("aim")
+        return f"read a {s['name']}" + (f" at {at}" if at else "")
     n = s.get("amount")
     return (f"use the {s['name']}" + (f" on {who}" if who else "")
             + (f" with {n} charge{'' if n == 1 else 's'}" if n else ""))
@@ -743,11 +776,14 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
             fight.attacked.add(me.id)
         return [f"✨ {me.name} casts {s['spell']}.", explain_spell(r, names)]
     if k == "use":
-        r = enc.use_item(srd, s["item"], target=s.get("target"), amount=s.get("amount"))
+        r = enc.use_item(srd, s["item"], target=s.get("target"), amount=s.get("amount"), at=s.get("square"),
+                         aim=s.get("aim"), targets=cast_targets(enc, srd, me, s) if s.get("spell") else None)
         if r.spell is None:
             return [r.line, *r.notes]
         if any(o.damage and o.damage.taken for o in r.spell.outcomes):
             fight.hurt.add(me.id)
+        if any(o.hit is not None for o in r.spell.outcomes):
+            fight.attacked.add(me.id)
         return [r.line, *r.notes, explain_spell(r.spell, names)]
     if k == "dash":
         enc.dash()
@@ -1011,6 +1047,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         lines += enc._drain_gifts()
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
+        dead -= {n for n in dead if not enc.combatants[n].dead}          # Revivify
         for n in fight.fighters.values():                  # killed outright, or by a hit while dying
             if enc.combatants[n].dead and n not in dead:
                 dead.add(n)
@@ -1041,6 +1078,46 @@ def _tender(fight: Fight) -> Combatant | None:
         return None
     srd = load_srd()
     return max(standing, key=lambda c: (knows_spare_the_dying(c), skill_bonus(srd, c.character, "medicine")))
+
+
+def last_revivify(fight: Fight, srd: Srd) -> list[str]:
+    """The party has won and someone lies dead: a standing ally who can still cast Revivify does, before the death
+    becomes final. A scroll goes before a slot and a Diamond."""
+    enc, lines = fight.enc, []
+    if enc.is_over() != "party":
+        return lines
+    party = [enc.combatants[n] for n in fight.fighters.values()]
+    for lost in (c for c in party if c.dead):
+        for c in (c for c in party if c.conscious):
+            try:
+                check_revivify(lost, enc.round, diamond=True)
+            except ActionError:
+                break
+            line = _revive_after(srd, enc, c, lost)
+            lines += line
+            if not lost.dead:
+                break
+    return lines
+
+
+def _revive_after(srd: Srd, enc: Encounter, c: Combatant, lost: Combatant) -> list[str]:
+    lines = []
+    for item in [i for i in usable_items(srd, c.character) if i.spell == REVIVIFY]:
+        ok, said = enc.master_scroll(srd, c, item)
+        if ok:
+            revivify(lost, enc.round, diamond=True)
+            return [*lines, (f"💫 {c.name} reads a {item_name(srd, item)} over {lost.name}.{said} {lost.name} is alive, "
+                            "with 1 HP.")]
+        lines.append(f"📜 {c.name} reads a {item_name(srd, item)} over {lost.name}.{said}")
+    level = srd.spell(REVIVIFY)["level"]
+    slot = min((n for n, left in slots_left(srd, c.character).items() if left and n >= level), default=None)
+    diamond = diamond_of(c)
+    if slot and diamond and REVIVIFY in (*c.character.prepared_spells, *always_prepared(srd, c.character)):
+        c.character = gear.remove(srd, expend_slot(srd, c.character, slot), diamond.id)[0]
+        revivify(lost, enc.round, diamond=True)
+        lines.append(f"💫 {c.name} casts Revivify on {lost.name} (a level {slot} slot and a Diamond). {lost.name} is alive, "
+                     "with 1 HP.")
+    return lines
 
 
 def settle_dying(fight: Fight) -> list[str]:

@@ -96,6 +96,7 @@ class Concentration:
     repeat_save: bool = False
     slot: int = 0                                # the slot level it was cast with
     extended: bool = False  # Extended Spell: Advantage on the Con saves to keep it
+    item_level: int | None = None   # cast from a scroll of this level, with the scroll's DC and attack bonus
     spot: object = None     # Spiritual Weapon: the square of its latest target
 
 
@@ -937,12 +938,13 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
     def cast(self, srd: Srd, spell: str, *, targets: list[str] | None = None, slot_level: int | None = None,
              within_5ft: bool = False, caster_id: str | None = None, free: bool = False,
              metamagic: dict | None = None, at: str | None = None, aim: str | None = None,
-             item_level: int | None = None) -> SpellResult:
+             item_level: int | None = None, on_action=None) -> SpellResult:
         """Cast a prepared spell or known cantrip. Every check runs before anything is spent.
         `at` / `aim`: on a battle board, where an area spell goes (a square, or a direction from the caster);
         the area then picks the targets. `free`: a Ranger's Hunter's Mark through Favored Enemy, with no slot.
         `metamagic`: Sorcerer options, e.g. {"quickened": True, "heightened": "goblin-1", "careful": ["Mei"],
-        "transmuted": "cold"}. `item_level`: a wand or scroll casts it at this level, with its own numbers and no slot."""
+        "transmuted": "cold"}. `item_level`: a wand or scroll casts it at this level, with its own numbers and no slot.
+        `on_action`: called once the casting has passed every check and taken its action; it may still stop it."""
         caster = self._get(caster_id or self.current)
         targets = list(targets or [])
         if (at is not None or aim is not None) and self.board is None:
@@ -955,24 +957,24 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         if caster.id in self.wild_forms:
             raise SpellError(f"{caster.name} can't cast spells in Wild Shape.")
         p = spell_profile(srd, spell)
-        self._castable_now(p, targets)
+        self._castable_now(p, targets, caster, item_level is not None)
         if FROZEN in caster.effects and p.kind in ("attack", "save", "auto_damage"):
             raise SpellError(f"The clock has stopped: {caster.name} can't attack or deal damage this turn.")
         if STATUE in caster.effects and p.kind == "attack":
             raise SpellError(f"{caster.name} stands like a statue and can't attack.")
-        again = self._strikes_again(caster, p, slot_level, metamagic)
+        again = item_level is None and self._strikes_again(caster, p, slot_level, metamagic)
         if free:
             self._free_cast_ready(srd, caster, p)
-        if item_level is not None:
-            slot, again = item_level, False
+        if again:
+            slot, item_level = self.concentration[caster.id].slot, self.concentration[caster.id].item_level
+        elif item_level is not None:
+            slot = item_level
         elif p.level == 0:
             if not knows_cantrip(srd, ch, p.index):
                 raise SpellError(f"{p.name} is not one of {ch.name}'s cantrips.")
             if slot_level not in (None, 0):
                 raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")
             slot = 0
-        elif again:
-            slot = self.concentration[caster.id].slot
         else:
             if p.index not in ch.prepared_spells and p.index not in always_prepared(srd, ch):
                 raise SpellError(f"{p.name} is not prepared. Prepared: "
@@ -1061,6 +1063,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         lines = self._spell_lines(srd, caster, p, resolved, reach, within_5ft) if not area_mode else SpellLines()
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
+        if on_action is not None:
+            on_action()
         if "quickened" in mm_keys:
             self._quickened.add(caster.id)
         if free:
@@ -1159,6 +1163,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         held += snared
         held_notes += snare_notes
         notes += held_notes + self._drain(caster, p, outcomes) + self._shows_itself(caster.id)
+        notes += self._revive(p, caster, resolved, item_level is not None)
         boons, boon_notes = self._bestow(p, resolved)
         held += boons
         notes += boon_notes
@@ -1190,7 +1195,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             self.concentration[caster.id] = Concentration(
                 caster.id, p.index, p.name, holds,
                 p.save_ability, casting_numbers(srd, caster, p.index, item_level).dc if p.index == SPIRITS else dc, p.repeat_save, slot=slot,
-                extended=extended)
+                extended=extended, item_level=item_level)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
             if zone is not None:
                 notes += self._open_zone(srd, caster, p, zone[0], zone[1])
