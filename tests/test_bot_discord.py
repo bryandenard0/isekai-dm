@@ -145,7 +145,7 @@ def test_the_command_tree(core):
     bot = IsekaiBot(core, Settings())
     assert _names(bot.tree.get_commands()) == {
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
-        "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "here", "credits",
+        "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
         "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
@@ -507,3 +507,28 @@ def test_a_duel_whose_thread_fails_is_called_off(core):
 def test_duel_buttons_are_routed():
     template = CoreButton.__discord_ui_compiled_template__
     assert template.fullmatch("isekai:duel:7:⚔1:accept")
+
+
+def _asked(core, channels):
+    for uid, name in ((1, "Kaito"), (2, "Mira")):
+        asyncio.run(run_command(core, interaction(user=uid), "pregen", name=name))
+        core.store.update_profile("7", name, lambda p: p.update(graduated=True), default={})
+    i = interaction(user=1, channels=channels)
+    asyncio.run(run_command(core, i, "duel_lethal", player="2", reason="honor"))
+    return i
+
+
+def test_a_fight_to_the_death_needs_the_admin_channel(core):
+    i = _asked(core, [FakeChannel(4, "general")])
+    assert "#" in i.sent[0][1] and i.sent[0][2] and core.store.duels("7") == []
+
+
+def test_the_targets_answer_keeps_the_buttons(core):
+    admins = FakeChannel(9, Settings().admin_channel)
+    _asked(core, [admins])
+    request = core.store.load_request("7", "pvp-1")
+    assert request["message"]
+    i = interaction(user=2, channels=[admins])
+    asyncio.run(run_command(core, i, "duel_answer", text="so be it"))
+    message = asyncio.run(admins.fetch_message(int(request["message"])))
+    assert "so be it" in message.content and message.view is not None

@@ -11,6 +11,7 @@ from isekai_dm.bot import BotError
 from isekai_dm.bot.fights import LIGHT, Fight, end_fight, fight_of, open_fight
 from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.profiles import change_profile, load_profile
+from isekai_dm.bot.store import DUEL_MARK
 from isekai_dm.bot.tournament import ARENA
 from isekai_dm.combat.combatant import from_character
 from isekai_dm.combat.encounter import DRAW
@@ -23,10 +24,17 @@ from isekai_dm.srd import Srd
 SQUARES = ("A4", "J5", "E8", "F1")
 ASKED_FOR = 600                 # seconds a challenge stays open
 THREAD_WAIT = 60                # seconds between the last Accept and the duel's thread; past that, it never came
+APPROVAL_LASTS = 7 * 86400      # seconds: a request, and then an approval, stays open this long
+READY_WITHIN = 600              # seconds between the two presses of Ready
 MAX_ROUNDS = 20                 # then nobody wins
 MISSES = 2                      # this many rounds in a row without a plan is a yield
 OVER = "That challenge is over."
 NOT_YOURS = "Only the players who were challenged can answer."
+
+
+def plain(text: str, limit: int = 200) -> str:
+    """A player's words on one line, cut to length, with every @ broken so that nobody is pinged."""
+    return " ".join(text.split()).replace("@", "@\u200b")[:limit].strip()
 
 
 def names_text(names: list[str]) -> str:
@@ -60,7 +68,7 @@ def start_bout(srd: Srd, store, server: str, key: str, thread: str, fighters: di
 def start_duel(srd: Srd, store, server: str, duel: dict, rng: random.Random, now: float) -> Fight:
     """The duel's fight begins in its thread."""
     names = list(duel["players"].values())
-    how = "to the death" if duel["lethal"] else "for practice"
+    how = f"to the death: {duel['reason'].rstrip('.')}" if duel["lethal"] else "for practice"
     with store.locked():
         return start_bout(srd, store, server, duel["id"], duel["thread"], duel["players"], f"{names_text(names)} fight {how}.", rng, now,
                           practice=not duel["lethal"], duel=duel["id"])
@@ -107,10 +115,14 @@ def challenge(store, server: str, player: str, others: list[str], now: float) ->
     return duel
 
 
+def described(srd: Srd, store, server: str, player: str) -> str:
+    ch = store.character_of(server, player)
+    return f"{ch.name} (level {ch.level} {srd.cls(ch.class_index)['name']})"
+
+
 def challenge_text(srd: Srd, store, server: str, duel: dict) -> str:
     def who(p: str) -> str:
-        ch = store.character_of(server, p)
-        return f"{ch.name} (level {ch.level} {srd.cls(ch.class_index)['name']})"
+        return described(srd, store, server, p)
     others = [p for p in duel["players"] if p != duel["asked_by"]]
     yes = [duel["players"][p] for p in others if p in duel["ready"]]
     text = (f"⚔️ {who(duel['asked_by'])} challenges {names_text([who(p) for p in others])} to a friendly duel.\n"
@@ -121,7 +133,9 @@ def challenge_text(srd: Srd, store, server: str, duel: dict) -> str:
 
 
 def lapsed(duel: dict, now: float) -> bool:
-    wait = {"asked": ASKED_FOR, "waiting": THREAD_WAIT}.get(duel["status"])
+    waits = {"asked": APPROVAL_LASTS, "approved": APPROVAL_LASTS} if duel["lethal"] else {
+        "asked": ASKED_FOR, "waiting": THREAD_WAIT}
+    wait = waits.get(duel["status"])
     return wait is not None and now - duel["at"] > wait
 
 
@@ -134,7 +148,7 @@ def answer(store, server: str, duel_id: str, player: str, accept: bool, now: flo
                 lapsed(duel, now) or any(_changed(store, server, duel, p) for p in duel["players"])):
             store.delete_duel(server, duel_id)
             duel = None
-        if duel is None or duel["status"] != "asked":
+        if duel is None or duel["status"] != "asked" or duel["lethal"]:
             return None, "over"
         if player not in duel["players"] or player == duel["asked_by"]:
             raise BotError(NOT_YOURS)
@@ -155,6 +169,122 @@ def answer(store, server: str, duel_id: str, player: str, accept: bool, now: flo
         return duel, "begin" if last else "accepted"
 
 
+# --- a fight to the death: asking, and Ready ------------------------------------------------------------
+def _graduated(store, server: str, name: str) -> bool:
+    return bool(load_profile(store, server, name).get("graduated"))
+
+
+def ask_lethal(srd: Srd, store, server: str, player: str, target: str, reason: str, now: float) -> dict:
+    """The request an admin will see. Nothing begins without their approval and both players' Ready."""
+    reason = plain(reason)
+    if player == target:
+        raise BotError("You can't challenge yourself.")
+    if not reason:
+        raise BotError("Give a reason: the admins and the other player will read it.")
+    with store.locked():
+        players = {p: check_free(store, server, p, now, me=p == player) for p in (player, target)}
+        for p, name in players.items():
+            if not _graduated(store, server, name):
+                raise BotError(f"{'You haven' if p == player else name + ' hasn'}'t finished the tutorial. Only graduates "
+                               "can fight to the death.")
+        duel_id = store.next_duel_id(server)
+        request = {"id": f"pvp-{duel_id.removeprefix(DUEL_MARK)}", "kind": "pvp", "status": "pending", "player": player,
+                   "target": target, "target_name": players[target], "asker": described(srd, store, server, player),
+                   "against": described(srd, store, server, target), "reason": reason, "answer": "", "duel": duel_id,
+                   "message": None, "by": None}
+        store.save_request(server, request)
+        store.save_duel(server, {"id": duel_id, "lethal": True, "status": "asked", "players": players, "ready": {},
+                                 "missed": {}, "asked_by": player, "reason": reason, "answer": "", "thread": "",
+                                 "channel": "", "at": now, "yielding": [], "out": [], "request": request["id"]})
+    return request
+
+
+def told_text(request: dict) -> str:
+    """What the other player is told."""
+    return (f"☠️ {request['asker']} asks to fight {request['target_name']} to the death.\nWhy: {request['reason']}\n"
+            f"If it happens, the loser can die for good. An admin decides first. Nothing happens unless you press Ready "
+            "yourself.\nBack in the server: /duel answer adds your words to the request, and /duel withdraw refuses it.")
+
+
+def answer_request(store, server: str, player: str, text: str) -> dict:
+    """The other player's words, for the admins. Returns the request."""
+    text = plain(text)
+    with store.locked():
+        duel = duel_of(store, server, player)
+        if duel is None or not duel["lethal"] or duel["status"] != "asked" or duel["asked_by"] == player:
+            raise BotError("Nobody has asked you for a fight to the death, or it's already decided.")
+        if not text:
+            raise BotError("What do you say to it?")
+        store.save_duel(server, {**duel, "answer": text})
+        request = {**store.load_request(server, duel["request"]), "answer": text}
+        store.save_request(server, request)
+    return request
+
+
+def unfit(store, server: str, duel: dict) -> str | None:
+    """Why this fight to the death can't happen any more."""
+    for p, name in duel["players"].items():
+        if _changed(store, server, duel, p):
+            return f"{name} is gone."
+        if not _graduated(store, server, name):
+            return f"{name} hasn't graduated from the tutorial."
+    return None
+
+
+def close_lethal(store, server: str, duel: dict, status: str, by: str = "", why: str = "") -> dict:
+    """It won't happen: the duel goes, and its request is settled. Returns the request."""
+    with store.locked():
+        store.delete_duel(server, duel["id"])
+        request = store.load_request(server, duel["request"])
+        request.update(status=status, by=by, why=why)
+        store.save_request(server, request)
+    return request
+
+
+def approve(store, server: str, admin: str, request: dict, now: float) -> dict:
+    """An admin says yes; the caller has checked `unfit` under the same lock. Returns the duel."""
+    duel = store.load_duel(server, request["duel"])
+    duel.update(status="approved", at=now, ready={})
+    store.save_duel(server, duel)
+    request.update(status="approved", by=admin)
+    store.save_request(server, request)
+    return duel
+
+
+def ready_text(duel: dict, now: float) -> str:
+    waiting = [f"✅ {duel['players'][p]} is ready, until <t:{int(at) + READY_WITHIN}:R>." for p, at in duel["ready"].items()
+               if now - at <= READY_WITHIN]
+    return "\n".join([f"☠️ {names_text(list(duel['players'].values()))} may fight to the death. The loser can die for good.",
+                      f"Why: {duel['reason']}",
+                      ("It begins when you have both pressed Ready within 10 minutes of each other. Until then either of you "
+                      f"can end it with /duel withdraw. The approval runs out <t:{int(duel['at']) + APPROVAL_LASTS}:R>."),
+                      *waiting])
+
+
+def press_ready(store, server: str, duel_id: str, player: str, now: float) -> tuple[dict | None, str]:
+    """Returns the duel and what happened: over, unfit (the duel is still there to close), waiting, or begin."""
+    with store.locked():
+        duel = store.load_duel(server, duel_id)
+        if duel is None or duel["status"] != "approved" or lapsed(duel, now):
+            return None, "over"
+        if player not in duel["players"]:
+            raise BotError("This fight isn't yours.")
+        if unfit(store, server, duel):
+            return duel, "unfit"
+        for p, name in duel["players"].items():
+            party = party_of(store, server, p)
+            if party and store.load_session(server, party["name"]) is not None:
+                raise BotError(f"{party['name']} has a session running. Press Ready when it's over.")
+            if fight_of(store, server, p, now) is not None or (party and store.load_fight(server, party["name"])):
+                raise BotError(f"{name}'s party is in a fight. Press Ready when it's over.")
+        duel["ready"] = {p: at for p, at in duel["ready"].items() if now - at <= READY_WITHIN} | {player: now}
+        begin = len(duel["ready"]) == len(duel["players"])
+        if begin:
+            duel.update(status="on", at=now)
+        store.save_duel(server, duel)
+        return duel, "begin" if begin else "waiting"
+
+
 # --- the duel's end -----------------------------------------------------------------------------------
 def give_up(store, server: str, player: str) -> dict:
     """The player yields, or takes back a challenge. Returns the duel as it was; the core ends their part in it when no
@@ -163,6 +293,8 @@ def give_up(store, server: str, player: str) -> dict:
         duel = duel_of(store, server, player)
         if duel is None or player in duel.get("yielding", []):
             raise BotError("You're not in a duel." if duel is None else "You've already yielded.")
+        if duel["lethal"] and duel["status"] != "on":
+            return duel                          # the core closes it, and its request with it
         if duel["status"] == "on":
             store.save_duel(server, {**duel, "yielding": [*duel.get("yielding", []), player]})
         else:

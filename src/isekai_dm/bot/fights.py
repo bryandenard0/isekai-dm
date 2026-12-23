@@ -167,6 +167,12 @@ def _has_say(store, server: str, doc: dict, player: str) -> bool:
     return fights_for(store, server, doc["fighters"], doc["party"], player, doc.get("duel"))
 
 
+def to_the_death(store, server: str, player: str) -> bool:
+    """In a fight to the death that is on. Until it is over nothing else may change the character."""
+    return any(doc.get("duel") and not doc.get("practice") and _has_say(store, server, doc, player)
+               for doc in store.fights(server))
+
+
 def fight_of(store, server: str, player: str, now: float) -> Fight | None:
     """The fight this player is in: a duel that is on, else their party's."""
     docs = [doc for doc in store.fights(server) if player in doc["fighters"] and _has_say(store, server, doc, player)]

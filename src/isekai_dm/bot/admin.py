@@ -110,6 +110,11 @@ def claim_buttons(server: str, request_id: str):
 
 
 def request_text(request: dict) -> str:
+    if request["kind"] == "pvp":
+        said = f"says: {request['answer']}" if request["answer"] else "hasn't answered."
+        return (f"☠️ Fight to the death: <@{request['player']}> asks for {request['asker']} against {request['against']} "
+                f"(<@{request['target']}>). The loser can die for good.\nWhy: {request['reason']}\n"
+                f"{request['target_name']} {said}\nIf you approve, it begins only when both press Ready.")
     return (f"🩸 Sibling claim: <@{request['player']}> wants to play {request['character']} as "
             f"{request['sibling_of']}'s sibling and inherit {request['gift_name']} (Rank {request['rank']}). "
             f"Bloodline: {request['bloodline']} of {BLOODLINE_CAP} living.")
@@ -158,11 +163,11 @@ def pending_text(store, server: str, player: str) -> str | None:
 
 
 OUTCOMES = {"approved": "✅ Approved by <@{by}>.", "denied": "❌ Denied by <@{by}>.",
-            "withdrawn": "↩️ Withdrawn by the player."}
+            "withdrawn": "↩️ Withdrawn by the player.", "closed": "↩️ Closed. {why}"}
 
 
 def outcome_text(request: dict) -> str:
-    return OUTCOMES[request["status"]].format(by=request["by"])
+    return OUTCOMES[request["status"]].format(by=request["by"], why=request.get("why", ""))
 
 
 def decide(store, srd, server: str, admin: str, request: dict, approve: bool) -> str:

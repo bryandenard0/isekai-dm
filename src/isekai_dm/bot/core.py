@@ -882,8 +882,11 @@ class BotCore:
                 raise BotError("That request no longer exists.")
             if request["status"] != "pending":
                 settled = outcome_text(request)
+                what = "request" if request["kind"] == "pvp" else "claim"
                 return [Reply(f"{request_text(request)}\n{settled}", edit=True),
-                        Reply(f"That claim was already settled: {settled[2:].strip()}", ephemeral=True)]
+                        Reply(f"That {what} was already settled: {settled[2:].strip()}", ephemeral=True)]
+            if request["kind"] == "pvp":
+                return self._decide_duel(server, player, request, action == "approve")
             dm = decide(self.store, self.srd, server, player, request, approve=(action == "approve"))
         except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
@@ -1243,21 +1246,97 @@ class BotCore:
         duel = duels.challenge(self.store, server, me, others, self.clock())
         return [Reply(duels.challenge_text(self.srd, self.store, server, duel), buttons=self._answer_buttons(server, duel))]
 
+    def _cmd_duel_lethal(self, server, me, /, player: str, reason: str):
+        request = duels.ask_lethal(self.srd, self.store, server, me, player, reason, self.clock())
+        return [Reply(f"☠️ Your request is with the admins, and {request['target_name']}'s player has been told. Take it "
+                      "back with /duel withdraw.", ephemeral=True),
+                Reply(request_text(request), admin=True, buttons=claim_buttons(server, request["id"])),
+                Reply(duels.told_text(request), dm=player)]
+
+    def _cmd_duel_answer(self, server, player, text: str):
+        request = duels.answer_request(self.store, server, player, text)
+        out = [Reply("✅ The admins can read your answer.", ephemeral=True)]
+        if request["message"]:
+            out.append(Reply(request_text(request), admin=True, message_id=request["message"],
+                             buttons=claim_buttons(server, request["id"])))
+        return out
+
+    def _cmd_duel_withdraw(self, server, player):
+        duel = duels.duel_of(self.store, server, player)
+        if duel is not None and duel["status"] == "on":
+            raise BotError("It's already begun. /duel yield ends it as a loss.")
+        return self._cmd_duel_yield(server, player)
+
+    def _decide_duel(self, server: str, admin: str, request: dict, yes: bool) -> list[Reply]:
+        """Approve or Deny on a fight to the death. Approving opens its thread, where both must press Ready."""
+        with self.store.locked():
+            request = self.store.load_request(server, request["id"])
+            duel = self.store.load_duel(server, request["duel"])
+            if request["status"] != "pending" or duel is None:         # settled a moment ago
+                return [Reply("That request was already settled.", ephemeral=True)]
+            why = duels.unfit(self.store, server, duel)
+            if why:
+                request, told = self._close_duel(server, duel, "closed", why=why)
+            elif not yes:
+                request, told = self._close_duel(server, duel, "denied", by=admin, why="The admins said no.")
+            else:
+                duel = duels.approve(self.store, server, admin, request, self.clock())
+                title = f"☠️ {duels.names_text(list(duel['players'].values()))}"[:100]
+                return [Reply(f"{request_text(request)}\n{outcome_text(request)}", edit=True, thread=title, duel=duel["id"])]
+        return [Reply(f"{request_text(request)}\n{outcome_text(request)}", edit=True), *told]
+
+    def _close_duel(self, server: str, duel: dict, status: str, *, by: str = "", why: str) -> tuple[dict, list[Reply]]:
+        """A fight to the death that won't happen: both players hear why, but not the one who did it."""
+        request = duels.close_lethal(self.store, server, duel, status, by, why)
+        text = f"☠️ The fight to the death between {duels.names_text(list(duel['players'].values()))} is off. {why}"
+        told = [Reply(text, dm=p) for p in duel["players"] if p != by]
+        if duel["thread"]:
+            told.append(Reply(text, channel=duel["thread"], archive=True))
+        return request, told
+
+    def _ready_press(self, server: str, player: str, duel_id: str) -> list[Reply]:
+        now = self.clock()
+        with self.store.locked():
+            duel, result = duels.press_ready(self.store, server, duel_id, player, now)
+            if result == "over":
+                return [Reply("That fight is over, or already on.", edit=True)]
+            if result == "unfit":
+                why = duels.unfit(self.store, server, duel)
+                return [Reply(f"☠️ It can't happen: {why}", edit=True),
+                        *self._close_duel(server, duel, "closed", why=why)[1]]
+            if result == "waiting":
+                return [Reply(duels.ready_text(duel, now), edit=True, buttons=self._ready_button(server, duel))]
+            return [Reply(f"☠️ {duels.names_text(list(duel['players'].values()))} are both ready.", edit=True),
+                    *self._begin_duel(server, duel)]
+
+    def _ready_button(self, server: str, duel: dict) -> tuple[Button, ...]:
+        return (Button("Ready", f"isekai:duel:{server}:{duel['id']}:ready", "danger"),)
+
     def _answer_buttons(self, server: str, duel: dict) -> tuple[Button, ...]:
         key = f"isekai:duel:{server}:{duel['id']}"
         return Button("Accept", f"{key}:accept", "success"), Button("Decline", f"{key}:decline", "danger")
 
     def _cmd_duel_yield(self, server, player):
         duel = duels.give_up(self.store, server, player)
+        if duel["lethal"] and duel["status"] != "on":
+            name = duel["players"][player]
+            request, told = self._close_duel(server, duel, "withdrawn", by=player, why=f"{name} withdrew.")
+            out = [Reply("☠️ It's off. The other player has been told.", ephemeral=True), *told]
+            if request["message"]:
+                out.append(Reply(f"{request_text(request)}\n{outcome_text(request)}", admin=True,
+                                 message_id=request["message"]))
+            return out
         if duel["status"] == "on":
             return [Reply("🏳️ You yield. The duel's thread will say so in a moment.", ephemeral=True)]
         return [Reply("The challenge is off.", ephemeral=True)]
 
     def _duel_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target, duel_id, what = (custom_id.removeprefix("isekai:duel:").split(":") + ["", ""])[:3]
-        if target != server or what not in ("accept", "decline"):
+        if target != server or what not in ("accept", "decline", "ready"):
             return [Reply("That button isn't one of mine.", ephemeral=True)]
         try:
+            if what == "ready":
+                return self._ready_press(server, player, duel_id)
             duel, result = duels.answer(self.store, server, duel_id, player, what == "accept", self.clock())
         except BotError as e:
             return [Reply(str(e), ephemeral=True)]
@@ -1272,27 +1351,40 @@ class BotCore:
         return [Reply(text, edit=True, thread=title, duel=duel_id)]
 
     def duel_thread_created(self, server: str, duel_id: str, thread_id: str) -> list[Reply]:
-        """The duel's thread is there: the fight begins. The opening posts; the board follows on the next tick."""
+        """The duel's thread is there. A friendly duel begins; a fight to the death waits for both to press Ready."""
         with self.store.locked():
             duel = self.store.load_duel(server, duel_id)
+            if duel is not None and duel["status"] == "approved" and not duel["thread"]:
+                duel["thread"] = thread_id
+                self.store.save_duel(server, duel)
+                call = " ".join(f"<@{p}>" for p in duel["players"])
+                return [Reply(call, channel=thread_id), Reply(duels.ready_text(duel, self.clock()), channel=thread_id,
+                                                              buttons=self._ready_button(server, duel))]
             if duel is None or duel["status"] != "waiting":
                 return []
             duel.update(status="on", thread=thread_id, at=self.clock())
             self.store.save_duel(server, duel)
-            try:
-                fight = duels.start_duel(self.srd, self.store, server, duel, self.rng, self.clock())
-            except FightError as e:
-                log.warning("A duel on %s couldn't start: %s", server, e)
-                self.store.delete_duel(server, duel_id)
-                return [Reply("⚔️ The duel is called off: it couldn't start.", channel=thread_id)]
+            return self._begin_duel(server, duel)
+
+    def _begin_duel(self, server: str, duel: dict) -> list[Reply]:
+        """The opening posts; the board follows on the next tick. Call it under the store's lock."""
+        try:
+            fight = duels.start_duel(self.srd, self.store, server, duel, self.rng, self.clock())
+        except FightError as e:
+            log.warning("A duel on %s couldn't start: %s", server, e)
+            self.store.delete_duel(server, duel["id"])
+            return [Reply("⚔️ The duel is called off: it couldn't start.", channel=duel["thread"])]
         call = " ".join(f"<@{p}>" for p in duel["players"])
-        return _replies(f"{call}\n{opening_text(fight)}", channel=thread_id)
+        return _replies(f"{call}\n{opening_text(fight)}", channel=duel["thread"])
 
     def duel_abandoned(self, server: str, duel_id: str) -> list[Reply]:
         """Its thread couldn't be made."""
+        duel, told = self.store.load_duel(server, duel_id), []
+        if duel is not None and duel["lethal"]:
+            told = self._close_duel(server, duel, "closed", why="Its thread couldn't be opened.")[1]
         self.store.delete_duel(server, duel_id)
         return [Reply(f"⚔️ The duel is called off: I couldn't open a thread in #{self.settings.adventures_channel}. Ask an "
-                      "admin to check that the channel is there and I can make threads in it.")]
+                      "admin to check that the channel is there and I can make threads in it."), *told]
 
     def _tend_duels(self, server: str, now: float) -> list[Reply]:
         """Challenges that lapse, and duels that end between rounds: a yield, a retirement, a party's fight."""
@@ -1300,7 +1392,11 @@ class BotCore:
         for duel in self.store.duels(server):
             if (server, duel["id"]) in self._rounds:         # the worker is playing its round
                 continue
-            if duels.lapsed(duel, now):
+            why = "Its time ran out." if duels.lapsed(duel, now) else None
+            if duel["lethal"] and duel["status"] in ("asked", "approved"):
+                why = why or duels.unfit(self.store, server, duel)
+                out += self._close_duel(server, duel, "closed", why=why)[1] if why else []
+            elif why:
                 self.store.delete_duel(server, duel["id"])
             if duel["status"] != "on":
                 continue

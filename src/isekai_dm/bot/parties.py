@@ -76,6 +76,9 @@ def join(store, server: str, player: str, name: str) -> dict:
     fight = store.load_fight(server, party["name"])
     if fight is not None and fight["fighters"].get(player) == store.character_of(server, player).name:
         raise BotError(f"{party['name']} is still in the fight you left. Join again when it's over.")
+    from isekai_dm.bot.fights import to_the_death
+    if to_the_death(store, server, player):
+        raise BotError("You're in a fight to the death. Join once it's over.")
     party["invites"].remove(player)
     party["members"].append(player)
     store.save_party(server, party)

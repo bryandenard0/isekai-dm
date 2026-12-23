@@ -165,7 +165,7 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
         return
     if r.message_id:
         message = await channel.fetch_message(int(r.message_id))
-        await message.edit(content=r.text, view=None)
+        await message.edit(content=r.text, view=make_view(r.buttons))
         return
     message = await channel.send(r.text, view=make_view(r.buttons))
     if r.buttons:
@@ -241,9 +241,9 @@ async def open_thread(core: BotCore, interaction, r: Reply) -> None:
 async def run_command(core: BotCore, interaction, command: str, settings: Settings | None = None, **args) -> None:
     settings = settings or core.settings
     server, player = str(interaction.guild_id), str(interaction.user.id)
-    if command == "sibling" and admin_channel(interaction.guild, settings) is None:
+    if command in ("sibling", "duel_lethal") and admin_channel(interaction.guild, settings) is None:
         await interaction.response.send_message(
-            f"The goddess can't reach the admins: ask the server owner to create #{settings.admin_channel}.",
+            f"{'The goddess' if command == 'sibling' else 'This'} can't reach the admins: ask the server owner to create #{settings.admin_channel}.",
             ephemeral=True)
         return
     replies = core.command(server, player, command, is_admin=has_admin_role(interaction.user, settings), **args)
@@ -396,6 +396,20 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
                              player2: discord.Member | None = None, player3: discord.Member | None = None) -> None:
         await run(interaction, "duel_challenge", player=str(player.id), player2=str(player2.id) if player2 else None,
                   player3=str(player3.id) if player3 else None)
+
+    @duel.command(name="lethal", description="Ask the admins for a fight to the death (graduates only)")
+    @app_commands.describe(reason="Why: the admins and the other player will read it")
+    async def duel_lethal(interaction: discord.Interaction, player: discord.Member,
+                          reason: app_commands.Range[str, 1, 200]) -> None:
+        await run(interaction, "duel_lethal", player=str(player.id), reason=reason)
+
+    @duel.command(name="answer", description="Tell the admins what you think of a fight to the death you were asked for")
+    async def duel_answer(interaction: discord.Interaction, text: app_commands.Range[str, 1, 200]) -> None:
+        await run(interaction, "duel_answer", text=text)
+
+    @duel.command(name="withdraw", description="Take back or refuse a duel that hasn't begun")
+    async def duel_withdraw(interaction: discord.Interaction) -> None:
+        await run(interaction, "duel_withdraw")
 
     @duel.command(name="yield", description="Give up your duel, or take back a challenge")
     async def duel_yield(interaction: discord.Interaction) -> None:
