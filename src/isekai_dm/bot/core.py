@@ -96,6 +96,7 @@ from isekai_dm.bot.lessons import (
     lessons_for,
 )
 from isekai_dm.bot.logs import HEARTBEAT_EVERY, Heartbeat
+from isekai_dm.bot.loot import spoils_of
 from isekai_dm.bot.parties import (
     create_party,
     invite,
@@ -1046,8 +1047,11 @@ class BotCore:
         now = self.clock()
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
         saved = last_revivify(fight, self.srd)
-        dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead]
-        knocked = end_fight(self.store, server, fight)
+        told: list[tuple[list[str], str]] = []
+        knocked = end_fight(self.store, server, fight, spoils_of(self.srd, fight, winner, told))
+        [(found, found_note)] = told
+        dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead
+                and (ch := self.store.character_of(server, p)) is not None and ch.name == n]
         rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
                   for p, n in dead}
         notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
@@ -1078,16 +1082,19 @@ class BotCore:
         note = " ".join([f"The fight is over: the party {result}.", *saved])
         if knocked:
             note += (f" Knocked out, now awake at 1 HP: {', '.join(knocked)}. Write what being knocked out cost "
-                     "them (lost gold, an injury, a debt to whoever saved them).")
+                     "them (an injury, a debt to whoever saved them), never their coins or things.")
         if dead:
             note += " " + self._death_note(server, [n for _, n in dead], rested)
+        if found_note:
+            note += " " + found_note
+        treasure = _replies("\n".join(found), channel=fight.thread) if found else []
         if dead and self.store.load_party(server, fight.party) is None:     # the last ones out: no one to narrate to
             epitaph = f"🕯️ No one of {fight.party} is left. Their names are in the world's history."
             return _replies("\n".join([end, *learned]), channel=fight.thread) + [
                 Reply(epitaph, channel=fight.thread)] + notes
         self.store.append_log(server, fight.party, now, "note", "bot", note)
         self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
-        return _replies("\n".join([end, *learned]), channel=fight.thread) + notes
+        return _replies("\n".join([end, *learned]), channel=fight.thread) + treasure + notes
 
     def _death_note(self, server: str, names: list[str], rested: dict[str, str] | None = None) -> str:
         """The aftermath's request for a death: who died, their story threads, and the rule that it stands."""

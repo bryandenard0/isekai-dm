@@ -8,6 +8,7 @@ import logging
 import pickle
 import random
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from isekai_dm.bot import BotError
@@ -45,6 +46,7 @@ from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
 from isekai_dm.rules import gear
+from isekai_dm.rules.character import Character
 from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gear import weapon_in_hand
 from isekai_dm.rules.gift_uses import gift_uses_left
@@ -318,25 +320,30 @@ def hound_after(enc: Encounter, owner: Combatant) -> dict | None:
     return {**before, "hp": 0 if fallen else max(1, dog.hp), "fallen": fallen}
 
 
-def end_fight(store, server: str, fight: Fight) -> list[str]:
-    """Write each fighter's HP and resources back to their character; knocked-out fighters wake at 1 HP. Returns
-    the names of those who were knocked out."""
+def end_fight(store, server: str, fight: Fight,
+              spoils: Callable[[dict[str, Character]], dict[str, Character]] | None = None) -> list[str]:
+    """Write each fighter's HP and resources back to their character; knocked-out fighters wake at 1 HP. `spoils` adds
+    what they won, to be saved with the rest. Returns the names of those who were knocked out."""
     with store.locked():
-        return _end_fight(store, server, fight)
+        return _end_fight(store, server, fight, spoils)
 
 
-def _end_fight(store, server: str, fight: Fight) -> list[str]:
-    knocked = []
+def _end_fight(store, server: str, fight: Fight, spoils) -> list[str]:
+    knocked, after = [], {}
     for player, name in fight.fighters.items():
+        now = store.character_of(server, player)
+        if now is None or now.name != name:              # retired in the middle of it
+            continue
         c = fight.enc.combatants[name]
         ch = replace(sync_to_character(c), hound=hound_after(fight.enc, c))
-        if c.dead:
-            store.save_character(server, player, ch)      # the core then records the death (bot/death.py)
-            continue
-        if not c.in_fight:
+        if not c.dead and not c.in_fight:                # the dead stay dead: the core records it (bot/death.py)
             knocked.append(name)
             ch = replace(ch, current_hp=max(1, ch.current_hp))
-        store.save_character(server, player, ch)
+        after[name] = ch
+    if spoils is not None:
+        after = spoils(after)
+    for name, ch in after.items():
+        store.save_character(server, fight.player_of(name), ch)
     store.delete_fight(server, fight.party)
     return knocked
 

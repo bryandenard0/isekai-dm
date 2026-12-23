@@ -46,4 +46,4 @@ def test_dm_rules_say_rules_are_code():
     assert "Never state the result of a roll" in rules
     assert "romance can be implied, never explicit" in rules.lower()
     assert "under 180 words" in rules
-    assert len(rules.split()) < 880          # raised for death (Plan 10), rests (Plan 11) and story Gifts (Plan 11d)
+    assert len(rules.split()) < 960          # raised for death (Plan 10), rests (11), story Gifts (11d), treasure and shops (13)
