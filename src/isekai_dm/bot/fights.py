@@ -55,7 +55,7 @@ from isekai_dm.rules.spellcasting import SpellError, always_prepared, expend_slo
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.loader import SrdLookupError
-from isekai_dm.srd.spell_profiles import spell_profile
+from isekai_dm.srd.spell_profiles import SpellProfile, spell_profile
 
 FORMAT = 1
 ROUND_SECONDS = 120.0
@@ -495,12 +495,58 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             s["target"] = _target(fight, step.get("target"))
         if kind in ("attack", *GRIPS) and enc.combatants[s["target"]].owner == me.id:
             raise FightError(f"{enc.combatants[s['target']].name} is your own hound.")
+        try:
+            spare_allies(fight, srd, me, s, moved=any(x["kind"] == "move" for x in out))
+        except ActionError as e:
+            raise FightError(str(e)) from e
         out.append(s)
     try:
         check_timing(srd, ch, out)
     except ActionError as e:
         raise FightError(str(e)) from e
     return out
+
+
+KIND_TO_ALLIES = {"bardic-inspiration", "divine-spark", "preserve-life", "lay-on-hands", "healing-hands", "careful",
+                  "gift"}           # a Gift checks for itself whom it works on
+KIND_SPELLS = {"calm-emotions", "magic-circle", "zone-of-truth", "enlarge-reduce", "levitate", "sanctuary",
+               "detect-thoughts", "wind-wall"}       # they ask for a save, but friends cast them on friends
+CURSES = {"hex", "hunters-mark", "bestow-curse", "heat-metal", "phantasmal-force", "ensnaring-strike"}
+
+
+def _harmful(p: SpellProfile) -> bool:
+    return p.index in CURSES or (p.kind in ("attack", "save", "auto_damage") and p.index not in KIND_SPELLS)
+
+
+def _is_missiles(srd: Srd, me: Combatant, item_id: str) -> bool:
+    return any(i.id == item_id and i.key == gear.MISSILES for i in gear.items_of(srd, me.character))
+
+
+def spare_allies(fight: Fight, srd: Srd, me: Combatant, s: dict, *, moved: bool = False) -> None:
+    """Raise ActionError for a step that would turn on an ally: a harmful one aimed at them, or a harmful area that
+    catches them and no enemy. `moved`: the plan moves first, so where an area lands isn't known yet. Duelists have no
+    allies, so nothing is refused there."""
+    enc, k = fight.enc, s["kind"]
+    t = enc.combatants.get(s.get("target") or "")
+    p = spell_profile(srd, s["spell"]) if s.get("spell") else None
+    hostile = (k in ("attack", "grapple") or (k == "shove" and s.get("option") == "prone")
+               or (k == "ability" and (s["name"] not in KIND_TO_ALLIES or s.get("option") in ("harm", "necrotic")))
+               or (p is not None and _harmful(p)) or (k == "use" and _is_missiles(srd, me, s["item"])))
+    if hostile and t is not None and t.side == me.side and t.id != me.id:
+        raise ActionError(f"{fight.names[t.id]} is your ally. To fight a friend, use /duel.")
+    if p is None or p.area is None or p.of_choice or not _harmful(p) or moved:
+        return
+    try:
+        squares, origin, aim = enc._place_area(srd, me, p, at=s.get("square"), aim=s.get("aim"))
+    except (SpellError, BoardError):
+        return                                     # the spell itself says what's wrong
+    caught = [enc.combatants[c] for c in enc._area_catch(me, p, squares, origin, aim).caught]
+    friends = [c for c in caught if c.side == me.side and c.id != me.id]
+    heard = enc.known.get(me.side, {}).values()
+    if friends and not any(c.side != me.side and not enc._hidden_from(me, c) for c in caught) \
+            and not any(sq in squares for sq in heard):
+        raise ActionError(f"That would catch {' and '.join(fight.names[c.id] for c in friends)} and no enemy. "
+                          "To fight a friend, use /duel.")
 
 
 def _scroll_of(srd: Srd, me: Combatant, spell: str | None, before: list[dict]) -> str | None:
@@ -782,6 +828,7 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
     the next attack or spell; the ones used here are taken off it."""
     changes = [] if changes is None else changes
     enc, names = fight.enc, fight.names
+    spare_allies(fight, srd, me, s)                    # people have moved since the plan was made
     k = s["kind"]
     if k == "move":
         r = enc.move(srd, s["square"], confirm=True)
