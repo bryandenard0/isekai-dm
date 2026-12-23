@@ -189,7 +189,7 @@ def _draw_tokens(img: Image.Image, enc, viewer, waiting) -> bool:
             draw.ellipse(box, outline=ring, width=RING)
         draw.text((x, y), labels[cid], fill=INK, font=font, anchor="mm")
         if down:
-            mark = "x" if c.side == "enemy" or c.dead else "z"
+            mark = "x" if c.dead or (c.side == "enemy" and c.down) else "z"
             draw.text((x + RADIUS - 2, y - RADIUS + 2), mark, fill=INK, font=_font(14), anchor="mm")
         if not c.dead:
             bx0, by0 = x - RADIUS, y + RADIUS + 4

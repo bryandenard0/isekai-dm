@@ -162,3 +162,21 @@ def test_zones_drawn(srd, kaito):
     assert rows[8].startswith(" 8  ▓ ")
     assert "░ Fog Cloud (Kaito)" in text and "▓ Darkness (Kaito)" in text and "✨ light: Kaito" in text
     assert "Key: ███ wall · ▒ rubble · ▓ darkness · ░ fog" in text
+
+
+def test_the_board_shows_spells(srd, kaito, mira):
+    from isekai_dm.combat.conditions import add_condition
+    from isekai_dm.combat.sight import Zone
+    enc, hero, foes = board_fight(srd, kaito, [], lay())
+    enc.zones.append(Zone("vines", frozenset({enc.board.square("E5")}), "goblin-1", "entangle", "Entangle"))
+    add_condition(hero, "restrained")
+    hero.effects.add("vines")
+    add_condition(foes[0], "unconscious")
+    foes[0].effects.add("asleep")
+    add_condition(foes[1], "paralyzed")
+    text = render_board_text(enc, NAMES)
+    assert "♣" in text.splitlines()[5] and "♣ Entangle (" in text and "♣ vines" in text
+    lines = text.splitlines()
+    assert any(x.startswith("Ka Kaito ") and x.endswith(" HP (Restrained by vines)") for x in lines)
+    assert any(x.startswith("g1 ") and x.endswith(" HP (asleep)") for x in lines)
+    assert any(x.startswith("g2 ") and x.endswith(" HP (Paralyzed)") for x in lines)

@@ -47,6 +47,16 @@ def _hidden_spots(enc, viewer: str | None) -> dict[str, Square | None]:
     return spots
 
 
+def state_words(c) -> str:
+    """' (asleep)', ' (Paralyzed)', ' (Restrained by vines)': what a spell or grip keeps a creature from doing."""
+    if "asleep" in c.effects:
+        return " (asleep)"
+    held = next((x for x in ("paralyzed", "stunned", "petrified", "incapacitated", "restrained") if x in c.conditions), None)
+    if held is None or c.down:
+        return ""
+    return f" ({held.title()}{' by vines' if held == 'restrained' and 'vines' in c.effects else ''})"
+
+
 def render_board_text(enc, names: dict[str, str], viewer: str | None = None, area=None) -> str:
     """The public board, or with `viewer` the view only that player gets: their own true square while hidden.
     A hidden creature shows as '?' where the other side last saw or heard it, and not at all if it was never
@@ -94,7 +104,7 @@ def render_board_text(enc, names: dict[str, str], viewer: str | None = None, are
             lines.append(f"{labels[c.id]} {name} (dead)")
         else:
             hidden = " (hidden)" if c.id == viewer and c.id in getattr(enc, "hide_totals", {}) else ""
-            lines.append(f"{labels[c.id]} {name} {c.hp}/{c.max_hp} HP{hidden}")
+            lines.append(f"{labels[c.id]} {name} {c.hp}/{c.max_hp} HP{hidden}{state_words(c)}")
     for light in getattr(enc, "lights", ()):
         icon = "✨" if light.magical else "🔥"
         if light.carrier is not None:
