@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import re
 from dataclasses import dataclass
 
 from isekai_dm.srd import Srd, SrdLookupError, normalize
@@ -33,7 +34,24 @@ def _not_a_weapon(srd: Srd, name: str) -> SrdLookupError:
     return SrdLookupError(f"'{name.strip()}' is not a weapon.{hint}")
 
 
+_MAGIC = re.compile(r"\s*(vicious[\s_-]+)?(.+?)([\s_-]*\+[12])?\s*", re.IGNORECASE)
+
+
+def base_weapon(name: str) -> str:
+    """"Longsword +1" -> "Longsword", "Vicious Mace" -> "Mace"."""
+    m = _MAGIC.fullmatch(name)
+    return m.group(2) if m else name
+
+
 def resolve_weapon(srd: Srd, name: str) -> WeaponRef:
+    """The rules a weapon uses and what to call it. The name of a magic weapon keeps its magic in what it's called;
+    what the magic does comes from the pack (gear.wielded)."""
+    m = _MAGIC.fullmatch(name)
+    if m and (m.group(1) or m.group(3)):
+        ref = resolve_weapon(srd, m.group(2))
+        title, paren, rules = ref.display_name.partition(" (")
+        tail = f" {m.group(3).strip(' -_')}" if m.group(3) else ""
+        return WeaponRef(ref.rules_index, f"{'Vicious ' if m.group(1) else ''}{title}{tail}{paren}{rules}")
     key = normalize(name)
     if key in RESKINS:
         record = srd.equipment(RESKINS[key])

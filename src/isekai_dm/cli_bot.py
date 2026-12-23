@@ -727,7 +727,7 @@ FIGHT_TALES = (
 
 def _step(kind: str, **kw) -> dict:
     return {"kind": kind, "square": None, "target": None, "weapon": None, "spell": None, "aim": None,
-            "ability": None, "option": None, "amount": None} | kw
+            "ability": None, "option": None, "amount": None, "item": None} | kw
 
 
 class FightClient:

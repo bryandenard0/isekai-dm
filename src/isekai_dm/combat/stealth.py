@@ -8,6 +8,7 @@ from __future__ import annotations
 from isekai_dm.combat.board import Square
 from isekai_dm.combat.conditions import remove_condition
 from isekai_dm.combat.sight import can_see, seen_level
+from isekai_dm.rules import gear
 from isekai_dm.srd import Srd
 
 SIDES = ("party", "enemy")
@@ -92,12 +93,17 @@ class StealthFeatures:
 HEARING_FT = 30
 
 
+def hard_to_spot(c) -> int:
+    """A Cloak of Elvenkind: Disadvantage on Perception checks to notice its wearer, or 5 off a passive score."""
+    return 5 if gear.ELVEN_CLOAK in gear.active(c.character) else 0
+
+
 def passive_perception(srd: Srd, c) -> int:
     """10 + the Perception bonus. A monster's stat block lists it under senses; use that when it does."""
     if c.character is not None:
-        from isekai_dm.rules.derived import skill_bonus
+        from isekai_dm.rules import derived
 
-        return 10 + skill_bonus(srd, c.character, "perception")
+        return derived.passive_perception(srd, c.character)
     if c.check_bonuses:
         return 10 + c.check_bonuses["wis"]
     record = srd.monster(c.monster_index) or {}
@@ -120,7 +126,7 @@ class NoiseFeatures:
         where = self.board.positions[mover_id]
         for w in self._watchers(mover):
             if ("deafened" in w.conditions or self.board.distance(self.board.positions[w.id], where) > HEARING_FT
-                    or passive_perception(srd, w) < self.hide_totals[mover_id]):
+                    or passive_perception(srd, w) - hard_to_spot(mover) < self.hide_totals[mover_id]):
                 continue
             self.known[w.side][mover_id] = where
             who = "An unseen enemy" if w.id in self.hide_totals else w.name

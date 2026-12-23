@@ -40,7 +40,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b, 11c and [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way) are built. Next comes 12, which depends on none of them. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way) and 12 are built. Next comes 13. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -112,6 +112,8 @@ Built: [the plan](plans/2027-01-07-monster-spells.md). `isekai-dm bot --dry-run 
 - **The tournament's fourth challenger,** ledgered in 8c: a caster who forces saving throws. It comes with a lesson on saving throws, which the design's intent names ("understands saving throws").
 
 ### Plan 13: Treasure and magic items
+
+Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot --dry-run treasure` shows it.
 
 - **Treasure after a fight:** coins and items scaled by the monsters' challenge ratings, from the SRD's magic items. Rolled by code; the DM only describes it.
 - **Inventory and attunement:** three attuned items at most, and attuning takes a short rest. `/inventory`, plus giving an item to another character.

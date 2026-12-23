@@ -10,7 +10,7 @@ from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.model import AnyGift, power_text
 from isekai_dm.rules.abilities import ABILITY_NAMES
-from isekai_dm.rules.character import Character, _class_skill_choice
+from isekai_dm.rules.character import Character, _class_skill_choice, merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.feats import ABILITY_FEAT_LEVEL, SCORE_CAP
 from isekai_dm.rules.features import LANDS, SCHOLAR_SKILLS, add_mastery, choices_at, wild_shape_forms
@@ -446,7 +446,7 @@ def milestone(srd: Srd, store, server: str, party_name: str) -> list[LevelUp]:
         except CreationError as e:
             log.warning("No level-up for %s on %s: %s", ch.name, server, e)
             continue
-        store.save_character(server, player, new)
+        store.update_character(server, player, lambda now, ch=ch, new=new: merged(ch, new, now))
         told = list(profile["awakened"])
         g = gift(new.gift_id) if new.gift_id else None
         awakening = awakening_text(g, told, new.level) if g else None

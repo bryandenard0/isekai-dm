@@ -78,7 +78,12 @@ class SqlStore:
     """The shared queries. Subclasses set `_ph` (the placeholder) and provide `_conn`."""
     _ph = "?"
     _serial = "INTEGER PRIMARY KEY AUTOINCREMENT"
+    _row_lock = ""                    # what a SELECT adds to hold its rows until the commit
     _lock: threading.RLock
+
+    def locked(self) -> threading.RLock:
+        """Hold this (`with store.locked():`) to check something and act on it with no other thread in between."""
+        return self._lock
 
     def _sql(self, sql: str) -> str:
         return sql.replace("?", self._ph)
@@ -148,6 +153,38 @@ class SqlStore:
         self._exec("INSERT INTO characters (server, name_key, player, data, alive) VALUES (?, ?, ?, ?, 1) "
                    "ON CONFLICT (server, name_key) DO UPDATE SET player = excluded.player, data = excluded.data, "
                    "alive = excluded.alive", (server, _key(ch.name), player, json.dumps(ch.to_dict())))
+
+    def update_character(self, server: str, player: str, change: Callable[[Character], Character]) -> Character:
+        """Load, change and save the player's living character as one step. If `change` raises, nothing is saved."""
+        return self._change_characters(server, (player,), lambda ch: (change(ch),))[0]
+
+    def update_two(self, server: str, a: str, b: str,
+                   change: Callable[[Character, Character], tuple[Character, Character]]) -> tuple[Character, Character]:
+        """The same for two players' characters: both are saved, or neither."""
+        return self._change_characters(server, (a, b), change)
+
+    def _change_characters(self, server: str, players: tuple[str, ...], change) -> tuple[Character, ...]:
+        """`change` works on the characters alone: it must not use the store, or rename anyone."""
+        marks = ", ".join("?" for _ in players)
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                cur.execute(self._sql(f"SELECT player, data FROM characters WHERE server = ? AND alive = 1 AND player "
+                                      f"IN ({marks}) ORDER BY name_key{self._row_lock}"), (server, *players))
+                found = {p: Character.from_dict(json.loads(data)) for p, data in cur.fetchall()}
+                missing = [p for p in players if p not in found]
+                if missing:
+                    raise LookupError(f"No living character for {', '.join(missing)}.")
+                new = tuple(change(*(found[p] for p in players)))
+                for p, ch in zip(players, new, strict=True):
+                    if ch != found[p]:
+                        cur.execute(self._sql("UPDATE characters SET data = ? WHERE server = ? AND player = ? AND "
+                                              "alive = 1"), (json.dumps(ch.to_dict()), server, p))
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
+            return new
 
     def character_of(self, server: str, player: str) -> Character | None:
         """The player's living character on this server."""
@@ -334,6 +371,10 @@ class SqlStore:
                    "ON CONFLICT (server, party_key) DO UPDATE SET data = excluded.data",
                    (server, _key(party), json.dumps(data)))
 
+    def tournaments(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM tournaments WHERE server = ? ORDER BY party_key", (server,))
+        return [json.loads(r[0]) for r in rows]
+
     def load_tournament(self, server: str, party: str) -> dict | None:
         rows = self._exec("SELECT data FROM tournaments WHERE server = ? AND party_key = ?", (server, _key(party)))
         return json.loads(rows[0][0]) if rows else None
@@ -391,6 +432,7 @@ class SqliteStore(SqlStore):
 
 class PostgresStore(SqlStore):
     _ph = "%s"
+    _row_lock = " FOR UPDATE"
     _serial = "BIGSERIAL PRIMARY KEY"
 
     def _after_import(self, cur, table: str, columns: list[str]) -> None:

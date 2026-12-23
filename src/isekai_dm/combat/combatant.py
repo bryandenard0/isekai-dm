@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import ABILITIES, ABILITY_NAMES, modifier, normalize_ability
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.derived import armor_class, blade_sheathed, initiative_bonus, save_bonus, speed
@@ -89,7 +90,7 @@ def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: b
         ability_scores=dict(ch.ability_scores),
         save_bonuses={a: save_bonus(ch, a) for a in ABILITIES},
         initiative_bonus=initiative_bonus(srd, ch) + gift.get("initiative", 0),
-        exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
+        resistances=gear.resistances(ch), exhaustion=ch.exhaustion, dead=ch.dead, protected=protected, character=ch,
         features=feature_indexes(srd, ch), effects=set(gift.get("effects", ())),
         weak_saves=gift.get("weak_saves", frozenset()), weak_save_types=gift.get("weak_save_types", frozenset()),
         sheathed=blade_sheathed(srd, ch),            # every fight starts with the blade in its scabbard

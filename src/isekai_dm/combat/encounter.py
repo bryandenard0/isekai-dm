@@ -32,15 +32,17 @@ from isekai_dm.combat.holding import GROVELING, HOLDERS, WEAPON, HoldingFeatures
 from isekai_dm.combat.hound import HoundFeatures
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.iaijutsu import FOCUS, doubled
+from isekai_dm.combat.item_use import ItemFeatures
 from isekai_dm.combat.lasting import EFFECT_WORDS, SLOW, SPIRITS, LastingSpellFeatures
 from isekai_dm.combat.pugilist import UNARMED
 from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
-from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
+from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures, hard_to_spot
 from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.gifts.tricks.hooks import FROZEN, STATUE, TrickFeatures
 from isekai_dm.gifts.tricks.strikes import FUMBLE
 from isekai_dm.gifts.use import SLOW_START, GiftFeatures
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
@@ -94,6 +96,7 @@ class Concentration:
     repeat_save: bool = False
     slot: int = 0                                # the slot level it was cast with
     extended: bool = False  # Extended Spell: Advantage on the Con saves to keep it
+    item_level: int | None = None   # cast from a scroll of this level, with the scroll's DC and attack bonus
     spot: object = None     # Spiritual Weapon: the square of its latest target
 
 
@@ -109,7 +112,8 @@ class SpellLines:
 MM_NOTES = {"distant": "Distant Spell: range doubled.",
             "subtle": "Subtle Spell: no Verbal, Somatic or Material components."}
 TRICK_STATE = {"fight_gifts": dict, "lasting_gifts": list, "gift_notes": list, "turn_began": dict, "hurt_by": dict,
-               "last_blow": dict, "rhymes": dict, "fuses": set, "ash": dict, "charges": dict, "trades": list}
+               "last_blow": dict, "rhymes": dict, "fuses": set, "ash": dict, "charges": dict, "trades": list,
+               "brews": set}       # (who, what a potion gave them for the whole fight)
 CONCENTRATION_DC_MIN = 10
 CONCENTRATION_DC_MAX = 30
 
@@ -142,7 +146,7 @@ def knows_spare_the_dying(c: Combatant) -> bool:
 
 class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, LastingSpellFeatures, MonsterCasting,
                 BlessingFeatures, HoldingFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
-                GiftFeatures, TrickFeatures):
+                GiftFeatures, TrickFeatures, ItemFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
     def __init__(self, combatants: list[Combatant], rng: Rng, *, surprised=frozenset(), nonlethal: bool = False,
@@ -840,8 +844,10 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         mode = check_context(c, ability).mode
         gift_adv, gift_dis, gift_bonus, gift_notes = self._gift_check(c, skill)
         disadvantage = disadvantage or (ability == HEXED_CHECK and c.id in self.hexes.values())
-        mode = combine_modes(mode is RollMode.ADVANTAGE or gift_adv,
-                             mode is RollMode.DISADVANTAGE or disadvantage or gift_dis)
+        helps, hinders = gear.check_edge(srd, c.character, skill) if c.character is not None else ((), ())
+        mode = combine_modes(mode is RollMode.ADVANTAGE or gift_adv or bool(helps),
+                             mode is RollMode.DISADVANTAGE or disadvantage or gift_dis or bool(hinders))
+        gift_notes = [*gift_notes, *(f"Advantage: {n}." for n in helps), *(f"Disadvantage: {n}." for n in hinders)]
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if gift_bonus:
@@ -921,7 +927,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         dim = self._search_in_dim(srd, self.current, hidden_id)
         self.use("action")
         dc = self.hide_totals.get(hidden_id, 10)
-        result = self._skill_check(srd, self.actor, "wis", "perception", dc, disadvantage=dim)
+        result = self._skill_check(srd, self.actor, "wis", "perception", dc,
+                                   disadvantage=dim or hard_to_spot(hidden) > 0)
         if result.success and hidden_id in self.hide_totals:
             self._end_hiding(hidden.id)
         tip = self.teach("dim") if dim else ""
@@ -930,12 +937,14 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
     # --- spells --------------------------------------------------------
     def cast(self, srd: Srd, spell: str, *, targets: list[str] | None = None, slot_level: int | None = None,
              within_5ft: bool = False, caster_id: str | None = None, free: bool = False,
-             metamagic: dict | None = None, at: str | None = None, aim: str | None = None) -> SpellResult:
+             metamagic: dict | None = None, at: str | None = None, aim: str | None = None,
+             item_level: int | None = None, on_action=None) -> SpellResult:
         """Cast a prepared spell or known cantrip. Every check runs before anything is spent.
         `at` / `aim`: on a battle board, where an area spell goes (a square, or a direction from the caster);
         the area then picks the targets. `free`: a Ranger's Hunter's Mark through Favored Enemy, with no slot.
         `metamagic`: Sorcerer options, e.g. {"quickened": True, "heightened": "goblin-1", "careful": ["Mei"],
-        "transmuted": "cold"}."""
+        "transmuted": "cold"}. `item_level`: a wand or scroll casts it at this level, with its own numbers and no slot.
+        `on_action`: called once the casting has passed every check and taken its action; it may still stop it."""
         caster = self._get(caster_id or self.current)
         targets = list(targets or [])
         if (at is not None or aim is not None) and self.board is None:
@@ -948,22 +957,24 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         if caster.id in self.wild_forms:
             raise SpellError(f"{caster.name} can't cast spells in Wild Shape.")
         p = spell_profile(srd, spell)
-        self._castable_now(p, targets)
+        self._castable_now(p, targets, caster, item_level is not None)
         if FROZEN in caster.effects and p.kind in ("attack", "save", "auto_damage"):
             raise SpellError(f"The clock has stopped: {caster.name} can't attack or deal damage this turn.")
         if STATUE in caster.effects and p.kind == "attack":
             raise SpellError(f"{caster.name} stands like a statue and can't attack.")
-        again = self._strikes_again(caster, p, slot_level, metamagic)
+        again = item_level is None and self._strikes_again(caster, p, slot_level, metamagic)
         if free:
             self._free_cast_ready(srd, caster, p)
-        if p.level == 0:
+        if again:
+            slot, item_level = self.concentration[caster.id].slot, self.concentration[caster.id].item_level
+        elif item_level is not None:
+            slot = item_level
+        elif p.level == 0:
             if not knows_cantrip(srd, ch, p.index):
                 raise SpellError(f"{p.name} is not one of {ch.name}'s cantrips.")
             if slot_level not in (None, 0):
                 raise SpellError(f"{p.name} is a cantrip; cantrips don't use spell slots.")
             slot = 0
-        elif again:
-            slot = self.concentration[caster.id].slot
         else:
             if p.index not in ch.prepared_spells and p.index not in always_prepared(srd, ch):
                 raise SpellError(f"{p.name} is not prepared. Prepared: "
@@ -1052,11 +1063,13 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         lines = self._spell_lines(srd, caster, p, resolved, reach, within_5ft) if not area_mode else SpellLines()
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
+        if on_action is not None:
+            on_action()
         if "quickened" in mm_keys:
             self._quickened.add(caster.id)
         if free:
             caster.character = ch = spend(srd, ch, free_cast(srd, ch, p.index)[1])
-        elif slot and not again:
+        elif slot and not again and item_level is None:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
         paid: list[str] = []
@@ -1070,7 +1083,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         area = (area_cast, area_bonus, area_cover_notes) if area_mode else None
         return self._spell_lands(
             srd, caster, p, resolved, slot, lines, area=area, zone=zone_place, light=light_place, paid=paid,
-            again=again, free=free, extended="extended" in mm_keys,
+            again=again, free=free or item_level is not None, item_level=item_level,
+            extended="extended" in mm_keys,
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
@@ -1109,14 +1123,17 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
     def _spell_lands(self, srd: Srd, caster: Combatant, p: SpellProfile, resolved: list[Combatant], slot: int,
                      lines: SpellLines, *, area: tuple | None = None, zone: tuple | None = None, light=None,
                      paid: list[str] | None = None, again: bool = False, free: bool = False, extended: bool = False,
-                     innate: bool = False, **options) -> SpellResult:
+                     innate: bool = False, item_level: int | None = None, **options) -> SpellResult:
         """A spell that has been paid for takes effect: rolls, damage, conditions and concentration. The same for a
         character and a monster. `area`: (AreaCast, save bonuses, cover notes); `options` go to resolve_spell."""
         hp_before = {t.id: t.hp for t in resolved}
         area_cast, area_bonus, area_cover_notes = area or (None, None, [])
         notes: list[str] = ([*area_cast.notes, *area_cover_notes, *(x for x in (self.teach("area"),) if x)]
                             if area_cast else [])
+        wand = caster.character is not None and gear.spell_attack_bonus(caster.character)
         for tid, found in lines.cover.items():
+            if wand and found.level == "half":
+                continue                                  # the Wand of the War Mage ignores it
             notes += self._cover_notes(caster, self.combatants[tid], found)
         if any(adv or dis for adv, dis in lines.sight.values()):
             notes += [x for x in (self.teach("unseen"),) if x]
@@ -1129,10 +1146,11 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=lines.within_5ft,
             dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
             with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
-            dc_bonus=1 if caster.id in self.innate else 0,
+            dc_bonus=1 if caster.id in self.innate and item_level is None else 0, item_level=item_level,
             advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
             disadvantage_from=lines.disadvantage,
-            cover_bonus={tid: COVER_BONUS[c.level] for tid, c in lines.cover.items()},
+            cover_bonus={tid: 0 if wand and c.level == "half" else COVER_BONUS[c.level]
+                         for tid, c in lines.cover.items()},
             target_advantage={tid: adv for tid, (adv, _) in lines.sight.items()},
             target_disadvantage={tid: dis for tid, (_, dis) in lines.sight.items()},
             save_bonus=area_bonus, hexed=self.hexes.get(caster.id),
@@ -1145,6 +1163,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         held += snared
         held_notes += snare_notes
         notes += held_notes + self._drain(caster, p, outcomes) + self._shows_itself(caster.id)
+        notes += self._revive(p, caster, resolved, item_level is not None)
         boons, boon_notes = self._bestow(p, resolved)
         held += boons
         notes += boon_notes
@@ -1175,8 +1194,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         if started:
             self.concentration[caster.id] = Concentration(
                 caster.id, p.index, p.name, holds,
-                p.save_ability, casting_numbers(srd, caster, p.index).dc if p.index == SPIRITS else dc, p.repeat_save, slot=slot,
-                extended=extended)
+                p.save_ability, casting_numbers(srd, caster, p.index, item_level).dc if p.index == SPIRITS else dc, p.repeat_save, slot=slot,
+                extended=extended, item_level=item_level)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
             if zone is not None:
                 notes += self._open_zone(srd, caster, p, zone[0], zone[1])

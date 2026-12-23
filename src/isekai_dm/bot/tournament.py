@@ -305,7 +305,8 @@ VOTE_TEXT = ("🏟️ How does the party enter {name}? Each member here votes; t
 
 
 def hall_entry(t: Tournament) -> tuple[str, str] | None:
-    """The Hall of Champions entry (name, text) for a finished tournament with a champion from the party."""
+    """The Hall of Champions entry (name, text) for a finished tournament with a champion from the party; the core adds
+    the prizes."""
     won = champions(t)
     if not won:
         return None

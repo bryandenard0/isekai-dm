@@ -9,6 +9,7 @@ from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
 from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE
 from isekai_dm.combat.hp import DamageReport, apply_hit, heal
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
 from isekai_dm.rules.invocations import has_invocation
@@ -73,8 +74,9 @@ def _empower(dmg: RollResult, count: int, rng: Rng) -> tuple[RollResult, int]:
     return replace(dmg, rolls=tuple(rolls), kept=tuple(rolls), total=total), len(low)
 
 
-def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: Rng, *, critical: bool = False) -> RollResult:
-    n = casting_numbers(srd, caster, p.index)
+def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: Rng, *, critical: bool = False,
+                 item_level: int | None = None) -> RollResult:
+    n = casting_numbers(srd, caster, p.index, item_level)
     expr = parse(damage_dice(p, slot_level=slot, character_level=n.level))
     if p.add_mod:
         expr = DiceExpr(expr.count, expr.sides, expr.modifier + n.modifier)
@@ -91,10 +93,11 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                   target_advantage: dict[str, tuple[str, ...]] | None = None,
                   target_disadvantage: dict[str, tuple[str, ...]] | None = None,
                   save_bonus: dict[str, tuple[int, str]] | None = None, hexed: str | None = None,
-                  rescue_dice: dict[str, str] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  rescue_dice: dict[str, str] | None = None,
+                  item_level: int | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
-    ch, numbers = caster.character, casting_numbers(srd, caster, p.index)
+    ch, numbers = caster.character, casting_numbers(srd, caster, p.index, item_level)
     outcomes: list[TargetOutcome] = []
     notes: list[str] = []
     shared: RollResult | None = None
@@ -106,7 +109,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     repelling = ch is not None and has_invocation(ch, "repelling-blast", p.index)
 
     def damage(critical: bool = False) -> RollResult:
-        dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
+        dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical, item_level=item_level)
         if agonizing:
             dmg = replace(dmg, modifier=dmg.modifier + agonizing, total=dmg.total + agonizing)
         if empowered:
@@ -141,9 +144,13 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 rescue_die = None
                 hit = d20.total + bonus + rescue >= ac
             target.effects.discard("staggered")  # Stunning Strike, resisted: only the next attack roll
-            critical = hit and (d20.natural == 20 or ctx.auto_crit)
+            critical = (hit and (d20.natural == 20 or ctx.auto_crit)
+                        and gear.ADAMANTINE not in gear.active(target.character))
             report = None
             reasons = ctx.reasons + bless_reason(blessed)
+            wand = gear.spell_attack_bonus(ch) if ch else 0
+            if wand:
+                reasons = (*reasons, f"Wand of the War Mage: +{wand} to hit.")
             if hit:
                 dmg = damage(critical)
                 parts = [(max(0, dmg.total), damage_type)]
@@ -156,7 +163,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 if repelling and _size(srd, target) in PUSHABLE:
                     reasons = (*reasons, f"{target.name} is pushed 10 feet away.")
             elif potent and p.dice:
-                dmg = _damage_roll(srd, caster, p, slot, rng)
+                dmg = _damage_roll(srd, caster, p, slot, rng, item_level=item_level)
                 report = apply_hit(target, [(max(0, dmg.total) // 2, damage_type)], nonlethal=nonlethal)
                 reasons = (*reasons, POTENT_NOTE)
             outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
@@ -201,7 +208,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                         added.append(cond)
             outcomes.append(TargetOutcome(target.id, None, False, save, report, 0, tuple(added), tuple(target_notes)))
     elif p.kind == "heal":
-        shared = _damage_roll(srd, caster, p, slot, rng)
+        shared = _damage_roll(srd, caster, p, slot, rng, item_level=item_level)
         slotted = slot > 0 if with_slot is None else with_slot
         disciple = 2 + slot if slotted and DISCIPLE_OF_LIFE in caster.features else 0
         for target in targets:
@@ -218,7 +225,11 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     elif p.kind == "auto_damage":
         for i in range(projectile_count(p, slot_level=slot, character_level=numbers.level)):
             target = targets[i % len(targets)]
-            dmg = _damage_roll(srd, caster, p, slot, rng)
+            if p.index == "magic-missile" and gear.BROOCH in gear.active(target.character):
+                outcomes.append(TargetOutcome(target.id, False, False, None, None, 0, (),
+                                              (f"{target.name}'s Brooch of Shielding stops the dart.",)))
+                continue
+            dmg = _damage_roll(srd, caster, p, slot, rng, item_level=item_level)
             report = apply_hit(target, [(max(0, dmg.total), damage_type)], nonlethal=nonlethal)
             outcomes.append(TargetOutcome(target.id, True, False, None, report, 0, (), ()))
     notes.append(p.rules_text)  # the DM narrates whatever the engine doesn't apply

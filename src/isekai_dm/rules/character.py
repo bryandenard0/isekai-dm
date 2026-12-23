@@ -1,7 +1,7 @@
 """A level-1 character built from the SRD by the 2024 creation rules."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 
 from isekai_dm.rules.abilities import apply_background_increase, assign_standard_array, modifier
 from isekai_dm.rules.errors import CreationError
@@ -63,6 +63,9 @@ class Character:
     hound: dict | None = None  # the Dog and Hound Pugilist's dog (rules/hound.py)
     gift_unsteady: bool = False    # a Gift's price, still to pay: Disadvantage on the next ability check
     gift_quest_done: bool = False  # the A or S Gift quest is complete: its drawback is lessened (never removed)
+    copper: int = 0                         # money, in copper pieces
+    pack: tuple[dict, ...] | None = None    # everything carried (rules/gear.py); None: only the gear above
+    focus: str | None = None                # the pack item to attune to, or let go, at the next rest
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -72,6 +75,7 @@ class Character:
             d[key] = list(d[key])
         for key in ("slots_expended", "created_slots"):
             d[key] = {str(k): v for k, v in d[key].items()}
+        d["pack"] = None if self.pack is None else list(d["pack"])
         return d
 
     @classmethod
@@ -88,6 +92,7 @@ class Character:
             d[key] = tuple(d.get(key, ()))
         for key in ("slots_expended", "created_slots"):
             d[key] = {int(k): v for k, v in d.get(key, {}).items()}
+        d["pack"] = None if d.get("pack") is None else tuple(d["pack"])
         return cls(**d)
 
 
@@ -163,3 +168,9 @@ def build_character(
         shield=shield,
         weapons=tuple(weapons),
     )
+
+
+def merged(before: Character, after: Character, now: Character) -> Character:
+    """`now`, with only what changed from `before` to `after`: a slow step's result, laid over what others saved since."""
+    return replace(now, **{f.name: getattr(after, f.name) for f in fields(Character)
+                           if getattr(after, f.name) != getattr(before, f.name)})

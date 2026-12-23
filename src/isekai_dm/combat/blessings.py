@@ -72,12 +72,17 @@ class BlessingFeatures:
                 [f"👁️ {names} {verb} Invisible until attacking, dealing damage or casting a spell."])
 
     def _spell_holds(self: Encounter, target_id: str, name: str) -> bool:
-        """Someone's concentration still keeps this condition or effect on the target."""
-        return any((target_id, name) in conc.effects for conc in self.concentration.values())
+        """Someone's concentration, or a potion, still keeps this condition or effect on the target."""
+        return (target_id, name) in self.brews or any((target_id, name) in conc.effects
+                                                      for conc in self.concentration.values())
 
     def _shows_itself(self: Encounter, who: str) -> list[str]:
         """An attack roll, damage dealt or a spell cast ends Invisibility on whoever did it."""
         notes: list[str] = []
+        if (who, "invisible") in self.brews:
+            self.brews.remove((who, "invisible"))
+            self._lift(self.combatants[who], "invisible")
+            notes = [f"👁️ {self.combatants[who].name} can be seen again: the potion wears off."]
         for caster_id, conc in list(self.concentration.items()):
             if conc.spell != "invisibility" or (who, "invisible") not in conc.effects:
                 continue

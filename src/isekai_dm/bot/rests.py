@@ -56,6 +56,12 @@ def _short_line(before: Character, r: RestResult) -> str:
     return f"{said} [{'; '.join(back)}]" if back else said
 
 
+def _worth_saying(r: RestResult) -> list[str]:
+    """What the thread hears of one character's Long Rest."""
+    return [f"🐕 {n}" if n.startswith("A new dog") else n for n in r.notes
+            if n.startswith("A new dog") or "attuned" in n]
+
+
 def _arcane_recovery(srd: Srd, r: RestResult) -> tuple[RestResult, str]:
     """A Wizard's Arcane Recovery needs no choice worth asking about: the biggest spent slots that fit."""
     ch = r.character
@@ -76,16 +82,17 @@ def _arcane_recovery(srd: Srd, r: RestResult) -> tuple[RestResult, str]:
 def party_rest(srd: Srd, store, server: str, party_name: str, kind: str, rng: random.Random) -> list[str]:
     """Every living member rests, present or not, and is saved. The lines for the thread. Check rest_refusal first."""
     said = []
-    for player, ch in _members(store, server, party_name):
-        if kind == "long":
-            r = long_rest(ch)
-            said += [f"🐕 {n}" for n in r.notes if n.startswith("A new dog")]
-        else:                                    # spend a die only when it won't mostly go to waste
-            r = short_rest(srd, ch, ch.level, rng, keep_below=srd.cls(ch.class_index)["hit_die"] // 2)
-            r, note = _arcane_recovery(srd, r)
-            said.append(_short_line(ch, r) + note)
-        store.save_character(server, player, r.character)
-        _learn(store, server, ch.name)
+    with store.locked():                         # nothing changes hands while they rest
+        for player, ch in _members(store, server, party_name):
+            if kind == "long":
+                r = long_rest(ch, rng)
+                said += _worth_saying(r)
+            else:                                    # spend a die only when it won't mostly go to waste
+                r = short_rest(srd, ch, ch.level, rng, keep_below=srd.cls(ch.class_index)["hit_die"] // 2)
+                r, note = _arcane_recovery(srd, r)
+                said.append(_short_line(ch, r) + note)
+            store.update_character(server, player, lambda _, r=r: r.character)
+            _learn(store, server, ch.name)
 
     def count(session: dict) -> None:
         rests = session.setdefault("rests", {})
@@ -94,16 +101,18 @@ def party_rest(srd: Srd, store, server: str, party_name: str, kind: str, rng: ra
     return [LONG_REST, *said] if kind == "long" else [f"🏕️ Short Rest: {'; '.join(said)}."]
 
 
-def rest_between_sessions(store, server: str, party_name: str) -> list[str]:
+def rest_between_sessions(store, server: str, party_name: str, rng: random.Random | None = None) -> list[str]:
     """Time passes between sessions: everyone takes a Long Rest, unless a fight is still on. Silent if no one needed
     it."""
     if store.load_fight(server, party_name) is not None:
         return []
-    rested = False
-    for player, ch in _members(store, server, party_name):
-        new = long_rest(ch).character
-        if new != ch:
-            store.save_character(server, player, new)
-            _learn(store, server, ch.name)
-            rested = True
-    return [LONG_REST] if rested else []
+    rested, said = False, []
+    with store.locked():                         # nothing changes hands while they rest
+        for player, ch in _members(store, server, party_name):
+            r = long_rest(ch, rng)
+            if r.character != ch:
+                store.update_character(server, player, lambda _, r=r: r.character)
+                said += [n for n in _worth_saying(r) if not n.startswith("🐕")]
+                _learn(store, server, ch.name)
+                rested = True
+    return [LONG_REST, *said] if rested else []

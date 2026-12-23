@@ -9,6 +9,7 @@ from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import add_condition, remove_condition
 from isekai_dm.gifts.library import holds
 from isekai_dm.gifts.model import growth_steps
+from isekai_dm.rules import gear
 from isekai_dm.rules.dice import Rng
 
 
@@ -183,6 +184,8 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
     if c.dead or c.hp > 0 or c.stable or c.protected or c.kind != "character":
         raise ValueError(f"{c.name} doesn't need to make a death saving throw.")
     roll = rng.randint(1, 20)
+    if roll <= 9 and gear.PERIAPT in gear.active(c.character):
+        roll = 10
     grace = rng.randint(1, 4) if "street-grace" in c.effects else 0       # Street Blessing helps every save
     grace += bless_roll(c, rng)
     c.last_d20 = roll
@@ -211,9 +214,8 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
 REVIVIFY_ROUNDS = 10   # one minute
 
 
-def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
-    """Revivify (SRD 5.2.1): a creature that died within the last minute returns with 1 Hit Point. The diamond
-    (300+ GP) is consumed; the caller spends it."""
+def check_revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
+    """Raise ActionError if Revivify can't bring this creature back."""
     if c.left:
         raise ActionError(f"{c.name} has run off.")
     if not c.dead:
@@ -222,6 +224,12 @@ def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
         raise ActionError("Too late: Revivify works within a minute of death.")
     if not diamond:
         raise ActionError("Revivify needs a diamond worth 300 gp, and it's used up.")
+
+
+def revivify(c: Combatant, now_round: int, *, diamond: bool) -> None:
+    """Revivify (SRD 5.2.1): a creature that died within the last minute returns with 1 Hit Point. The diamond
+    (300+ GP) is consumed; the caller spends it."""
+    check_revivify(c, now_round, diamond=diamond)
     c.dead, c.died_round, c.hp = False, None, 1
     _wake(c)
 

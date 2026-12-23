@@ -7,7 +7,7 @@ from isekai_dm.ai.gift_tool import GIFT_TOOL, REFUSED, used_result
 from isekai_dm.gifts.model import UniqueGift, power_text, text_at
 from isekai_dm.gifts.prices import price_outside
 from isekai_dm.rules.abilities import proficiency_bonus
-from isekai_dm.rules.character import Character
+from isekai_dm.rules.character import Character, merged
 from isekai_dm.rules.gift_uses import character_gift, gift_recharge, gift_uses_left, spend_gift_use
 
 
@@ -48,7 +48,7 @@ def _feed(store, server: str, session: dict, amount: int) -> str:
     for player in session["players"]:
         ch = store.character_of(server, player)
         if ch is not None and not ch.dead:
-            store.save_character(server, player, replace(ch, temp_hp=max(ch.temp_hp, amount)))
+            store.update_character(server, player, lambda now: replace(now, temp_hp=max(now.temp_hp, amount)))
             names.append(ch.name)
     return f" {', '.join(names)}: {amount} Temporary HP."
 
@@ -104,7 +104,7 @@ def story_use(store, server: str, party_name: str, call: dict, *, batch: list[st
     if g.trick == "iron-supper" and _at_the_fire(session) <= session.get("suppers_at", 0):
         return _refuse(f"{g.name} is cooked on a Short Rest: call rest with kind short first, then use_gift again.")
     new, price = price_outside(spend_gift_use(ch), rng)
-    store.save_character(server, player, new)
+    store.update_character(server, player, lambda now: merged(ch, new, now))
     used.add(ch.name)
     store.update_session(server, party_name, lambda s: s.setdefault("gifts_owed", []).append(ch.name))
     line = f"🌀 {ch.name} uses {g.name} ({_left(new)})."

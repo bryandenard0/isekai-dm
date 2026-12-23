@@ -81,6 +81,26 @@ RESTED = ("The party has rested; what each regained is posted. Narrate the quiet
           "numbers.")
 
 
+SHOP_SIZES = ("village", "town", "city")
+SHOP_TOOL = {
+    "name": "open_shop",
+    "description": (
+        "Open a shop when the party goes to one, or meets a merchant. The engine stocks it and sets every price from the "
+        "SRD: a village has simple gear and healing potions, a town all gear and a few scrolls, a city also diamonds "
+        "and a few magic items. Choose the size the place would have. The players buy and sell with their own commands. "
+        "Asking for the same shop again reopens it as it was. It closes when a fight starts."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "The shop's or merchant's name."},
+                       "place": {"type": "string", "description": "Where it is, in a few words."},
+                       "size": {"type": "string", "enum": list(SHOP_SIZES)}},
+        "required": ["name", "place", "size"],
+        "additionalProperties": False,
+    },
+}
+
+
 TOURNAMENT_TOOL = {
     "name": "start_tournament",
     "description": (
@@ -114,7 +134,7 @@ FIGHT_STARTED = ("The fight has started; the board and initiative are posted. De
 
 # --- reading a player's plan ---------------------------------------------------------------------
 STEP_KINDS = ("move", "attack", "cast", "dash", "disengage", "dodge", "hide", "search", "help", "ability",
-              "grapple", "shove", "escape", "release")
+              "grapple", "shove", "escape", "release", "use")
 MAX_STEPS = 6
 ACTION_MAX_TOKENS = 700
 _NULLABLE = {"type": ["string", "null"]}
@@ -124,8 +144,9 @@ ACTION_SCHEMA = {
         "type": "object",
         "properties": {"kind": {"type": "string", "enum": list(STEP_KINDS)}, "square": _NULLABLE, "target": _NULLABLE,
                        "weapon": _NULLABLE, "spell": _NULLABLE, "aim": _NULLABLE, "ability": _NULLABLE,
-                       "option": _NULLABLE, "amount": {"type": ["integer", "null"]}},
-        "required": ["kind", "square", "target", "weapon", "spell", "aim", "ability", "option", "amount"],
+                       "option": _NULLABLE, "amount": {"type": ["integer", "null"]}, "item": _NULLABLE},
+        "required": ["kind", "square", "target", "weapon", "spell", "aim", "ability", "option", "amount",
+                     "item"],
         "additionalProperties": False}}},
     "required": ["steps"],
     "additionalProperties": False,
@@ -138,6 +159,8 @@ else null; amount: a spell slot's level if they name one, else null), dash, dise
 attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Medicine check; or an ally a spell has put to sleep or dazed, to wake them),
 grapple (target: who to grab and hold), shove (target; option: push, or prone to knock them down), escape (break
 out of a grapple, or out of vines that hold them), release (let go of someone held),
+use (item: one from the character's Items, or "potion" if they don't say which; target: who a potion is given to, null if
+they drink it themselves, or a wand's or scroll's target; square or aim: where a scroll's area goes; amount: a wand's charges if they name a number, else null),
 ability (ability: a name from the character's abilities below, never any other; target: who it is for, if it needs
 someone; option: one of its options, or null; amount: points or a slot level if they name one, else null).
 A Spiritual Weapon, Call Lightning or Vampiric Touch that is already up strikes again with another cast step of that spell.
@@ -149,11 +172,11 @@ return no steps."""
 
 
 def action_request(*, model: str, name: str, text: str, square: str, board: str, weapons: list[str],
-                   spells: list[str], others: list[str], abilities: list[str] = ()):
+                   spells: list[str], others: list[str], abilities: list[str] = (), items: list[str] = ()):
     from isekai_dm.ai.client import DMRequest
     content = "\n".join([
         f"## {name}", f"Square: {square}", f"Weapons: {', '.join(weapons) or 'none'}",
-        f"Spells: {', '.join(spells) or 'none'}", "",
+        f"Spells: {', '.join(spells) or 'none'}", f"Items: {', '.join(items) or 'none'}", "",
         "## The character's abilities", *(abilities or ["none"]), "", "## Everyone else on the board", *others, "",
         "## The board", board, "", "## What the player wrote", text])
     return DMRequest(model=model, max_tokens=ACTION_MAX_TOKENS, effort="low", tools=[],

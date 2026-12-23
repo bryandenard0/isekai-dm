@@ -446,3 +446,24 @@ def test_casters_dry_run(capsys):
         assert found >= 0, step
         at = found + len(step)
     assert "⛔" not in out and "has died" not in out
+
+
+def test_treasure_dry_run(capsys):
+    assert main(["bot", "--dry-run", "treasure"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "treasure"])
+    assert capsys.readouterr().out == out
+    steps = ["=== What the bandits had ===", "💰 **Treasure** (house rule)", "🪙", "🎲", "takes it.",
+             "/inventory", "Attuned (0 of 3)", "/item attune", "At the next rest", "✨", "is attuned to the",
+             "=== The potion and the scroll ===", "/item use Spell Scroll of Fireball", "Fireball",
+             "is dying", "/item use Potion of Healing target:Rin", "🧪",
+             "=== The shop ===", "🛒 **The Gilded Newt** is open", "/shop", "**Magic**", "/buy Diamond",
+             "Sora buys a Diamond for 300 gp", "/buy Plate Armor", "short.",
+             "=== One diamond ===", "Rin has died", "casts Revivify", "Rin is alive",
+             "=== A champion's prize ===", "A messenger from the Ember Cup", "prize:", "never sold"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    assert "⛔" not in out

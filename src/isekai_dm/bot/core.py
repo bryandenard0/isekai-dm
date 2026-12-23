@@ -28,7 +28,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError
+from isekai_dm.bot import BotError, inventory, shops
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -68,8 +68,11 @@ from isekai_dm.bot.fights import (
     extend,
     fighter_line,
     fighter_of,
+    fighting,
+    fights_for,
     hidden,
     hound_after,
+    last_revivify,
     load_fight,
     next_round,
     opening_text,
@@ -80,6 +83,7 @@ from isekai_dm.bot.fights import (
     save_fight,
     set_plan,
     start_fight,
+    step_out,
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
@@ -95,6 +99,7 @@ from isekai_dm.bot.lessons import (
     lessons_for,
 )
 from isekai_dm.bot.logs import HEARTBEAT_EVERY, Heartbeat
+from isekai_dm.bot.loot import spoils_of
 from isekai_dm.bot.parties import (
     create_party,
     invite,
@@ -108,6 +113,7 @@ from isekai_dm.bot.parties import (
 )
 from isekai_dm.bot.picks import change_pick, options_text, pick_choices, picks_text
 from isekai_dm.bot.pregens import take_pregen
+from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.rests import rest_between_sessions
 from isekai_dm.bot.sessions import (
@@ -157,11 +163,17 @@ from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_to
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import abilities_for, find_ability, fold
 from isekai_dm.combat.combatant import sync_to_character
+from isekai_dm.combat.item_use import usable_items
 from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
+from isekai_dm.present.inventory import inventory_text
 from isekai_dm.present.status import render_status
+from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.rules.gear import items_of
+from isekai_dm.rules.items import ItemError, item_name
+from isekai_dm.rules.words import counted
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
@@ -305,7 +317,7 @@ class BotCore:
             if command.startswith("admin_"):
                 require_admin(is_admin, self.settings)
             return handler(server, player, **args)
-        except (BotError, GiftError) as e:
+        except (BotError, GiftError, ItemError) as e:
             return [Reply(str(e), ephemeral=True)]
 
     def _name(self, server: str, player: str) -> str:
@@ -352,6 +364,66 @@ class BotCore:
         fighter = fight.enc.combatants[fight.fighters[player]]
         return replace(sync_to_character(fighter), hound=hound_after(fight.enc, fighter))
 
+    # --- the pack ----------------------------------------------------------------------------
+    def _cmd_inventory(self, server, player):
+        ch = self._as_it_stands(server, player, self._own_character(server, player))
+        return _replies(inventory_text(self.srd, ch), ephemeral=True)
+
+    def _cmd_item_wear(self, server, player, item: str):
+        return [Reply(inventory.wear(self.srd, self.store, server, player, item), ephemeral=True)]
+
+    def _cmd_item_remove(self, server, player, item: str):
+        return [Reply(inventory.remove(self.srd, self.store, server, player, item), ephemeral=True)]
+
+    def _cmd_item_attune(self, server, player, item: str):
+        return [Reply(inventory.attune(self.srd, self.store, server, player, item), ephemeral=True)]
+
+    def _cmd_item_give(self, server, player, item: str, to: str):
+        return self._tell_party(server, player, inventory.give(self.srd, self.store, server, player, item, to))
+
+    def _cmd_item_pay(self, server, player, amount: str, to: str):
+        return self._tell_party(server, player, inventory.pay(self.srd, self.store, server, player, amount, to))
+
+    def _cmd_item_use(self, server, player, item: str, target: str | None = None, square: str | None = None,
+                      amount: int | None = None):
+        """In a fight, a step in the plan; outside one, now."""
+        party = party_of(self.store, server, player)
+        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
+        if fight is not None and player in fight.fighters:
+            return self._add_step(server, player, {"kind": "use", "item": item, "target": target, "square": square,
+                                                   "amount": amount})
+        done = inventory.use(self.srd, self.store, server, player, item, target, self.rng)
+        return self._tell_party(server, player, done)
+
+    def _cmd_shop(self, server, player):
+        return [Reply(shops.window(self.srd, self.store, server, player), ephemeral=True)]
+
+    def _cmd_buy(self, server, player, item: str, amount: int = 1):
+        return self._tell_party(server, player, shops.buy(self.srd, self.store, server, player, item, amount))
+
+    def _cmd_sell(self, server, player, item: str, amount: int = 1):
+        return self._tell_party(server, player, shops.sell(self.srd, self.store, server, player, item, amount))
+
+    def _tell_party(self, server: str, player: str, done: inventory.Done) -> list[Reply]:
+        """What happened, in the thread and for the DM to know; without a thread, only to the player."""
+        party = party_of(self.store, server, player)
+        if party is None or not party.get("thread"):
+            return [Reply(done.line, ephemeral=True)]
+        self.store.append_log(server, party["name"], self.clock(), "note", "bot", done.note or done.line)
+        return [Reply("✅ Done.", ephemeral=True), Reply(done.line, channel=party["thread"])]
+
+    def shop_choices(self, server: str, player: str, typed: str) -> list[str]:
+        """The names Discord suggests for /buy: what the open shop sells, its magic goods first, at most 25."""
+        return [n for n in shops.shop_names(self.srd, self.store, server, player) if fold(typed) in fold(n)][:25]
+
+    def item_choices(self, server: str, player: str, typed: str) -> list[str]:
+        """The names Discord suggests while a player types an item: what their character carries, at most 25."""
+        ch = self.store.character_of(server, player)
+        if ch is None:
+            return []
+        names = dict.fromkeys(item_name(self.srd, i) for i in items_of(self.srd, ch))
+        return [n for n in names if fold(typed) in fold(n)][:25]
+
     def _cmd_hound(self, server, player, name: str | None = None, action: str | None = None):
         """The player's hound: how it is, a new name, or bringing it back."""
         ch = self._own_character(server, player)
@@ -365,14 +437,14 @@ class BotCore:
             if fighting:
                 raise BotError(HOUND_IN_A_FIGHT)
             new = checked_name(self.srd, self.store, server, player, name)
-            self.store.save_character(server, player, replace(ch, hound={**ch.hound, "name": new}))
+            self.store.update_character(server, player, lambda now: replace(now, hound={**now.hound, "name": new}))
             return [Reply(f"✅ Your hound answers to {new} now.", ephemeral=True)]
         if name is not None or action != "revive":
             raise BotError("One thing at a time: /hound name:<name>, or /hound action:revive.")
         if fighting:
             raise BotError(f"Not during a fight: it takes a minute to bring {ch.hound['name']} back.")
         after, said = bring_back(self.srd, ch)
-        self.store.save_character(server, player, after)
+        self.store.update_character(server, player, lambda now: merged(ch, after, now))
         if party is None or not party.get("thread"):
             return [Reply(said, ephemeral=True)]
         self.store.append_log(server, party["name"], self.clock(), "note", "bot", said)
@@ -583,7 +655,11 @@ class BotCore:
         return _replies(f"🏮 {self._name(server, player)} joins {party['name']}.")
 
     def _cmd_party_leave(self, server, player):
-        _party, note = leave(self.store, server, player)
+        with self.store.locked():
+            party = party_of(self.store, server, player)
+            if party is not None:
+                step_out(self.store, server, player, party["name"], self.clock())
+            _party, note = leave(self.store, server, player)
         return _replies(note)
 
     def _cmd_party_roster(self, server, player):
@@ -611,9 +687,14 @@ class BotCore:
             save_fight(self.store, server, fight)
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
-        rested = rest_between_sessions(self.store, server, party["name"])
+        rested = rest_between_sessions(self.store, server, party["name"], self.rng)
+        owed = pay_owed(self.srd, self.store, server, party["members"], self.rng) if fight is None else []
+        if owed and party.get("thread"):
+            self.store.append_log(server, party["name"], self.clock(), "note", "bot", " ".join(owed))
         return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
-                                    "the DM opens the scene there."), *rested]))
+                                    "the DM opens the scene there."), *rested,
+                                   *([] if party.get("thread") else owed)])) + (
+            _replies("\n".join(owed), channel=party["thread"]) if owed and party.get("thread") else [])
 
     def _cmd_session_end(self, server, player):
         text = end_session(self.store, server, player, self.clock())
@@ -925,7 +1006,8 @@ class BotCore:
             request = action_request(model=self.settings.helper_model, name=me.name, text=turn.lines[0],
                                      square=fight.enc.position(me.id), board=board_text(fight, me.id),
                                      weapons=attack_names(fight, me, []), spells=castable(self.srd, ch), others=others,
-                                     abilities=ability_lines(self.srd, ch))
+                                     abilities=ability_lines(self.srd, ch),
+                                     items=[item_name(self.srd, i) for i in usable_items(self.srd, ch)])
             result = self.dm.helper(turn.server, request, f"fight plan {turn.party}")
             if result is None:
                 return _replies(FIGHT_OFFLINE, channel=turn.thread)
@@ -991,12 +1073,16 @@ class BotCore:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
         now = self.clock()
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
-        dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead]
-        knocked = end_fight(self.store, server, fight)
+        saved = last_revivify(fight, self.srd)
+        told: list[tuple[list[str], str]] = []
+        knocked = end_fight(self.store, server, fight, spoils_of(self.srd, fight, winner, told))
+        [(found, found_note)] = told
+        dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead
+                and fights_for(self.store, server, fight.fighters, fight.party, p)]
         rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
                   for p, n in dead}
         notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
-        learned = []
+        learned = list(saved)
         for name in fight.fighters.values():
             if any(n == name for _, n in dead):
                 continue
@@ -1020,19 +1106,22 @@ class BotCore:
             self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))
             return _replies("\n".join([*lines, *learned]), channel=fight.thread)
         result = "won" if winner == "party" else "fell"
-        note = f"The fight is over: the party {result}."
+        note = " ".join([f"The fight is over: the party {result}.", *saved])
         if knocked:
             note += (f" Knocked out, now awake at 1 HP: {', '.join(knocked)}. Write what being knocked out cost "
-                     "them (lost gold, an injury, a debt to whoever saved them).")
+                     "them (an injury, a debt to whoever saved them), never their coins or things.")
         if dead:
             note += " " + self._death_note(server, [n for _, n in dead], rested)
+        if found_note:
+            note += " " + found_note
+        treasure = _replies("\n".join(found), channel=fight.thread) if found else []
         if dead and self.store.load_party(server, fight.party) is None:     # the last ones out: no one to narrate to
             epitaph = f"🕯️ No one of {fight.party} is left. Their names are in the world's history."
             return _replies("\n".join([end, *learned]), channel=fight.thread) + [
                 Reply(epitaph, channel=fight.thread)] + notes
         self.store.append_log(server, fight.party, now, "note", "bot", note)
         self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
-        return _replies("\n".join([end, *learned]), channel=fight.thread) + notes
+        return _replies("\n".join([end, *learned]), channel=fight.thread) + treasure + notes
 
     def _death_note(self, server: str, names: list[str], rested: dict[str, str] | None = None) -> str:
         """The aftermath's request for a death: who died, their story threads, and the rule that it stands."""
@@ -1068,9 +1157,14 @@ class BotCore:
         if t.done:
             hall = hall_entry(t)
             if hall:
-                record_fact(self.store, server, "event", hall[0], hall[1], "tournament", now)
+                won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
+                       for d in t.divisions if d.champion == 0 for p in d.players
+                       if self.store.character_of(server, p) is not None and not fighting(self.store, server, p)}
+                prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
+                record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
                 lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
-                note += f" {hall[1]} Celebrate the champion."
+                lines += [prize_line(who, what) for who, what in won.items()]
+                note += f" {hall[1]} {prizes} Celebrate the champion."
             for player in graduates(t):
                 name = self._name(server, player)
                 change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))

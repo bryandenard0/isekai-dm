@@ -11,6 +11,7 @@ from isekai_dm.combat.blessings import bless_reason, bless_roll
 from isekai_dm.combat.combatant import Combatant, stat_block
 from isekai_dm.combat.conditions import RollContext, attack_context, d20_penalty
 from isekai_dm.combat.hp import DamageReport, apply_hit
+from isekai_dm.rules import gear
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, combine_modes, parse, roll
 from isekai_dm.rules.resolve import rescue_roll, weapon_attack
 from isekai_dm.srd import Srd, SrdLookupError, normalize
@@ -166,7 +167,7 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
                         flat_damage=mods.flat_damage, martial_arts=mods.martial_arts,
                         damage_type=mods.damage_type, rescue_die=mods.rescue_die, attack_hook=attack_hook,
                         weapon_die=mods.weapon_die, max_damage=mods.max_damage, d20_hook=d20_hook,
-                        crit_hook=crit_hook, sure=sure)
+                        crit_hook=crit_hook, sure=sure, no_crit=gear.ADAMANTINE in gear.active(target.character))
     damage = None
     hook_notes: list[str] = []
     if res.savage:
@@ -229,7 +230,7 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
     if hit and d20.natural != 20 and attack_hook is not None:  # a natural 20 can't be talked down
         bonus = attack_hook(d20.total + bonus) - d20.total
         hit = d20.natural == 20 or d20.total + bonus >= ac
-    critical = hit and (d20.natural == 20 or ctx.auto_crit)
+    critical = hit and (d20.natural == 20 or ctx.auto_crit) and gear.ADAMANTINE not in gear.active(target.character)
     undone = critical and crit_hook is not None and crit_hook()
     critical = critical and not undone
     mirrored = 0

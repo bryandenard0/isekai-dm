@@ -55,3 +55,15 @@ def test_monk_martial_light_weapons_only(srd):
 
 def test_hide_armor_is_medium(srd):
     assert "medium-armor" in {c["index"] for c in srd.equipment("hide-armor")["equipment_categories"]}
+
+
+def test_prices_match_the_srd_tables(srd):
+    """Fifteen prices the vendored data gets wrong, from the Weapons, Adventuring Gear and Tools tables."""
+    prices = {"longbow": (50, "gp"), "hand-crossbow": (75, "gp"), "javelin": (5, "sp"), "spear": (1, "gp"),
+              "dart": (5, "cp"), "alchemists-fire": (50, "gp"), "basket": (4, "sp"), "bedroll": (1, "gp"),
+              "blanket": (5, "sp"), "caltrops": (1, "gp"), "chest": (5, "gp"), "clothes-travelers": (2, "gp"),
+              "component-pouch": (25, "gp"), "parchment": (1, "sp"), "poisoners-kit": (50, "gp")}
+    for index, (n, unit) in prices.items():
+        cost = srd.equipment(index)["cost"]
+        assert (cost["quantity"], cost["unit"]) == (n, unit), index
+    assert srd.equipment("longsword")["cost"]["quantity"] == 15           # the rest were right

@@ -862,7 +862,7 @@ def test_winning_ends_the_fight_with_the_lessons_and_an_aftermath(core):
     assert core.store.load_fight("g", "Lanterns") is None
     assert {"initiative", "attack", "damage"} <= set(load_profile_of(core, "Kaito")["learned"])
     log = core.store.read_log("g", "Lanterns")
-    assert any(e.kind == "note" and e.text == "The fight is over: the party won." for e in log)
+    assert any(e.kind == "note" and e.text.startswith("The fight is over: the party won. What they found") for e in log)
     [r] = core.tick(["g"])                                                  # the DM's aftermath turn
     assert r.channel == "t9"
 

@@ -7,8 +7,9 @@ from dataclasses import dataclass, replace
 from isekai_dm.gifts.prices import drags
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.dice import RollMode
+from isekai_dm.rules.dice import combine_modes
 from isekai_dm.rules.features import swagger_can_help, swagger_streak
+from isekai_dm.rules.gear import check_edge
 from isekai_dm.rules.resolve import CheckResult, ability_check, saving_throw
 from isekai_dm.srd import Srd
 from isekai_dm.srd.loader import SrdLookupError
@@ -94,7 +95,8 @@ def resolve_check(srd: Srd, party: dict[str, tuple], call: dict, rng, *, quiet: 
 
     skill_index = skill["index"] if skill else None
     held_back = drags(ch, kind, ability, skill_index) or (kind == "check" and ch.gift_unsteady)
-    mode = RollMode.DISADVANTAGE if held_back else RollMode.NORMAL
+    helps, hinders = check_edge(srd, ch, skill_index) if kind == "check" else ((), ())
+    mode = combine_modes(bool(helps), bool(held_back or hinders))
     tired = (("Exhaustion", -2 * ch.exhaustion),) if ch.exhaustion else ()
     if kind == "save":
         r = saving_throw(ch, ability, dc=dc, rng=rng, mode=mode, extra_parts=tired)
@@ -104,7 +106,9 @@ def resolve_check(srd: Srd, party: dict[str, tuple], call: dict, rng, *, quiet: 
                           extra_parts=tired)
         ch = replace(ch, gift_unsteady=False) if ch.gift_unsteady else ch
         label = f"{skill['name']} ({ABILITY_NAMES[ability]}) check" if skill else f"{ABILITY_NAMES[ability]} check"
-    line = _line(ch.name, label, r) + (" (Disadvantage: their Gift's price)" if held_back else "")
+    why = [*(["Disadvantage: their Gift's price"] if held_back else []), *(f"Disadvantage: {n}" for n in hinders),
+           *(f"Advantage: {n}" for n in helps)]
+    line = _line(ch.name, label, r) + (f" ({'; '.join(why)})" if why else "")
     if ch.name.lower() not in quiet and swagger_can_help(srd, ch, r):
         r, ch = swagger_streak(srd, ch, r, rng)
         line = "\n".join([line, *r.notes])
