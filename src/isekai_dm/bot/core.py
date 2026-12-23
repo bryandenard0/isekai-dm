@@ -133,12 +133,16 @@ from isekai_dm.bot.tournament import (
     VOTE_TEXT,
     TournamentError,
     bracket_text,
+    champion_players,
+    entry_and_foe,
     graduates,
     hall_entry,
     load_tournament,
     make_divisions,
     match_over,
+    match_reason,
     match_spec,
+    next_match,
     round_name,
     rounds,
     save_tournament,
@@ -1079,8 +1083,14 @@ class BotCore:
             out += ended
             if (self.store.load_duel(server, fight.duel) or {"status": "over"})["status"] != "on":
                 return out
-        elif result.over is not None:
-            return out + self._fight_over(server, fight, result.over)
+        over = result.over
+        if fight.practice and over is None:                  # friends in the tournament
+            still = [n for p, n in fight.fighters.items() if fights_for(self.store, server, fight.fighters, party, p)]
+            over = duels.side_of(still[0]) if len(still) == 1 else None
+            if over is None and (not still or fight.enc.round > duels.MAX_ROUNDS):
+                over = DRAW
+        if over is not None and not fight.duel:
+            return out + self._fight_over(server, fight, over)
         next_round(self.store, server, fight, now)
         return out + self._round_prompt(server, party, turn.thread)
 
@@ -1099,6 +1109,8 @@ class BotCore:
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
+        if fight.practice:
+            return self._bout_over(server, fight, winner)
         now = self.clock()
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
         saved = last_revivify(fight, self.srd)
@@ -1170,13 +1182,13 @@ class BotCore:
                 "honoring what they were reaching for. Don't undo it: the death is final.")
 
     def _match_over(self, server: str, fight, won: bool, now: float) -> tuple[list[str], str]:
-        """A tournament match's result: the bracket moves on, a loser gains a rival, and at the end the Hall of
-        Champions and graduation. Returns the posted lines and the note for the DM's aftermath."""
+        """A tournament match against a challenger: the bracket moves on, a loser gains a rival, and at the end the Hall
+        of Champions and graduation. Returns the posted lines and the note for the DM's aftermath."""
         t = load_tournament(self.store, server, fight.party)
         d = t.divisions[t.current]
-        rnd, them = t.round, d.seats[d.opponent(t.round)]
+        me, them = (d.seats[s] for s in entry_and_foe(t))
+        note = f"{round_name(t.round, rounds(d))} of {t.name}: {me} {'beat' if won else 'lost to'} {them}."
         lines = match_over(t, won)
-        note = f"{round_name(rnd, rounds(d))} of {t.name}: {d.entry} {'beat' if won else 'lost to'} {them}."
         if not won:
             fighters = ", ".join(fight.fighters.values())
             record_fact(self.store, server, "person", them,
@@ -1186,24 +1198,91 @@ class BotCore:
                      "a debt, or how the rivalry starts.")
         else:
             note += " Narrate the win briefly; the next match follows."
-        if t.done:
-            hall = hall_entry(t)
-            if hall:
-                won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
-                       for d in t.divisions if d.champion == 0 for p in d.players
-                       if self.store.character_of(server, p) is not None and not fighting(self.store, server, p)}
-                prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
-                record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
-                lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
-                lines += [prize_line(who, what) for who, what in won.items()]
-                note += f" {hall[1]} {prizes} Celebrate the champion."
-            for player in graduates(t):
-                name = self._name(server, player)
-                change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
-                lines.append(f"🎓 {name} has finished the tutorial.")
-            note += " The tournament is over, and with it the tutorial: they live in this world now."
+        more, ending = self._tournament_over(server, t, now)
         save_tournament(self.store, server, t)
-        return lines, note
+        return lines + more, note + ending
+
+    def _tournament_over(self, server: str, t, now: float) -> tuple[list[str], str]:
+        """Once the last match is played: the champions' prizes and their place in the Hall, and graduation."""
+        lines, note = [], ""
+        if not t.done:
+            return lines, note
+        hall = hall_entry(t)
+        if hall:
+            won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
+                   for p in champion_players(t)
+                   if self.store.character_of(server, p) is not None and not fighting(self.store, server, p)}
+            prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
+            record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
+            lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
+            lines += [prize_line(who, what) for who, what in won.items()]
+            note += f" {hall[1]} {prizes} Celebrate the champion."
+        for player in graduates(t):
+            if self.store.character_of(server, player) is None:
+                continue
+            name = self._name(server, player)
+            change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
+            lines.append(f"🎓 {name} has finished the tutorial.")
+        return lines, note + " The tournament is over, and with it the tutorial: they live in this world now."
+
+    def _bout_over(self, server: str, fight, side: str) -> list[Reply]:
+        """Two friends' match is decided. A draw is played again once; after a second, the higher d20 wins."""
+        now, names = self.clock(), list(fight.fighters.values())
+        end_fight(self.store, server, fight)
+        t = load_tournament(self.store, server, fight.party)
+        winner, lines = duels.winner_of(fight, side), []
+        if winner is None and t.draws == 0:
+            t.draws = 1
+            save_tournament(self.store, server, t)
+            out = _replies(f"🤝 A draw: {duels.names_text(names)} fight it again.", channel=fight.thread)
+            out += self._tournament_step(server, fight.party, fight.thread)
+            return out + self._round_prompt(server, fight.party, fight.thread)
+        while winner is None:
+            rolls = [self.rng.randint(1, 20) for _ in names]
+            lines.append(f"🎲 Another draw, so the dice decide: {names[0]} rolls {rolls[0]}, {names[1]} rolls {rolls[1]}.")
+            winner = None if rolls[0] == rolls[1] else names[rolls.index(max(rolls))]
+        lines += self._friends_result(server, t, winner, now)
+        lines += self._lessons(server, fight, [n for p, n in fight.fighters.items() if self._name(server, p) == n])
+        return _replies("\n".join(lines), channel=fight.thread)
+
+    def _friends_result(self, server: str, t, winner: str, now: float) -> list[str]:
+        """One of the party beat another: the bracket moves on, and nobody gains a rival. Queues the DM's aftermath."""
+        d = t.divisions[t.current]
+        [loser] = [d.seats[s] for s in next_match(t).seats if d.seats[s] != winner]
+        note = (f"{round_name(t.round, rounds(d))} of {t.name}: {winner} beat {loser}. It was a friend's win between party "
+                "members, with nobody hurt. Narrate it warmly and briefly; they stay friends.")
+        lines = match_over(t, winner=d.seats.index(winner))
+        more, ending = self._tournament_over(server, t, now)
+        save_tournament(self.store, server, t)
+        self._aftermath(server, t.party, note + ending, now)
+        return lines + more
+
+    def _aftermath(self, server: str, party: str, note: str, now: float) -> None:
+        self.store.append_log(server, party, now, "note", "bot", note)
+        thread = (self.store.load_party(server, party) or {}).get("thread") or ""
+        self._plans.append(Turn(server, party, thread, (f"({note})",), since=now))
+
+    def _forfeits(self, server: str, t) -> list[str]:
+        """Matches of characters who are gone (retired, or out of the party): whoever they'd have met goes on. Without this,
+        everyone else would wait for them for ever."""
+        lines, now = [], self.clock()
+        while t.fmt != "team" and not t.done:
+            d, m = t.divisions[t.current], next_match(t)
+            here = dict(self._members(server, t.party)).items()
+            names = {p: d.seats[s] for s, ps in d.entrants().items() if s in m.seats for p in ps}
+            gone = [n for p, n in names.items() if (p, n) not in here]
+            if not gone:
+                break
+            lines.append(f"🚪 {duels.names_text(gone)} {'is' if len(gone) == 1 else 'are'} gone, and forfeit"
+                         f"{'s' if len(gone) == 1 else ''} the match.")
+            left = next((s for s in m.seats if d.seats[s] not in gone), m.seats[0])
+            lines += match_over(t, winner=left)
+            more, ending = self._tournament_over(server, t, now)
+            lines += more
+            save_tournament(self.store, server, t)
+            if ending:
+                self._aftermath(server, t.party, f"{t.name} has ended.{ending}", now)
+        return lines
 
     def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target_server, _, rest = custom_id.removeprefix("isekai:fight:").partition(":")
@@ -1526,13 +1605,27 @@ class BotCore:
         session = active_session(self.store, server, party)
         if session is None:
             return out
-        d = t.divisions[t.current]
-        here_now = [p for p in d.players if p in session["players"]]
+        gone = self._forfeits(server, t)
+        out += _replies("\n".join(gone), channel=thread) if gone else []
+        if t.done:
+            return out
+        d, m = t.divisions[t.current], next_match(t)
+        here_now = [p for p in m.players if p in session["players"]]
+        friends = {p: d.seats[s] for s in m.seats for p in d.entrants().get(s, ())} if t.fmt == "rivals" else {}
+        if len(friends) == 2 and len(here_now) < 2:
+            away = duels.names_text([n for p, n in friends.items() if p not in here_now])
+            return out + [Reply(f"⏸️ {duels.names_text(list(friends.values()))}'s match waits until {away} "
+                                f"{'is' if len(here_now) else 'are'} here.", channel=thread)]
         if not here_now:
-            return out + [Reply(f"⏸️ {d.entry}'s match waits until they're here.", channel=thread)]
+            return out + [Reply(f"⏸️ {d.seats[entry_and_foe(t)[0]]}'s match waits until they're here.", channel=thread)]
         try:
-            fight = start_fight(self.srd, self.store, server, party, match_spec(t), self.rng, self.clock(),
-                                players=set(here_now), kind="tournament")
+            if len(friends) == 2:
+                fight = duels.start_bout(self.srd, self.store, server, party, thread, friends,
+                                         match_reason(t, *friends.values()), self.rng, self.clock(), practice=True,
+                                         kind="tournament")
+            else:
+                fight = start_fight(self.srd, self.store, server, party, match_spec(t), self.rng, self.clock(),
+                                    players=set(here_now), kind="tournament")
         except FightError as e:
             log.warning("A tournament match on %s couldn't start: %s", server, e)
             return out

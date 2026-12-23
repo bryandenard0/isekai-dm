@@ -11,8 +11,8 @@ from isekai_dm.bot import BotError
 
 SEATS = 16
 LATE_ROUNDS = ("The quarterfinal", "The semifinal", "The final")
-FORMATS = ("team", "alone")
-FORMAT_NAMES = {"team": "As a team", "alone": "Each of us alone"}
+FORMATS = ("team", "alone", "rivals")
+FORMAT_NAMES = {"team": "As a team", "alone": "Each of us alone", "rivals": "Against each other"}
 DECIDED = "The format is decided."
 NO_TOURNAMENT = "There's no tournament on."
 
@@ -51,25 +51,28 @@ FAVOURITES = {2: 0, 4: 1, 8: 2}      # seat -> the last round it is sure to win 
 ARENA = {"size": [10, 8], "terrain": [{"kind": "wall", "squares": ["E3", "F6"]},
                                       {"kind": "rubble", "squares": ["E5", "F4"]}],
          "light": "bright", "surprise": "none"}
+RIVAL_SEATS = (0, 8, 4, 12, 2, 10, 6, 14)       # friends meet as late as they can
 PARTY_SQUARES = ("A4", "A5", "A3", "A6", "B4", "B5", "A2", "A7")
 FOE_SQUARES = ("J4", "J5", "J3", "J6", "I4", "I5", "J2", "J7")
 
 
 @dataclass
 class Division:
-    """One bracket. `seats[0]` is the party's entry (the party, or one member)."""
+    """One bracket. The party's entry (the party, or one member) sits at 0, unless `entries` says who sits where."""
     entry: str                          # the entry's name: the party or a character
     players: list[str]                  # who fights for the entry
     seats: list[str]                    # the entrants' names, 16 of them (8 in an old one)
     winners: list[list[int]] = field(default_factory=list)   # per round, the seats that won, in bracket order
-    out: bool = False                   # the entry lost
+    out: bool = False                   # the entry lost (every one of them, with `entries`)
+    entries: dict[str, str] = field(default_factory=dict)    # rivals: a seat's number -> the player in it
+    results: dict[str, int] = field(default_factory=dict)    # the round so far: a match's first seat -> who won
 
     def alive(self, rnd: int) -> list[int]:
         return list(range(len(self.seats))) if rnd == 0 else self.winners[rnd - 1]
 
-    def opponent(self, rnd: int) -> int:
-        alive = self.alive(rnd)
-        return alive[alive.index(0) ^ 1]
+    def entrants(self) -> dict[int, tuple[str, ...]]:
+        """The party's seats, and who fights for each."""
+        return {int(s): (p,) for s, p in self.entries.items()} or {0: tuple(self.players)}
 
     @property
     def champion(self) -> int | None:
@@ -90,6 +93,7 @@ class Tournament:
     done: bool = False
     announced: bool = False             # the format vote is posted
     revealed: bool = False              # the bracket is posted
+    draws: int = 0                      # rivals: how often the current match has ended in a draw
 
     def to_doc(self) -> dict:
         return asdict(self)
@@ -147,18 +151,32 @@ def _division(entry: str, players: list[str], draw: _Draw) -> Division:
     return Division(entry, list(players), seats)
 
 
+def _shared_division(party: str, members: list[tuple[str, str]], draw: _Draw) -> Division:
+    """Everyone in one bracket, among challengers with a name each."""
+    seats = [""] * SEATS
+    entries = {}
+    for (player, name), seat in zip(members, RIVAL_SEATS, strict=False):
+        seats[seat], entries[str(seat)] = name, player
+    for i in range(SEATS):
+        seats[i] = seats[i] or draw.take(FILLERS, seats)
+    return Division(party, [p for p, _ in members], seats, entries=entries)
+
+
 def make_divisions(t: Tournament, members: list[tuple[str, str]]) -> None:
-    """`members`: (player, character name). Team: one division for the party; alone: one per member."""
+    """`members`: (player, character name). Team: one division for the party; alone: one per member; rivals: one they
+    share."""
     draw = _Draw(random.Random(t.seed))
     if t.fmt == "team":
         t.divisions = [_division(t.party, [p for p, _ in members], draw)]
+    elif t.fmt == "rivals":
+        t.divisions = [_shared_division(t.party, members, draw)]
     else:
         t.divisions = [_division(name, [p], draw) for p, name in members]
 
 
 def vote_format(t: Tournament, player: str, choice: str, present: list[str]) -> str | None:
-    """Record a vote; returns the decided format once a majority of the present members agree (a tie after all have
-    voted goes to the team). Raises TournamentError after the format is decided or for an absent member."""
+    """Record a vote; returns the decided format once a majority of the present members agree (the team, if all have
+    voted without one). Raises TournamentError after the format is decided or for an absent member."""
     if t.fmt is not None:
         raise TournamentError(DECIDED)
     if player not in present:
@@ -176,50 +194,91 @@ def vote_format(t: Tournament, player: str, choice: str, present: list[str]) -> 
     return t.fmt
 
 
-def match_spec(t: Tournament) -> dict:
-    """The fight layout for the current division's next match."""
+@dataclass(frozen=True)
+class Match:
+    seats: tuple[int, int]              # in bracket order
+    players: tuple[str, ...]            # who fights in it: two in `rivals` means each other
+
+
+def next_match(t: Tournament) -> Match:
+    """The current division's next match with a player in it."""
     d = t.divisions[t.current]
+    alive, mine = d.alive(t.round), d.entrants()
+    for a, b in zip(alive[::2], alive[1::2], strict=True):
+        players = tuple(p for s in (a, b) for p in mine.get(s, ()))
+        if players and str(a) not in d.results:
+            return Match((a, b), players)
+    raise TournamentError("There's no match left to play.")
+
+
+def entry_and_foe(t: Tournament) -> tuple[int, int]:
+    """The seats of the next match, a player's first."""
+    a, b = next_match(t).seats
+    return (a, b) if a in t.divisions[t.current].entrants() else (b, a)
+
+
+def match_spec(t: Tournament) -> dict:
+    """The fight layout for the current division's next match, against a challenger."""
+    d, m = t.divisions[t.current], next_match(t)
     c = challenger(t.round, rounds(d))
-    count = len(d.players) if t.fmt == "team" else 1
-    them = d.seats[d.opponent(t.round)]
-    vs = "the party" if t.fmt == "team" else d.entry
-    reason = f"{round_name(t.round, rounds(d))} of {t.name}: {vs} against {them}."
+    count = len(m.players) if t.fmt == "team" else 1
+    me, them = (d.seats[s] for s in entry_and_foe(t))
     return {**ARENA, "enemies": [{"monster": c.monster, "count": count, "squares": list(FOE_SQUARES[:count])}],
-            "party_start": list(PARTY_SQUARES[:len(d.players)]), "reason": reason}
+            "party_start": list(PARTY_SQUARES[:len(m.players)]),
+            "reason": match_reason(t, "the party" if t.fmt == "team" else me, them)}
 
 
-def _settle(d: Division, rnd: int, party_won: bool | None, rng: random.Random) -> list[tuple[int, int]]:
-    """The round's winners in bracket order; returns the (winner, loser) of the matches not involving the party."""
+def match_reason(t: Tournament, me: str, them: str) -> str:
+    return f"{round_name(t.round, rounds(t.divisions[t.current]))} of {t.name}: {me} against {them}."
+
+
+def _settle(d: Division, rnd: int, rng: random.Random) -> list[tuple[int, int]]:
+    """The round's winners in bracket order, the played matches as they went; returns the (winner, loser) of the others."""
     alive = d.alive(rnd)
     winners, others = [], []
-    for i in range(0, len(alive), 2):
-        a, b = alive[i], alive[i + 1]
-        if 0 in (a, b) and party_won is not None:
-            w = 0 if party_won else (b if a == 0 else a)
-        elif FAVOURITES.get(a, -1) >= rnd and not d.out:
+    for a, b in zip(alive[::2], alive[1::2], strict=True):
+        if str(a) in d.results:
+            winners.append(d.results[str(a)])
+            continue
+        if FAVOURITES.get(a, -1) >= rnd and not d.out and not d.entries:
             w = a
-        elif FAVOURITES.get(b, -1) >= rnd and not d.out:
+        elif FAVOURITES.get(b, -1) >= rnd and not d.out and not d.entries:
             w = b
         else:
             w = rng.choice((a, b))
         winners.append(w)
-        if 0 not in (a, b) or party_won is None:
-            others.append((w, b if w == a else a))
+        others.append((w, b if w == a else a))
     d.winners.append(winners)
+    d.results = {}
     return others
 
 
-def match_over(t: Tournament, won: bool) -> list[str]:
-    """Record the current match; settle the division's other matches of the round; move on. Returns the results."""
+def match_over(t: Tournament, won: bool = False, *, winner: int | None = None) -> list[str]:
+    """Record the current match: `won` against a challenger, or the `winner`'s seat between friends. Once the division has
+    played all its matches of the round, the rest are settled. Moves on, and returns the results."""
     rng = random.Random(t.seed * 1000 + t.round * 10 + t.current)
-    d = t.divisions[t.current]
-    them = d.seats[d.opponent(t.round)]
-    lines = [f"🏆 {d.entry} beat {them}." if won else f"💫 {them} beat {d.entry}: {d.entry} is out of {t.name}."]
-    others = _settle(d, t.round, won, rng)
-    if not won:
+    d, m = t.divisions[t.current], next_match(t)
+    me, them = entry_and_foe(t)
+    if winner is None:
+        winner = me if won else them
+    loser = them if winner == me else me
+    first, last = d.seats[winner], d.seats[loser]
+    if loser in d.entrants():
+        lines = [f"{'🏆' if winner in d.entrants() else '💫'} {first} beat {last}: {last} is out of {t.name}."]
+    else:
+        lines = [f"🏆 {first} beat {last}."]
+    d.results[str(m.seats[0])] = winner
+    t.draws = 0
+    try:
+        next_match(t)
+        return lines                               # another of the party fights in this round
+    except TournamentError:
+        pass
+    others = _settle(d, t.round, rng)
+    if not d.entrants().keys() & set(d.winners[-1]):
         d.out = True
         while len(d.winners) < rounds(d):          # the rest of the bracket plays out without the entry
-            others += _settle(d, len(d.winners), None, rng)
+            others += _settle(d, len(d.winners), rng)
     lines += [f"   {d.seats[w]} beat {d.seats[lo]}." for w, lo in others]
     _advance(t)
     return lines
@@ -240,7 +299,13 @@ def _advance(t: Tournament) -> None:
 
 
 def champions(t: Tournament) -> list[str]:
-    return [d.entry for d in t.divisions if d.champion == 0]
+    """The names that won a bracket: the party's, or a character's."""
+    return [d.seats[d.champion] for d in t.divisions if d.champion in d.entrants()]
+
+
+def champion_players(t: Tournament) -> list[str]:
+    """The players who won a bracket."""
+    return [p for d in t.divisions for p in d.entrants().get(d.champion, ())]
 
 
 def bracket_text(t: Tournament) -> str:
@@ -254,12 +319,12 @@ def bracket_text(t: Tournament) -> str:
             if not alive:
                 lines.append(f"{round_name(rnd, rounds(d))}: to come")
                 continue
-            done = rnd < len(d.winners)
+            played = d.winners[rnd] if rnd < len(d.winners) else [d.results.get(str(a)) for a in alive[::2]]
             pairs = []
             for i in range(0, len(alive), 2):
                 a, b = d.seats[alive[i]], d.seats[alive[i + 1]]
-                if done:
-                    w = d.winners[rnd][i // 2]
+                w = played[i // 2]
+                if w is not None:
                     pairs.append(f"**{d.seats[w]}** beat {b if d.seats[w] == a else a}")
                 else:
                     pairs.append(f"{a} vs {b}")
@@ -300,8 +365,10 @@ def open_tournament(store, server: str, party_name: str, name: str, place: str, 
 
 
 VOTE_TEXT = ("🏟️ How does the party enter {name}? Each member here votes; the first choice with a majority wins "
-             "(a tie goes to the team).\n• **As a team:** you fight side by side against teams of challengers.\n"
-             "• **Each of us alone:** each of you has your own bracket and fights your duels one by one.")
+             "(no majority: the team).\n• **As a team:** you fight side by side against teams of challengers.\n"
+             "• **Each of us alone:** each of you has your own bracket and fights your duels one by one.\n"
+             "• **Against each other:** you all share one bracket, where you may meet. It has only one champion, so at most "
+             "one of you wins the prize.")
 
 
 def hall_entry(t: Tournament) -> tuple[str, str] | None:

@@ -70,6 +70,7 @@ only.
 
 Characters level up by story: call milestone when the story has earned it, then narrate the moment briefly.
 Level 3 ends in a tournament (start_tournament). A loss there costs a nickname, a rival or a debt.
+A loss to a friend costs nothing and makes no rival.
 Graduates go on to level 5.
 
 ## Rests

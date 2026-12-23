@@ -1077,7 +1077,8 @@ def test_the_tournament_opens_with_a_format_vote(core):
     assert texts[1] == "Banners snap over the sand."
     vote = out[2]
     assert vote.text.startswith("🏟️ How does the party enter the Ember Cup?") and vote.channel == "t9"
-    assert [b.custom_id for b in vote.buttons] == ["isekai:tourney:g:Lanterns:team", "isekai:tourney:g:Lanterns:alone"]
+    assert [b.custom_id for b in vote.buttons] == ["isekai:tourney:g:Lanterns:team", "isekai:tourney:g:Lanterns:alone",
+                                                  "isekai:tourney:g:Lanterns:rivals"]
 
 
 def test_a_majority_decides_and_the_first_match_starts(core):
