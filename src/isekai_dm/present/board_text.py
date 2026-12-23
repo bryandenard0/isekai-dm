@@ -36,14 +36,19 @@ def token_labels(enc) -> dict[str, str]:
 
 
 def _hidden_spots(enc, viewer: str | None) -> dict[str, Square | None]:
-    """Hidden creatures (other than the viewer) -> the square the other side knows for them, or None."""
+    """Hidden creatures (other than the viewer) -> the square the viewer's side knows for them, or None. The public
+    board, and the hider's allies, see a square only where every other side still in the fight agrees on it."""
     spots: dict[str, Square | None] = {}
     known = getattr(enc, "known", {})
     for cid in getattr(enc, "hide_totals", {}):
         if cid == viewer or cid not in enc.board.positions:
             continue
         side = enc.combatants[cid].side
-        spots[cid] = known.get("enemy" if side == "party" else "party", {}).get(cid)
+        mine = enc.combatants[viewer].side if viewer in enc.combatants else side
+        others = [s for s in known if s != side]
+        up = [s for s in others if any(c.side == s and c.in_fight for c in enc.combatants.values())]
+        seen = {known[s].get(cid) for s in ([mine] if mine != side else up or others)}
+        spots[cid] = seen.pop() if len(seen) == 1 else None
     return spots
 
 

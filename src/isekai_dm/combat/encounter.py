@@ -37,7 +37,7 @@ from isekai_dm.combat.lasting import EFFECT_WORDS, SLOW, SPIRITS, LastingSpellFe
 from isekai_dm.combat.pugilist import UNARMED
 from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
-from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures, hard_to_spot
+from isekai_dm.combat.stealth import SIDES, NoiseFeatures, StealthFeatures, hard_to_spot
 from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.gifts.tricks.hooks import FROZEN, STATUE, TrickFeatures
 from isekai_dm.gifts.tricks.strikes import FUMBLE
@@ -64,6 +64,7 @@ from isekai_dm.rules.spellcasting import (
 from isekai_dm.srd import Srd, load_srd
 from isekai_dm.srd.spell_profiles import SpellProfile, projectile_count, spell_profile
 
+DRAW = "draw"                 # duelists who all fell together
 HIDE_DC = 15
 ONE_REACTION = ("Only one reaction answers this attack: the Gift, Deflect Attacks, Cross Counter, Uncanny Dodge or "
                 "Cutting Words.")
@@ -160,7 +161,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         self.taught: set[str] = set()  # teaching tips already given in this fight
         self.gift_timers: list[dict] = []  # Gift drawbacks that end on time (gifts.use)
         self._gift_hits: dict[str, tuple[str, bool]] = {}  # this turn: attacker -> (target, critical), any hit
-        self.known: dict[str, dict] = {"party": {}, "enemy": {}}  # side -> hidden creature -> square it knows
+        self.known: dict[str, dict] = {s: {} for s in dict.fromkeys((*SIDES, *(c.side for c in combatants)))}
         self.board = board  # the battle board, or None for a fight without one
         self.offers: dict[str, str] = {}  # character -> the creature it may make an opportunity attack against
         self.offer_squares: dict = {}  # character -> the square the mover was leaving when it provoked
@@ -179,7 +180,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             self.initiative[c.id] = roll(DiceExpr(1, 20), rng, mode).total + c.initiative_bonus + d20_penalty(c)
         self.order = sorted(self.initiative, key=lambda i: (
             -self.initiative[i], -self.combatants[i].initiative_bonus,
-            self.combatants[i].side != "party", self.combatants[i].name))
+            self.combatants[i].side != "party", self._roll_off(i), self.combatants[i].name))
         self.round = 1
         self._index = 0
         self.current = self.order[0]
@@ -241,6 +242,13 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         self._trick_state()
         for c in self.combatants.values():
             c.fight = self
+
+    def _roll_off(self, cid: str) -> int:
+        """Duelists tied for initiative each roll a d20, high goes first. Party and monsters go by name."""
+        me = self.combatants[cid]
+        tied = any(i != cid and self.initiative[i] == self.initiative[cid]
+                   and self.combatants[i].initiative_bonus == me.initiative_bonus for i in self.initiative)
+        return -self.rng.randint(1, 20) if tied and me.side not in SIDES else 0
 
     # --- helpers -------------------------------------------------------
     def _get(self, combatant_id: str) -> Combatant:
@@ -439,14 +447,14 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             self.offer_squares.clear()
 
     def is_over(self) -> str | None:
-        """The side that has won, or None. Someone a spell put to sleep is still in the fight."""
-        party = any(c.in_fight for c in self.combatants.values() if c.side == "party" and c.owner is None)
-        enemy = any(c.in_fight for c in self.combatants.values() if c.side == "enemy")
-        if not enemy:
-            return "party"
-        if not party:
-            return "enemy"
-        return None
+        """The side that has won, or None; DRAW when duelists all fell together. Someone a spell put to sleep is still
+        in the fight, and a hound can't win one alone."""
+        up = {c.side for c in self.combatants.values() if c.in_fight and c.owner is None}
+        if len(up) > 1:
+            return None
+        if up:
+            return up.pop()
+        return "party" if any(c.side in SIDES for c in self.combatants.values()) else DRAW
 
     # --- actions -------------------------------------------------------
     def dash(self, bonus: bool = False) -> None:
