@@ -46,7 +46,8 @@ class StealthFeatures:
     def _end_hiding(self, c_id: str) -> None:
         """Hiding is over: the Invisible condition and the hide total go, and no one needs a '?' for it."""
         if c_id in self.hide_totals:
-            remove_condition(self.combatants[c_id], "invisible")
+            if not self._spell_holds(c_id, "invisible"):
+                remove_condition(self.combatants[c_id], "invisible")
             del self.hide_totals[c_id]
         for side in SIDES:
             self.known[side].pop(c_id, None)

@@ -128,7 +128,7 @@ class MonkFeatures:
         dc = focus_dc(srd, monk.character)
         ability = "str" if technique == "push" else "dex"
         save = combatant_save(target, ability, dc, self.rng)
-        shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+        shown = "automatically fails" if save.auto_fail else f"saves {save.shown} vs DC {dc}"
         if technique == "push":
             if save.success:
                 return f"Push: {t} {shown} and holds its ground."
@@ -159,7 +159,7 @@ class MonkFeatures:
         dc = focus_dc(srd, c.character)
         save = combatant_save(target, "con", dc, self.rng)
         t = target.name
-        shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+        shown = "automatically fails" if save.auto_fail else f"saves {save.shown} vs DC {dc}"
         if save.success:
             target.effects |= {"halved", "staggered"}
             self.staggers[target.id] = c.id
@@ -247,7 +247,7 @@ def deflect_hook(enc: Encounter, srd: Srd, monk: Combatant, *, redirect_to: str 
         monk.character = spend(srd, ch, "focus")
         dc = focus_dc(srd, ch)
         save = combatant_save(foe, "dex", dc, enc.rng)
-        shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+        shown = "automatically fails" if save.auto_fail else f"saves {save.shown} vs DC {dc}"
         kind = next(k for _, k in parts if k in BPS)
         if save.success:
             return cut, notes + [f"🛡️ {monk.name} redirects the blow: {foe.name} {shown} and dodges it."]

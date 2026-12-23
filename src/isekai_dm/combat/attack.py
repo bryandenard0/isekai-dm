@@ -4,9 +4,10 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.blessings import bless_reason, bless_roll
 from isekai_dm.combat.combatant import Combatant, stat_block
 from isekai_dm.combat.conditions import RollContext, attack_context, d20_penalty
 from isekai_dm.combat.hp import DamageReport, apply_hit
@@ -155,8 +156,11 @@ def character_attack(srd: Srd, attacker: Combatant, target: Combatant, weapon: s
     if mods.sneak_dice and (ctx.mode is RollMode.ADVANTAGE
                             or (mods.ally_adjacent and ctx.mode is not RollMode.DISADVANTAGE)):
         extra_damage = (*extra_damage, ("Sneak Attack", mods.sneak_dice, None))
+    blessed = bless_roll(attacker, rng)
+    ctx = replace(ctx, reasons=ctx.reasons + bless_reason(blessed))
     res = weapon_attack(srd, attacker.character, weapon, target_ac=target.ac + cover_bonus, rng=rng, mode=ctx.mode,
-                        two_handed=two_handed, extra_parts=_exhaustion_parts(attacker) + mods.extra_parts,
+                        two_handed=two_handed, extra_parts=(_exhaustion_parts(attacker) + mods.extra_parts
+                                                              + (("Bless", blessed),) * bool(blessed)),
                         auto_crit=ctx.auto_crit, crit_on=mods.crit_on, great_weapon=mods.great_weapon, savage=mods.savage,
                         add_ability_to_damage=mods.add_ability_to_damage, extra_damage=extra_damage,
                         flat_damage=mods.flat_damage, martial_arts=mods.martial_arts,
@@ -207,7 +211,9 @@ def monster_attack(srd: Srd, attacker: Combatant, target: Combatant, action: str
     require_can_act(attacker)
     act = _monster_action(srd, attacker, action, beast)
     ctx = attack_context(attacker, target, within_5ft=within_5ft, ranged=ranged, **context_kwargs)
-    bonus = act["attack_bonus"] + d20_penalty(attacker)
+    blessed = bless_roll(attacker, rng)
+    ctx = replace(ctx, reasons=ctx.reasons + bless_reason(blessed))
+    bonus = act["attack_bonus"] + d20_penalty(attacker) + blessed
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     ac = target.ac + cover_bonus
 

@@ -147,6 +147,12 @@ class SaveResult:
     auto_fail: bool
     reasons: tuple[str, ...]
     rescue: int = 0  # Bardic Inspiration added after a failure
+    blessed: int = 0  # Bless added to the roll
+
+    @property
+    def shown(self) -> str:
+        """The total, with Bless named: "14 (Bless +3)"."""
+        return f"{self.total} (Bless +{self.blessed})" if self.blessed else str(self.total)
 
 
 def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False,
@@ -155,7 +161,8 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
                    bonus_from: tuple[str, ...] = (), damage_type: str | None = None) -> SaveResult:
     """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty.
     `bonus`: a flat addition such as cover against an area (`bonus_from` names it for the reasons)."""
-    from isekai_dm.combat.conditions import d20_penalty, save_context  # conditions imports this module
+    from isekai_dm.combat.blessings import bless_roll
+    from isekai_dm.combat.conditions import d20_penalty, save_context  # both import this module
 
     ability = normalize_ability(ability)
     if damage_type and damage_type in c.weak_save_types:
@@ -170,6 +177,8 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
         grace = roll(DiceExpr(1, 4), rng).total
         total += grace
         bonus_from, bonus = (*bonus_from, "Street Blessing"), bonus + grace
+    blessed = bless_roll(c, rng)
+    total += blessed
     reasons = (*ctx.reasons, f"+{bonus} from {' and '.join(bonus_from)}") if bonus and bonus_from else ctx.reasons
     rescue = 0
     if total < dc and rescue_die:  # Bardic Inspiration after a failed save
@@ -179,4 +188,4 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
     c.last_d20 = d20.natural
     if total < dc and c.fight is not None:
         total += c.fight._lend(c, ability, dc, total)
-    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue)
+    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue, blessed)

@@ -141,7 +141,8 @@ def can_see(enc, srd: Srd, observer_id: str, target_id: str, *, ignore_hiding: b
     observer, target = enc.combatants[observer_id], enc.combatants[target_id]
     if "blinded" in observer.conditions:
         return False
-    if "invisible" in target.conditions and not (ignore_hiding and target_id in enc.hide_totals):
+    if "invisible" in target.conditions and not (
+            ignore_hiding and target_id in enc.hide_totals and not enc._spell_holds(target_id, "invisible")):
         return False
     board = enc.board
     if board is None:

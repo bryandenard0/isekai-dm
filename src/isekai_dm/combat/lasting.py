@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.blessings import BLESSED
 from isekai_dm.combat.board import cover
 from isekai_dm.combat.casting import casting_numbers, spell_save_edges
 from isekai_dm.combat.combatant import Combatant, combatant_save
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
 STRIKES_AGAIN = ("call-lightning", "vampiric-touch")     # "until the spell ends, you can take a Magic action to..."
 SPIRITS, SPIRITS_FEET = "spirit-guardians", 15
 SLOW, HYPNOTIZED = "slow-spell", "hypnotized"            # effects a spell leaves that aren't conditions
-EFFECT_WORDS = {SLOW: "slowed", HYPNOTIZED: "dazed"}
+EFFECT_WORDS = {SLOW: "slowed", HYPNOTIZED: "dazed", BLESSED: "blessed"}
 
 
 class LastingSpellFeatures:
@@ -73,7 +74,9 @@ class LastingSpellFeatures:
         return held, notes
 
     def _lift(self: Encounter, t: Combatant, name: str) -> None:
-        """Take one condition or effect of a spell off its target."""
+        """Take one condition or effect of a spell off its target, unless another spell still holds it."""
+        if self._spell_holds(t.id, name) or (name == "invisible" and t.id in self.hide_totals):
+            return
         if name in EFFECT_WORDS:
             if name == SLOW and SLOW in t.effects:
                 t.ac += 2
@@ -107,8 +110,8 @@ class LastingSpellFeatures:
         for conc in self.concentration.values():
             if conc.spell == "hypnotic-pattern":
                 for pair in [x for x in conc.effects if x[0] == c.id]:
-                    self._lift(c, pair[1])
                     conc.effects.remove(pair)
+                    self._lift(c, pair[1])
         c.effects.discard(HYPNOTIZED)
         return [] if c.dead or c.hp == 0 else [f"{c.name} snaps out of the Hypnotic Pattern."]
 
@@ -173,11 +176,13 @@ class LastingSpellFeatures:
                               rescue_die=self._held_die(foe.id), advantage_from=spell_save_edges(srd, foe, p)[0], damage_type="radiant")
         total = roll(parse(dice), self.rng).total
         report = apply_hit(foe, [(total // 2 if save.success else total, "radiant")], nonlethal=self.nonlethal)
-        shown = "automatic failure" if save.auto_fail else str(save.total)
+        shown = "automatic failure" if save.auto_fail else save.shown
         verb = "saves" if save.success else "fails"
         fate = f" {foe.name} is defeated." if report.died else ""
         notes = [(f"👻 Spirit Guardians: {foe.name} {verb} {shown} vs DC {conc.dc} and takes {report.taken} radiant "
                  f"damage.{fate}")]
         if save.rescue:
             notes.append(self._rescue_note(foe, save.rescue))
+        if report.taken:
+            notes += self._shows_itself(caster_id)
         return notes + self.after_damage(foe.id, report)

@@ -67,7 +67,7 @@ def _save_line(o: TargetOutcome, name: str, half: bool) -> str:
         match = re.search(r"while (\w+)", s.reasons[0]) if s.reasons else None
         why = f" ({match.group(1)})" if match else ""
         return f"→ {name} automatically fails{why}. {_failure_effects(o)}{_fate(o, name)}"
-    head = f"→ {name}: {ABILITY_NAMES[s.ability]} save {s.total} vs DC {s.dc}."
+    head = f"→ {name}: {ABILITY_NAMES[s.ability]} save {s.shown} vs DC {s.dc}."
     if s.success:
         if o.damage is not None and half:
             kind = f" {o.damage.damage_type}" if o.damage.damage_type else ""

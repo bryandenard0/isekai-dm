@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from isekai_dm.combat.blessings import BOONS
 from isekai_dm.combat.combatant import Combatant, stat_block
 from isekai_dm.combat.reach import possessive
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
@@ -154,6 +155,8 @@ class MonsterCasting:
             caught = self._area_catch(c, p, squares, origin, aimed)
             named = self._area_targets(c, p, caught, named)
             area = (caught, *self._area_save_cover(p, caught, named))
+        elif p.index in BOONS:
+            named = self._boon_targets(c, p, named, s.level)
         elif p.kind in ("attack", "save", "heal", "auto_damage"):
             if not named:
                 raise SpellError(f"{p.name} needs a target.")

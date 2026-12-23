@@ -36,12 +36,12 @@ def test_savant_and_scholar_typos_are_creation_errors(srd, wizard1, wizard3):
 
 # 3. A held Bardic Inspiration die rescues a failed concentration save
 def test_inspiration_rescues_concentration(srd, mei1, cleric3):
-    enc, _, _ = fight(srd, mei1, [19, 1, 5, 6], allies=[cleric3])
+    enc, _, _ = fight(srd, mei1, [19, 1, 5, 1, 6], allies=[cleric3])
     enc.inspire(srd, "Sora")
     enc.end_turn()                                                      # Sora
     enc.cast(srd, "Bless", targets=["Sora", "Mei"])
     enc.end_turn()                                                      # goblin-1
-    a = enc.attack(srd, "Sora", "Scimitar", within_5ft=True, ranged=False)   # 3 damage: DC 10; 5 + 2 fails, +6
+    a = enc.attack(srd, "Sora", "Scimitar", within_5ft=True, ranged=False)   # 3 damage: DC 10; 5 + 2 + 1 (Bless) fails, +6
     assert "Sora" in enc.concentration and "Sora" not in enc.inspiration
     assert "🎵 Sora adds Bardic Inspiration: +6." in a.notes
 

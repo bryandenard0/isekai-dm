@@ -151,7 +151,7 @@ class GrappleFeatures:
         aim = {"grapple": f"tries to grapple {t.name}", "push": f"tries to shove {t.name} back",
                "prone": f"tries to knock {t.name} down"}[what]
         rolled = ("it automatically fails the save" if save.auto_fail
-                  else f"{ABILITY_NAMES[ability]} save {save.total} vs DC {dc}")
+                  else f"{ABILITY_NAMES[ability]} save {save.shown} vs DC {dc}")
         head = f"🤼 {c.name} {aim}: {rolled}."
         if save.success:
             return [f"{head} {t.name} holds firm.", *notes]

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from isekai_dm.combat.blessings import bless_reason, bless_roll
 from isekai_dm.combat.casting import casting_numbers, spell_save_edges
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
@@ -117,7 +118,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     potent = p.level == 0 and POTENT_CANTRIP in caster.features  # Evoker: half damage on a miss or a save
 
     if p.kind == "attack":
-        bonus = numbers.attack_bonus + d20_penalty(caster)
+        base_bonus = numbers.attack_bonus + d20_penalty(caster)
         for i in range(projectile_count(p, slot_level=slot, character_level=numbers.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
@@ -125,6 +126,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                                  advantage_from=advantage_from + (target_advantage or {}).get(target.id, ()),
                                  disadvantage_from=disadvantage_from + (target_disadvantage or {}).get(target.id, ()))
             ac = target.ac + (cover_bonus or {}).get(target.id, 0)
+            blessed = bless_roll(caster, rng)
+            bonus = base_bonus + blessed
             d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
             hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= ac)
             if not hit and seeking:  # Seeking Spell: reroll the first missed attack; the new roll stands
@@ -140,7 +143,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             target.effects.discard("staggered")  # Stunning Strike, resisted: only the next attack roll
             critical = hit and (d20.natural == 20 or ctx.auto_crit)
             report = None
-            reasons = ctx.reasons
+            reasons = ctx.reasons + bless_reason(blessed)
             if hit:
                 dmg = damage(critical)
                 parts = [(max(0, dmg.total), damage_type)]

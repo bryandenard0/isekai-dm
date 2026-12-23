@@ -138,7 +138,7 @@ class DruidFeatures:
             save = combatant_save(t, "con", dc, self.rng, dodging=self.turns[t.id].dodging)
             report = apply_hit(t, [(damage // 2 if save.success else damage, "necrotic")], nonlethal=self.nonlethal)
             verb, shown = ("saves" if save.success else "fails"), ("automatic failure" if save.auto_fail
-                                                                    else str(save.total))
+                                                                    else save.shown)
             notes.append(f"🌸 {t.name} {verb} {shown} vs DC {dc} and takes {report.taken} necrotic damage.")
             notes += self.after_damage(t.id, report)
         if healed is not None:

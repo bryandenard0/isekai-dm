@@ -72,11 +72,11 @@ def test_zero_damage_no_save(srd, fight):
 
 
 def test_huge_damage_caps_dc_at_30(srd, fight):
-    enc, sora, _ = fight([20])
+    enc, sora, _ = fight([20, 1])
     sora.max_hp = sora.hp = 200
     enc.cast(srd, "Bless", targets=["Sora"])
     notes = enc.after_damage("Sora", apply_damage(sora, 70, "slashing"))
-    assert any("DC 30" in n for n in notes) and "Sora" not in enc.concentration   # 20+2 = 22 < 30
+    assert any("DC 30" in n for n in notes) and "Sora" not in enc.concentration   # 20+2, +1 from Bless = 23 < 30
 
 
 def test_unconscious_caster_drops_concentration(srd, fight):
@@ -87,7 +87,7 @@ def test_unconscious_caster_drops_concentration(srd, fight):
 
 
 def test_goblin_hit_triggers_save_through_attack(srd, fight):
-    enc, _sora, _ = fight([18, 4, 15])            # Scimitar 18+4 hits AC 15 for 1d6+2=6; save 15+2 keeps it
+    enc, _sora, _ = fight([18, 4, 15, 1])         # Scimitar 18+4 hits AC 15 for 1d6+2=6; save 15+2+1 keeps it
     enc.cast(srd, "Bless", targets=["Sora"])
     next_turn_of(enc, "goblin-1")
     result = enc.attack(srd, "Sora", "Scimitar", within_5ft=True, ranged=False)

@@ -13,6 +13,7 @@ from isekai_dm.combat.attack import (
     monster_attack,
     require_can_act,
 )
+from isekai_dm.combat.blessings import BOONS, BlessingFeatures
 from isekai_dm.combat.board import COVER_BONUS, Board, BoardError, cover
 from isekai_dm.combat.casting import MonsterCasting, casting_numbers, spell_save_edges
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers, attacks_per_action
@@ -121,11 +122,11 @@ def _chain(first, second):
 
 
 
-def _wants_distant(metamagic) -> bool:
-    """Whether this casting asks for Distant Spell (unknown option names are refused later, by check_metamagic)."""
+def _wants(metamagic, option: str) -> bool:
+    """Whether this casting asks for a Metamagic option (unknown option names are refused later, by check_metamagic)."""
     for name in metamagic or {}:
         try:
-            if metamagic_key(name) == "distant":
+            if metamagic_key(name) == option:
                 return True
         except CreationError:
             continue
@@ -137,7 +138,8 @@ def knows_spare_the_dying(c: Combatant) -> bool:
     return ch is not None and any(n.strip().lower() in ("spare the dying", "spare-the-dying") for n in ch.cantrips)
 
 
-class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, LastingSpellFeatures, MonsterCasting, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
+class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, LastingSpellFeatures, MonsterCasting,
+                BlessingFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
                 GiftFeatures, TrickFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
@@ -684,7 +686,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         d20 = roll(DiceExpr(1, 20), self.rng, RollMode.DISADVANTAGE)
         if attacker.id in self.hide_totals:  # it was still an attack roll
             self._end_hiding(attacker.id)
-        notes = [f"{attacker.name} attacks {sq}: nothing there."]
+        notes = [f"{attacker.name} attacks {sq}: nothing there.", *self._shows_itself(attacker.id)]
         if attacker.character is not None and self._drawing(srd, attacker, weapon):
             self._draw(attacker, None, False)
         tip = self.teach("guess")
@@ -797,6 +799,9 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             result = replace(result, notes=(*result.notes, self._rescue_note(attacker, result.rescue)))
         if attacker.id in self.hide_totals:  # making an attack roll ends hiding
             self._end_hiding(attacker.id)
+        seen = self._shows_itself(attacker.id)
+        if seen:
+            result = replace(result, notes=(*result.notes, *seen))
         attacker.effects.discard("steady-aim")  # Advantage on the next attack only
         if "sapped" in attacker.effects:        # Sap: only the next attack roll has Disadvantage
             attacker.effects.discard("sapped")
@@ -1003,12 +1008,14 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         area_cast = None
         # the area is placed before Metamagic is checked, so Careful and Heightened can name who it caught;
         # Distant's longer range counts here, and check_metamagic still refuses it if the caster lacks it
-        reach = self._spell_range(caster, p, distant=_wants_distant(metamagic))
+        reach = self._spell_range(caster, p, distant=_wants(metamagic, "distant"))
         if area_mode:
             squares, origin, aimed = self._place_area(srd, caster, p, at=at, aim=aim, range_ft=reach)
             area_cast = self._area_catch(caster, p, squares, origin, aimed)
             targets = self._area_targets(caster, p, area_cast, targets)
             area_bonus, area_cover_notes = self._area_save_cover(p, area_cast, targets)
+        elif p.index in BOONS:
+            targets = self._boon_targets(caster, p, targets, slot, int(_wants(metamagic, "twinned")))
         mm_keys, mm_cost = check_metamagic(srd, ch, p, metamagic, targets) if metamagic else ((), 0)
         mm = {metamagic_key(k): v for k, v in (metamagic or {}).items()}
         if "quickened" in mm_keys and caster.id in self._slot_spent:
@@ -1124,7 +1131,10 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             rescue_dice={t.id: self._held_die(t.id) for t in resolved if self._held_die(t.id)}, **options)
         notes += spell_notes
         held, held_notes = self._hold(p, outcomes)
-        notes += held_notes + self._drain(caster, p, outcomes)
+        notes += held_notes + self._drain(caster, p, outcomes) + self._shows_itself(caster.id)
+        boons, boon_notes = self._bestow(p, resolved)
+        held += boons
+        notes += boon_notes
         if p.index == "spare-the-dying":
             from isekai_dm.combat.hp import stabilize
             stabilize(resolved[0])
@@ -1236,7 +1246,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                                   (f"{c.name}'s Extended Spell", conc.extended),
                                   (f"{c.name}'s Eldritch Mind", c.character is not None
                                    and has_invocation(c.character, "eldritch-mind"))) if on))
-        shown = "automatic failure" if save.auto_fail else str(save.total)
+        shown = "automatic failure" if save.auto_fail else save.shown
         notes = [f"{c.name} makes a Constitution save to keep concentrating on {conc.name}: {shown} vs DC {dc}."]
         if save.rescue:
             notes.append(self._rescue_note(c, save.rescue))
@@ -1275,12 +1285,12 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                 helps, _ = spell_save_edges(load_srd(), c, spell_profile(load_srd(), conc.spell))
                 save = combatant_save(c, conc.save_ability, conc.dc, self.rng, rescue_die=self._held_die(c.id),
                                       advantage_from=helps)
-                shown = "automatic failure" if save.auto_fail else str(save.total)
+                shown = "automatic failure" if save.auto_fail else save.shown
                 if save.rescue:
                     notes.append(self._rescue_note(c, save.rescue))
                 if save.success:
-                    self._lift(c, cond)
                     conc.effects.remove((target_id, cond))
+                    self._lift(c, cond)
                     notes.append(f"{c.name} repeats the save against {conc.name}: {shown} vs DC {conc.dc}. "
                                  f"Success: no longer {EFFECT_WORDS.get(cond, cond.title())}.")
                 else:
