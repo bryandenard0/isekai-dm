@@ -8,12 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from isekai_dm.bot import BotError
+from isekai_dm.bot.bible import TEXT_WORDS, record_fact
 from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.profiles import load_profile
 from isekai_dm.srd import Srd
 from isekai_dm.srd.loader import SrdLookupError
 
 MAX_CR = 2
+NAME_MAX = 40
 FIELDS = ("Style", "Monster", "Personality", "Voice")
 
 
@@ -63,6 +65,8 @@ def _senpai(path: Path, srd: Srd, name: str, body: str) -> Senpai:
     for key in FIELDS:
         if not found.get(key.casefold()):
             raise SenpaiError(f"{path}: {name or 'someone without a name'} needs a '- {key}:' line.")
+    if len(name) > NAME_MAX:
+        raise SenpaiError(f"{path}: {name} is too long a name; the most is {NAME_MAX} characters.")
     s = Senpai(name, *(found[k.casefold()] for k in FIELDS))
     try:
         m = srd.monster(s.monster)
@@ -136,6 +140,22 @@ def _let_go(store, server: str, party: dict) -> None:
     party.pop("senpai", None)
     party.pop("senpai_swapped", None)
     store.save_party(server, party)
+
+
+def goodbye(store, server: str, name: str, cast: tuple[Senpai, ...], now: float) -> tuple[list[str], str]:
+    """Once everyone has graduated: the Senpai's farewell, and a note for the DM. They're free for another party, and in
+    the world bible for this one. Nothing while a newcomer is left."""
+    with store.locked():
+        party = store.load_party(server, name)
+        if party is None or not party.get("senpai") or newcomers(store, server, party):
+            return [], ""
+        who, s = title(party["senpai"]["name"]), assigned(party, cast)
+        _let_go(store, server, party)
+    about = f"The Senpai who looked after {party['name']} until they graduated. {s.personality if s else ''}"
+    record_fact(store, server, "person", who, " ".join(about.split()[:TEXT_WORDS]), "senpai", now)
+    return ([f"🌸 {who} says goodbye: {party['name']} can stand on their own now."],
+            (f" {who} watched from the stands, and leaves the party now that everyone has graduated: give them a short "
+            "farewell. They may turn up again one day."))
 
 
 def swap(store, server: str, player: str, cast: tuple[Senpai, ...]) -> Senpai:

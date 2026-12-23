@@ -118,7 +118,7 @@ from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.rests import rest_between_sessions
-from isekai_dm.bot.senpai import Senpai, load_cast, look_after, senpai_text
+from isekai_dm.bot.senpai import Senpai, goodbye, load_cast, look_after, senpai_text
 from isekai_dm.bot.senpai import swap as swap_senpai
 from isekai_dm.bot.sessions import (
     active_session,
@@ -137,6 +137,7 @@ from isekai_dm.bot.tournament import (
     bracket_text,
     champion_players,
     entered_as,
+    entrants,
     entry_and_foe,
     graduates,
     hall_entry,
@@ -1253,7 +1254,9 @@ class BotCore:
             name = ch.name
             change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
             lines.append(f"🎓 {name} has finished the tutorial.")
-        return lines, note + " The tournament is over, and with it the tutorial: they live in this world now."
+        bye, farewell = goodbye(self.store, server, t.party, self.senpai, now)
+        return lines + bye, (note + " The tournament is over, and with it the tutorial: they live in this world now."
+                             + farewell)
 
     def _bout_over(self, server: str, fight, side: str) -> list[Reply]:
         """Two friends' match is decided. A draw is played again once; after a second, the higher d20 wins."""
@@ -1670,7 +1673,11 @@ class BotCore:
         if t is None:
             return [Reply("That tournament is over.", ephemeral=True)]
         session = active_session(self.store, server, party)
-        present = list(session["players"]) if session else []
+        entering = entrants(self.store, server, party)
+        here = list(session["players"]) if session else []
+        if player in here and player not in dict(entering):
+            return [Reply("This one is for the newcomers: you watch from the stands.", ephemeral=True)]
+        present = [p for p in here if p in dict(entering)]
         try:
             decided = vote_format(t, player, choice, present)
         except TournamentError as e:
@@ -1680,7 +1687,7 @@ class BotCore:
             counts = " · ".join(f"{FORMAT_NAMES[f]}: {sum(v == f for v in t.votes.values())}" for f in FORMAT_NAMES)
             return [Reply(f"🗳️ {self._name(server, player)} votes {FORMAT_NAMES[choice]}. ({counts})",
                           channel=(self.store.load_party(server, party) or {}).get("thread"))]
-        make_divisions(t, self._members(server, party))
+        make_divisions(t, entering)
         save_tournament(self.store, server, t)
         out = [Reply(f"{VOTE_TEXT.format(name=t.name)}\n✅ Decided: {FORMAT_NAMES[decided]}.", edit=True)]
         out += self._tournament_step(server, party, "")

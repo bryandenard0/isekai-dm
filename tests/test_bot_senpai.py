@@ -58,6 +58,7 @@ def test_the_ten():
     ("", "no Senpai"),
     (ONE + ONE, "two called Hayate"),
     (ONE.replace("- Voice: Yawns.\n", ""), "Voice"),
+    (ONE.replace("Hayate", "H" * 41), "40"),
     (ONE.replace("Monster: Scout", "Monster: Gloomfang"), "Gloomfang"),
     (ONE.replace("Monster: Scout", "Monster: Knight"), "rating"),
 ])

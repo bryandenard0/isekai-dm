@@ -336,16 +336,42 @@ def bracket_text(t: Tournament) -> str:
     return "\n".join(lines)
 
 
+def _past(party_name: str, n: int) -> str:
+    """Where a party's nth finished tournament is kept once another opens: no party's name can start with this."""
+    return f"⚔ past {party_name} {n}"
+
+
+def _over(t: Tournament, members: list[str]) -> bool:
+    """Finished, or given up: everyone who entered has left the party."""
+    return t.done or (bool(t.divisions) and not any(p in members for d in t.divisions for p in d.players))
+
+
+def entrants(store, server: str, party_name: str) -> list[tuple[str, str]]:
+    """Who the party's tournament is for, as (player, character): its newcomers. Without any, everyone, unless the party
+    has had one."""
+    from isekai_dm.bot.senpai import newcomers
+    party = store.load_party(server, party_name)
+    if party is None:
+        return []
+    players, t = newcomers(store, server, party), load_tournament(store, server, party_name)
+    had = store.load_tournament(server, _past(party_name, 1)) is not None or (t is not None and t.done)
+    if not players and not had:
+        players = party["members"]
+    return [(p, ch.name) for p in players if (ch := store.character_of(server, p))]
+
+
 def tournament_refusal(store, server: str, party_name: str) -> str | None:
     """Why the party can't open its tournament now, or None."""
-    if store.load_tournament(server, party_name) is not None:
+    party, t = store.load_party(server, party_name), load_tournament(store, server, party_name)
+    members = party["members"] if party else []
+    entering = [p for p, _ in entrants(store, server, party_name)]
+    if t is not None and not (entering and _over(t, members)):
         return "This party has had its tournament."
     if store.load_fight(server, party_name) is not None:
         return "Not during a fight."
-    party = store.load_party(server, party_name)
-    chars = [store.character_of(server, p) for p in party["members"]] if party else []
-    if not chars or any(ch is None or ch.level < 3 for ch in chars):
-        return "The tournament is for level 3: the whole party has to reach it first."
+    chars = [store.character_of(server, p) for p in members]
+    if not entering or None in chars or any(store.character_of(server, p).level < 3 for p in entering):
+        return "The tournament is for level 3: everyone who enters has to reach it first."
     return None
 
 
@@ -358,11 +384,18 @@ def open_tournament(store, server: str, party_name: str, name: str, place: str, 
     if not name or not place:
         raise TournamentError("A tournament needs a name and a place.")
     t = Tournament(party_name, name, place, seed=seed)
-    members = store.load_party(server, party_name)["members"]
-    if len(members) == 1:
+    entering = entrants(store, server, party_name)
+    if len(entering) == 1:
         t.fmt = "alone"
-        make_divisions(t, [(members[0], store.character_of(server, members[0]).name)])
-    save_tournament(store, server, t)
+        make_divisions(t, entering)
+    with store.locked():
+        old = store.load_tournament(server, party_name)
+        if old is not None:                         # a champion of it may still be owed their prize
+            n = 1
+            while store.load_tournament(server, _past(party_name, n)) is not None:
+                n += 1
+            store.save_tournament(server, _past(party_name, n), old)
+        save_tournament(store, server, t)
     return t
 
 

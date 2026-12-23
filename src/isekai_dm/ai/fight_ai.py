@@ -104,7 +104,7 @@ SHOP_TOOL = {
 TOURNAMENT_TOOL = {
     "name": "start_tournament",
     "description": (
-        "Open the tutorial's tournament, once every character is level 3 and the story has brought the party to it. "
+        "Open the tutorial's tournament, once everyone still in the tutorial is level 3 and the story has brought the party to it. Only they enter; graduates and the Senpai watch from the stands. "
         "Name it and say where it is held (one short phrase each). The bot then runs the format vote, the bracket "
         "and every match; you narrate the arrival in a sentence or two and stop."),
     "strict": True,
