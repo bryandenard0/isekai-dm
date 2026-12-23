@@ -40,7 +40,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13 and 14 are built. Next comes 15. Plan 16 can slot in anywhere once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14 and 15 are built. Next comes 16, once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -132,11 +132,11 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 
 ### Plan 15: Senpai: graduates and newcomers
 
-**Decided:** a graduate who joins a party of tutorial characters becomes their Senpai, a mentor.
-
-- **Fights scale to the newcomers.** Encounter difficulty is worked out from the tutorial characters only, so the Senpai can't make the tutorial trivial. The Senpai stays lethal-eligible while the newcomers stay protected (Plan 10's rule).
-- **The Senpai teaches.** The DM gives the Senpai moments to explain a rule to the newcomers, and the lessons the newcomers pass count toward a small reward for the Senpai.
-- **Limits:** at most one Senpai in a party, and a Senpai's own milestones stay tied to their own level, not the newcomers'.
+**Built** ([plan](plans/2027-01-10-senpai.md)), with one change: the Senpai are ten AI characters, one for each party with newcomers. Players as Senpai wait until there are plenty of graduates.
+- **Fights scale to the newcomers.** The Senpai adds nothing to the enemy budget, and holds back until someone falls.
+- **The Senpai teaches.** The DM has them explain a rule when a newcomer is missing its lesson.
+- **Late joiners** get a tournament of their own, and the Senpai says goodbye once everyone has graduated.
+- **For a later plan, player Senpai:** a graduate who mentors, with a small reward for the lessons the newcomers pass, and milestones tied to their own level.
 
 ### Plan 16: Art
 
@@ -202,7 +202,7 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 
 ## Decisions (Dec 19, 2026)
 
-1. **Senpai** is a graduate mentoring a party of newcomers, with fights scaled to the newcomers and a small reward for teaching (Plan 15).
+1. **Senpai** are ten AI mentors, one for each party with newcomers (Plan 15). Graduates as mentors, with a small reward for teaching, come later.
 2. **Bringing characters back** follows the SRD: *Revivify* within a minute, with a 300 gp diamond. Otherwise death is final (Plan 10).
 3. **The image model** is chosen when Plan 16 is written. Plans 10–15 don't need it.
 4. **Order:** death first (Plan 10), then levels 4–5 (Plan 11).
