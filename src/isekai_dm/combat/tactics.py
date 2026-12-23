@@ -9,6 +9,7 @@ from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.board import Square, shortest_path, step_cost
 from isekai_dm.combat.combatant import stat_block
 from isekai_dm.combat.grapple import one_handed
+from isekai_dm.combat.holding import ASLEEP, DROWSY, GROVELING
 from isekai_dm.combat.movement import RANGE_RE, reach_of
 from isekai_dm.combat.reactions import attack_with_reactions
 from isekai_dm.combat.sight import can_see
@@ -119,8 +120,10 @@ def _in_reach(enc, me, target, reach: int) -> bool:
 def enemy_turn(enc, srd: Srd) -> list[str]:
     """The current (enemy) combatant's turn: target, move, attack. Returns the engine's lines."""
     me = enc.actor
-    if not me.conscious:
+    if not me.in_fight or GROVELING in me.effects:
         return []
+    if me.effects & {ASLEEP, DROWSY}:
+        return [f"💤 {me.name} {'sleeps' if ASLEEP in me.effects else 'sways, half asleep'}."]
     try:
         require_can_act(me)
     except ActionError as e:             # turned, asleep or held: the turn is lost
@@ -136,7 +139,7 @@ def _act(enc, srd: Srd, me) -> list[str]:
     source = enc.fear_source(me)
     if source is not None:
         return _flee(enc, srd, me, source)
-    standing = [c for c in enc.combatants.values() if c.side != me.side and c.conscious and c.id in board.positions]
+    standing = [c for c in enc.combatants.values() if c.side != me.side and c.in_fight and c.id in board.positions]
     foes = [c for c in standing if can_see(enc, srd, me.id, c.id)]
     only = enc.drawn_to(me.id)
     if only is not None:                                      # All Eyes: no one else will do
@@ -152,6 +155,7 @@ def _act(enc, srd: Srd, me) -> list[str]:
             enc.dodge()
             lines = [f"🛡️ {me.name} can't find anyone and takes the Dodge action."]
         return lines
+    foes = [c for c in foes if c.conscious] or foes      # a sleeper only when no one else is up
     held = bool(enc.grapplers_of(me.id))      # Disadvantage against anyone but whoever holds it
     target = min(foes, key=lambda c: (held and c.grappling != me.id, board.distance_between(me.id, c.id), c.hp, c.name))
     melee, ranged = _actions(srd, me)
@@ -168,11 +172,13 @@ def _act(enc, srd: Srd, me) -> list[str]:
     lines += _approach(enc, srd, me, near)
     if not me.conscious:
         return lines
-    target_alive = target.conscious and target.id in board.positions
+    target_alive = target.in_fight and target.id in board.positions
     if melee and target_alive and _in_reach(enc, me, target, reach):
         lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, melee[0]))
     elif ranged and target_alive and board.distance_between(me.id, target.id) <= ranged[0][2]:
         lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, ranged[0][0]))
+    elif not lines and enc._vines_on(me) is not None:
+        return enc.escape_grapple(srd)[1]
     elif not lines:
         enc.dodge()
         lines.append(f"🛡️ {me.name} takes the Dodge action.")

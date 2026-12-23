@@ -36,6 +36,7 @@ GREY_FILL = (205, 205, 205)
 GLOW = (255, 222, 90, 150)
 FADED = (255, 255, 255, 150)
 ICE = (206, 236, 250)
+VINES, VINE = (190, 216, 170), (64, 122, 58)
 BAR_BACK = (60, 56, 60)
 BAR_GREEN, BAR_AMBER, BAR_RED = (70, 170, 80), (230, 160, 40), (200, 50, 50)
 RADIUS, RING = 22, 4
@@ -44,7 +45,8 @@ REACH_EDGE = (60, 130, 255)
 THREAT = (200, 40, 40, 150)
 ARROW = (30, 60, 160)
 TERRAIN_KEY = {"wall": "wall", "rubble": "rubble (costs double)", "water": "water (costs double)",
-               "darkness": "darkness", "fog": "fog", "stones": "loose stones (cost double)", "ice": "ice"}
+               "darkness": "darkness", "fog": "fog", "stones": "loose stones (cost double)", "ice": "ice",
+               "vines": "vines (cost double)"}
 
 
 def _font(size: int = 14):
@@ -78,7 +80,7 @@ def _draw_terrain(img: Image.Image, enc) -> None:
             x0, y0, x1, y1 = cell_box(sq)
             kind = _terrain_of(enc, sq, zoned)
             fill = {"wall": WALL, "rubble": RUBBLE, "water": WATER, "darkness": DARKNESS, "stones": RUBBLE,
-                    "ice": ICE}.get(kind, FLOOR)
+                    "ice": ICE, "vines": VINES}.get(kind, FLOOR)
             draw.rectangle((x0, y0, x1, y1), fill=fill)
             if kind in ("rubble", "stones"):
                 for dx, dy in ((12, 12), (44, 18), (20, 46), (50, 50), (34, 8)):
@@ -87,6 +89,10 @@ def _draw_terrain(img: Image.Image, enc) -> None:
                 for dy in (14, 50):
                     draw.arc((x0 + 6, y0 + dy - 6, x0 + 32, y0 + dy + 6), 200, 340, fill=WAVE, width=2)
                     draw.arc((x0 + 32, y0 + dy - 6, x0 + 58, y0 + dy + 6), 200, 340, fill=WAVE, width=2)
+            elif kind == "vines":
+                for dx in (4, 34):
+                    draw.arc((x0 + dx, y0 + 6, x0 + dx + 26, y0 + 34), 90, 270, fill=VINE, width=3)
+                    draw.arc((x0 + dx - 12, y0 + 32, x0 + dx + 14, y0 + 60), 270, 90, fill=VINE, width=3)
             elif kind == "fog":
                 fog_draw.rectangle((x0, y0, x1, y1), fill=FOG)
     img.alpha_composite(fog)

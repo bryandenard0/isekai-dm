@@ -28,6 +28,7 @@ from isekai_dm.combat.conditions import (
 )
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hex import HEX, HEXED_CHECK, HexFeatures
+from isekai_dm.combat.holding import GROVELING, WEAPON, HoldingFeatures
 from isekai_dm.combat.hound import HoundFeatures
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.iaijutsu import FOCUS, doubled
@@ -93,6 +94,7 @@ class Concentration:
     repeat_save: bool = False
     slot: int = 0                                # the slot level it was cast with
     extended: bool = False  # Extended Spell: Advantage on the Con saves to keep it
+    spot: object = None     # Spiritual Weapon: the square of its latest target
 
 
 @dataclass(frozen=True)
@@ -139,7 +141,7 @@ def knows_spare_the_dying(c: Combatant) -> bool:
 
 
 class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, LastingSpellFeatures, MonsterCasting,
-                BlessingFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
+                BlessingFeatures, HoldingFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
                 GiftFeatures, TrickFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
@@ -293,10 +295,11 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         for target_id, helper in list(self.help_marks.items()):  # Help lasts until the helper's next turn
             if helper == c.id:
                 del self.help_marks[target_id]
-        return over + self._gift_turn_start(c) + self._tricks_turn_start(c)
+        return over + self._gift_turn_start(c) + self._tricks_turn_start(c) + self._grovels(c)
 
     def _turn_ends(self, who: str) -> list[str]:
-        return (self._repeat_saves(who) + self._expire_timed(who) + self._focus_fades(who) + self._gift_turn_end(who)
+        self.combatants[who].effects.discard(GROVELING)
+        return (self._repeat_saves(who) + self._drowsy_saves(who) + self._expire_timed(who) + self._focus_fades(who) + self._gift_turn_end(who)
                 + self._tricks_turn_end(who))
 
     def _new_turn(self) -> None:
@@ -417,6 +420,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         if c.id != self.current and kind != "reaction":
             raise ActionError(f"It's not {c.name}'s turn; only a reaction can be used now.")
         require_can_act(c)
+        if kind != "reaction" and GROVELING in c.effects:
+            raise ActionError(f"{c.name} grovels, and the turn is over.")
         if kind == "reaction" and self._hushed(c.id):
             raise ActionError(f"Stillwater Hush: {c.name} can't take Reactions here.")
         turn = self.turns[c.id]
@@ -430,8 +435,9 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             self.offer_squares.clear()
 
     def is_over(self) -> str | None:
-        party = any(c.conscious for c in self.combatants.values() if c.side == "party" and c.owner is None)
-        enemy = any(c.conscious for c in self.combatants.values() if c.side == "enemy")
+        """The side that has won, or None. Someone a spell put to sleep is still in the fight."""
+        party = any(c.in_fight for c in self.combatants.values() if c.side == "party" and c.owner is None)
+        enemy = any(c.in_fight for c in self.combatants.values() if c.side == "enemy")
         if not enemy:
             return "party"
         if not party:
@@ -1041,6 +1047,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
+        if again:
+            self._weapon_ready(caster, p, targets)
         lines = self._spell_lines(srd, caster, p, resolved, reach, within_5ft) if not area_mode else SpellLines()
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
@@ -1131,6 +1139,9 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             rescue_dice={t.id: self._held_die(t.id) for t in resolved if self._held_die(t.id)}, **options)
         notes += spell_notes
         held, held_notes = self._hold(p, outcomes)
+        snared, snare_notes = self._snare(p, outcomes)
+        held += snared
+        held_notes += snare_notes
         notes += held_notes + self._drain(caster, p, outcomes) + self._shows_itself(caster.id)
         boons, boon_notes = self._bestow(p, resolved)
         held += boons
@@ -1171,6 +1182,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             if p.index == HEX:
                 self.hexes[caster.id] = resolved[0].id
                 notes.append(f"🟣 {resolved[0].name} is hexed.")
+        if p.index == WEAPON and self.board is not None and caster.id in self.concentration:
+            self.concentration[caster.id].spot = self.board.positions.get(resolved[0].id)
         if p.ends_next_turn and not p.concentration:
             self.timed_effects += [{"caster": caster.id, "target": o.target_id, "condition": cond,
                                     "armed": caster.id != self.current, "spell": p.name}
@@ -1225,7 +1238,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         if target_id in self.turned and report.taken > 0:  # damage breaks Turn Undead
             rage_notes += self._free_turned(target_id)
         if report.taken > 0:
-            rage_notes += self._shaken_awake(c)
+            rage_notes += self._wakes(c)
         rage_notes += self._turn_undead_lapses()
         rage_notes += self._wild_shape_lapses()
         if target_id in self.rage_added and (c.dead or "incapacitated" in c.conditions):

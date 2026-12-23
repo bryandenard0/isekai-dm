@@ -140,21 +140,23 @@ class MonsterCasting:
     def monster_cast(self: Encounter, srd: Srd, spell: str, *, targets: list[str] | None = None, at: str | None = None,
                      aim: str | None = None) -> SpellResult:
         """The acting monster casts a spell from its stat block. Every check runs before anything is spent."""
+        from isekai_dm.combat.area_spells import ZONE_SPELLS
         c = self.actor
         p = spell_profile(srd, spell)
         s = next((x for x in monster_spells(srd, c) if x.index == p.index), None)
         if s is None:
             raise SpellError(f"{c.name} doesn't cast {p.name}.")
-        if not uses_left_today(srd, c, s):
-            raise SpellError(f"{c.name} has no {p.name} left today.")
         again = self._strikes_again(c, p, None, None)
+        if not again and not uses_left_today(srd, c, s):
+            raise SpellError(f"{c.name} has no {p.name} left today.")
         named = [c.id] if s.self_only else list(targets or [])
-        area = None
+        area = zone = None
         if p.area is not None and p.kind == "save" and self.board is not None:
             squares, origin, aimed = self._place_area(srd, c, p, at=at, aim=aim, range_ft=self._spell_range(c, p))
             caught = self._area_catch(c, p, squares, origin, aimed)
             named = self._area_targets(c, p, caught, named)
             area = (caught, *self._area_save_cover(p, caught, named))
+            zone = (squares, origin) if p.index in ZONE_SPELLS else None
         elif p.index in BOONS:
             named = self._boon_targets(c, p, named, s.level)
         elif p.kind in ("attack", "save", "heal", "auto_damage"):
@@ -165,9 +167,11 @@ class MonsterCasting:
             if most is not None and len(named) > most:
                 raise SpellError(f"{p.name} can target at most {most} here; {len(named)} were named.")
         resolved = [self._get(t) for t in named]
+        if again:
+            self._weapon_ready(c, p, named)
         lines = self._spell_lines(srd, c, p, resolved if area is None else [], self._spell_range(c, p), False)
         self.use(s.casting, c.id)
         if s.uses_key is not None and not again:
             c.spell_uses = full_uses(srd, c) if c.spell_uses is None else dict(c.spell_uses)
             c.spell_uses[s.uses_key] -= 1
-        return self._spell_lands(srd, c, p, resolved, s.level, lines, area=area, again=again, innate=True)
+        return self._spell_lands(srd, c, p, resolved, s.level, lines, area=area, zone=zone, again=again, innate=True)

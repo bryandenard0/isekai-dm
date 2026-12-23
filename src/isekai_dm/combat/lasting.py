@@ -10,6 +10,7 @@ from isekai_dm.combat.board import cover
 from isekai_dm.combat.casting import casting_numbers, spell_save_edges
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import IMPLIES, add_condition, effective_speed, remove_condition
+from isekai_dm.combat.holding import ASLEEP, DROWSY, HYPNOTIZED, VINES
 from isekai_dm.combat.hp import apply_hit, heal, revivify
 from isekai_dm.combat.sight import can_see
 from isekai_dm.rules.dice import parse, roll
@@ -20,10 +21,11 @@ from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, spell_profil
 if TYPE_CHECKING:
     from isekai_dm.combat.encounter import Encounter
 
-STRIKES_AGAIN = ("call-lightning", "vampiric-touch")     # "until the spell ends, you can take a Magic action to..."
+STRIKES_AGAIN = ("call-lightning", "vampiric-touch", "spiritual-weapon")     # "until the spell ends, you can take a Magic action to..."
 SPIRITS, SPIRITS_FEET = "spirit-guardians", 15
-SLOW, HYPNOTIZED = "slow-spell", "hypnotized"            # effects a spell leaves that aren't conditions
-EFFECT_WORDS = {SLOW: "slowed", HYPNOTIZED: "dazed", BLESSED: "blessed"}
+SLOW = "slow-spell"                                       # effects a spell leaves that aren't conditions
+EFFECT_WORDS = {SLOW: "slowed", HYPNOTIZED: "dazed", BLESSED: "blessed", DROWSY: "drowsy", ASLEEP: "asleep",
+                VINES: "caught in the vines"}
 
 
 class LastingSpellFeatures:
@@ -82,6 +84,9 @@ class LastingSpellFeatures:
                 t.ac += 2
                 t.save_bonuses["dex"] += 2
             t.effects.discard(name)
+        elif name == "unconscious":
+            if not t.down:              # felled in the meantime: that has nothing to do with the spell
+                remove_condition(t, name)
         elif name == "incapacitated":
             if not any(src in t.conditions for src, implied in IMPLIES.items() if name in implied):
                 remove_condition(t, name)
@@ -102,18 +107,6 @@ class LastingSpellFeatures:
         if conc.spell != "fear":
             return True
         return self.board is not None and not can_see(self, load_srd(), c.id, conc.caster_id)
-
-    def _shaken_awake(self: Encounter, c: Combatant) -> list[str]:
-        """Damage ends Hypnotic Pattern for whoever takes it."""
-        if HYPNOTIZED not in c.effects:
-            return []
-        for conc in self.concentration.values():
-            if conc.spell == "hypnotic-pattern":
-                for pair in [x for x in conc.effects if x[0] == c.id]:
-                    conc.effects.remove(pair)
-                    self._lift(c, pair[1])
-        c.effects.discard(HYPNOTIZED)
-        return [] if c.dead or c.hp == 0 else [f"{c.name} snaps out of the Hypnotic Pattern."]
 
     def fear_source(self: Encounter, c: Combatant) -> str | None:
         """Whose Fear spell this creature is running from."""

@@ -31,7 +31,7 @@ class Light:
 
 @dataclass
 class Zone:
-    """A spell's or a Gift's effect on squares: 'fog', 'magical-darkness', 'stones' or 'ice'."""
+    """A spell's or a Gift's effect on squares: 'fog', 'magical-darkness', 'stones', 'ice' or 'vines'."""
     kind: str
     squares: frozenset[Square] = field(default_factory=frozenset)
     caster_id: str = ""

@@ -199,6 +199,9 @@ class GrappleFeatures:
         """An action: Athletics or Acrobatics against the grappler's DC. Returns (check, lines)."""
         c = self.actor
         holders = self.grapplers_of(c.id)
+        vines = self._vines_on(c)
+        if not holders and vines is not None:
+            return self._tear_free(srd, c, vines)
         if not holders:
             raise ActionError(f"{c.name} isn't Grappled by anyone.")
         self.use("action")

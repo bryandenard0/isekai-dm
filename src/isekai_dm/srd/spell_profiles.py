@@ -93,6 +93,8 @@ OVERRIDES: dict[str, dict] = {
     "ice-knife": {"per_slot": None},
     # "Each creature within 5 feet of that point": the cloud's 60 feet only bounds where the bolt can fall.
     "call-lightning": {"area": ("sphere", 5)},
+    # "Grasping plants sprout from the ground in a 20-foot square": each creature in it saves.
+    "entangle": {"area": ("cube", 20)},
     # Its range is Self, but it is a touch: "one creature within reach".
     "vampiric-touch": {"range_ft": 5},
     # "must succeed... or drop whatever it is holding and have the Frightened condition"; the save repeats only out of

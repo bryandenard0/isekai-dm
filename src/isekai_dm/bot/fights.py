@@ -31,8 +31,8 @@ from isekai_dm.combat.combatant import Combatant, from_character, from_monster, 
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.grapple import one_handed, two_handed
+from isekai_dm.combat.holding import ASLEEP, DROWSY, GROVELING, HYPNOTIZED, why_idle
 from isekai_dm.combat.hound import HOUND, from_hound, has_hound, place_hound
-from isekai_dm.combat.lasting import HYPNOTIZED
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.gifts.library import holds
@@ -247,8 +247,8 @@ def board_text(fight: Fight, viewer: str | None = None) -> str:
 
 
 def waiting(fight: Fight) -> list[str]:
-    """Conscious fighters without a plan this round: they glow on the board."""
-    return [n for n in conscious_fighters(fight) if n not in fight.plans]
+    """Fighters who can act and have no plan this round: they glow on the board."""
+    return [n for n in planners(fight) if n not in fight.plans]
 
 
 def board_image(fight: Fight, viewer: str | None = None, *, glow: bool = True, overlay=None) -> bytes | None:
@@ -268,7 +268,10 @@ def opening_text(fight: Fight) -> str:
 
 
 def round_prompt(fight: Fight) -> str:
-    return (f"Round {fight.round}. Post what you do, in any order: move, attack, cast, hide… (A message starting with "
+    idle = [why for n in fight.fighters.values() if (why := why_idle(fight.enc.combatants[n]))]
+    if idle and not planners(fight):
+        return "\n".join([f"Round {fight.round}.", *idle, "Nobody can act, so the round plays out now."])
+    return "".join(f"{why}\n" for why in idle) + (f"Round {fight.round}. Post what you do, in any order: move, attack, cast, hide… (A message starting with "
             f"( is table talk.) The round plays out when everyone has posted, or <t:{int(fight.deadline)}:R>.")
 
 
@@ -292,7 +295,7 @@ def end_fight(store, server: str, fight: Fight) -> list[str]:
         if c.dead:
             store.save_character(server, player, ch)      # the core then records the death (bot/death.py)
             continue
-        if c.hp <= 0 or c.knocked_out or "unconscious" in c.conditions:
+        if not c.in_fight:
             knocked.append(name)
             ch = replace(ch, current_hp=max(1, ch.current_hp))
         store.save_character(server, player, ch)
@@ -311,6 +314,8 @@ def fighter_of(fight: Fight, player: str) -> Combatant:
     if name is None:
         raise FightError("You're not in this fight.")
     c = fight.enc.combatants[name]
+    if why_idle(c):
+        raise FightError(why_idle(c))
     if not c.conscious:
         raise FightError(f"{c.name} is out of the fight for now.")
     return c
@@ -565,19 +570,25 @@ def echo(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
 ALREADY_EXTENDED = "Someone already asked for more time this round."
 
 
-def conscious_fighters(fight: Fight) -> list[str]:
-    return [n for n in fight.fighters.values() if fight.enc.combatants[n].conscious]
+def can_plan(fight: Fight, name: str) -> bool:
+    """In the fight, and able to act: the round waits for these."""
+    c = fight.enc.combatants[name]
+    return c.conscious and why_idle(c) is None
+
+
+def planners(fight: Fight) -> list[str]:
+    return [n for n in fight.fighters.values() if can_plan(fight, n)]
 
 
 def round_due(fight: Fight, now: float) -> bool:
-    """Once the prompt is up: every conscious fighter has a plan, or the deadline has passed."""
+    """Once the prompt is up: every fighter who can act has a plan, or the deadline has passed."""
     if not fight.announced:
         return False
     return now >= fight.deadline or (now >= fight.ready_at and everyone_planned(fight))
 
 
 def everyone_planned(fight: Fight) -> bool:
-    return all(n in fight.plans for n in conscious_fighters(fight))
+    return all(n in fight.plans for n in planners(fight))
 
 
 def extend(store, server: str, fight: Fight, player: str) -> str:
@@ -595,7 +606,7 @@ def extend(store, server: str, fight: Fight, player: str) -> str:
 def fill_timeouts(fight: Fight) -> list[str]:
     """A fighter with no plan when the round plays out hesitates and Dodges."""
     lines = []
-    for name in conscious_fighters(fight):
+    for name in planners(fight):
         if name not in fight.plans:
             fight.plans[name] = [{"kind": "dodge"}]
             lines.append(f"⌛ {name} hesitates and takes the Dodge action.")
@@ -713,6 +724,9 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
         return enc.escape_grapple(srd)[1]
     if k == "release":
         return [enc.let_go()]
+    if k == "help" and s["target"] != me.id and enc.combatants[s["target"]].side == me.side and \
+            enc.combatants[s["target"]].effects & {ASLEEP, DROWSY, HYPNOTIZED}:
+        return [enc.shake_awake(s["target"])]
     if k == "help":
         if enc.combatants[s["target"]].side == me.side:      # a dying ally: the Help action with Medicine
             _result, note = enc.stabilize_ally(s["target"])
@@ -749,7 +763,14 @@ def _note_reactions(fight: Fight) -> None:
 
 def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = None) -> list[str]:
     """`gripped`: whom they held as the turn began. That grip may have felled them already (Bone Bender)."""
+    if GROVELING in me.effects:             # the turn's opening lines said so
+        return []
+    if why_idle(me):
+        return [why_idle(me)]
     lines = fight.enc.stand_up()
+    if me.name not in fight.plans:          # freed since the round began
+        fight.enc.dodge()
+        return [*lines, f"🛡️ {me.name} comes to and takes the Dodge action."]
     changes: list[dict] = []
     swing: dict | None = None            # the attack whose extra attack the plan leaves to the engine
     plan = _this_turn(fight, me, fight.plans.get(me.id, []))
@@ -757,7 +778,7 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = N
         if swing is not None and not (_waits_for_hit(srd, me, s) and _landed(fight, me)):
             lines += _extra_attacks(fight, srd, me, swing, changes)
             swing = None
-        if not me.conscious:
+        if not me.conscious or why_idle(me):
             break
         if s["kind"] == "attack":
             s = _still_standing(fight, srd, me, s, plan[:i], gripped)
@@ -915,7 +936,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
             if n:
                 lines += _death_lines(me, n) if n.startswith(f"{me.name} makes a death saving throw:") else [n]
         dead |= {me.name} if me.dead else set()
-        if me.conscious and enc.is_over() is None:            # the start of a turn can end the fight
+        if me.in_fight and enc.is_over() is None:            # the start of a turn can end the fight
             lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me, gripped)
         if me.side == "party" and enc.is_over() is None:
             lines += _hound_turn(fight, srd)
