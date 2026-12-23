@@ -120,7 +120,7 @@ from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.rests import rest_between_sessions
-from isekai_dm.bot.senpai import Senpai, goodbye, load_cast, look_after, senpai_text
+from isekai_dm.bot.senpai import Senpai, assigned, goodbye, load_cast, look_after, senpai_text
 from isekai_dm.bot.senpai import swap as swap_senpai
 from isekai_dm.bot.sessions import (
     active_session,
@@ -180,6 +180,7 @@ from isekai_dm.combat.item_use import usable_items
 from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
+from isekai_dm.present.house_art import house, senpai_key
 from isekai_dm.present.inventory import inventory_text
 from isekai_dm.present.status import render_status
 from isekai_dm.rules.character import merged
@@ -647,26 +648,29 @@ class BotCore:
             portraits.set_look(self.store, server, ch.name, describe)
         portrait = load_profile(self.store, server, ch.name)["portrait"]
         if share:
-            return self._share_portrait(server, player, ch.name, portrait)
+            return self._share_portrait(server, player, ch.name)
         saved = [Reply("🎨 Kept. The artist paints from this next time.", ephemeral=True)] if describe else []
         if portrait:
             return saved + [self._portrait_reply(server, player, ch.name)]
-        if self.painter is None:
-            raise BotError(portraits.NO_ARTIST)
-        if self.store.load_player(server, player)["painting"]:
-            raise BotError(portraits.AT_WORK)
-        if not load_profile(self.store, server, ch.name)["appearance"].strip():
-            raise BotError(portraits.NO_LOOK)
-        return saved + [self._offer(server, player, ch.name)]
-
-    def _share_portrait(self, server: str, player: str, name: str, portrait: dict | None) -> list[Reply]:
         from isekai_dm.present.pixels import enlarge
-        if not portrait:
+        profile = load_profile(self.store, server, ch.name)
+        face = portraits.ready_face(ch.name, profile)
+        shown = {"image": enlarge(face), "image_name": "portrait.png"} if face else {}
+        text = (portraits.NO_ARTIST if self.painter is None
+                else portraits.AT_WORK if self.store.load_player(server, player)["painting"]
+                else portraits.NO_LOOK if not profile["appearance"].strip() else "")
+        if text:
+            return saved + [Reply("🎨 Your portrait." if face and self.painter is None else text, ephemeral=True, **shown)]
+        return saved + [replace(self._offer(server, player, ch.name), **shown)]
+
+    def _share_portrait(self, server: str, player: str, name: str) -> list[Reply]:
+        from isekai_dm.present.pixels import enlarge
+        profile, png = load_profile(self.store, server, name), portraits.portrait_of(self.store, self.gallery, server, name)
+        if png is None and not profile["portrait"]:
             raise BotError("You have no portrait to share yet. Start with /portrait.")
         party = party_of(self.store, server, player)
         if party is None or not party.get("thread"):
             raise BotError("You need a party to share it with. Join one first.")
-        png = self.gallery.load(server, portrait["kept"])
         if png is None:
             raise BotError("Your portrait can't be fetched just now. Try again in a while.")
         portraits.touch(self.store, server, name, self.clock())
@@ -889,13 +893,16 @@ class BotCore:
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
         rested = rest_between_sessions(self.store, server, party["name"], self.rng)
         owed = pay_owed(self.srd, self.store, server, party["members"], self.rng) if fight is None else []
-        owed = look_after(self.store, server, party["name"], self.senpai) + owed
+        news = look_after(self.store, server, party["name"], self.senpai)
+        owed = news + owed
         if owed and party.get("thread"):
             self.store.append_log(server, party["name"], self.clock(), "note", "bot", " ".join(owed))
-        return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
+        out = _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
                                     "the DM opens the scene there."), *rested,
-                                   *([] if party.get("thread") else owed)])) + (
-            _replies("\n".join(owed), channel=party["thread"]) if owed and party.get("thread") else [])
+                                   *([] if party.get("thread") else owed)]))
+        if owed and party.get("thread"):
+            out += _replies("\n".join(owed), channel=party["thread"])
+        return self._with_face(out, self.store.load_party(server, party["name"])) if news else out
 
     def _cmd_session_end(self, server, player):
         text = end_session(self.store, server, player, self.clock())
@@ -2042,12 +2049,22 @@ class BotCore:
     def _cmd_senpai(self, server, player, swap: bool = False):
         """Who looks after the party, or (its leader, once) someone else."""
         if not swap:
-            return _replies(senpai_text(self.store, server, player, self.senpai), ephemeral=True)
+            mine = senpai_text(self.store, server, player, self.senpai)
+            return self._with_face(_replies(mine, ephemeral=True), party_of(self.store, server, player))
         new = swap_senpai(self.store, server, player, self.senpai)
         party = party_of(self.store, server, player)
         line = f"🌸 {new.title} looks after {party['name']} from now on. {new.personality}"
         self.store.append_log(server, party["name"], self.clock(), "note", "bot", line)
-        return _replies(line)
+        return self._with_face(_replies(line), self.store.load_party(server, party["name"]))
+
+    def _with_face(self, replies: list[Reply], party: dict) -> list[Reply]:
+        """The party's Senpai's picture under what's said of them, once it's been painted."""
+        s = assigned(party, self.senpai)
+        png = house(senpai_key(s)) if s else None
+        if png is None:
+            return replies
+        from isekai_dm.present.pixels import enlarge
+        return [*replies[:-1], replace(replies[-1], image=enlarge(png), image_name="senpai.png")]
 
     def _cmd_board(self, server, player, view: str | None = None):
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""

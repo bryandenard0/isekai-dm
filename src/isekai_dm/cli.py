@@ -593,6 +593,7 @@ def main(argv: list[str] | None = None) -> int:
                             "regenerate the 1,000 generated Gifts from before, which older characters may hold.")
     gifts.add_argument("--seed", type=int, default=None, help="Random seed, for a repeatable demo.")
     gifts.add_argument("--out", default=None, help="build: where to write gifts.json (default: the package data).")
+    sub.add_parser("art", help="Paint the pictures every game shares: art list, art paint, art sheet FILE.", add_help=False)
     sub.add_parser("health", help="Exit 0 if the running bot's heartbeat is fresh (Docker's healthcheck).")
     backup = sub.add_parser("backup", help="Write every table to a gzipped JSON file in a folder or on S3.")
     backup.add_argument("--to", default=None, metavar="URL", help="A folder or s3://bucket/prefix/ (default BACKUP_URL).")
@@ -614,7 +615,12 @@ def main(argv: list[str] | None = None) -> int:
                      help="With --dry-run fight: save every board image the fight posts into this folder.")
     bot.add_argument("--live-check", action="store_true",
                      help="Make two real DM calls (needs ANTHROPIC_API_KEY; costs a few cents) and show tokens and cost.")
-    args = parser.parse_args(argv)
+    args, rest = parser.parse_known_args(argv)
+    if args.command == "art":
+        from isekai_dm.cli_art import art_command
+        return art_command(rest)
+    if rest:
+        parser.error(f"unrecognized arguments: {' '.join(rest)}")
     if args.command == "demo":
         _demo(args.seed)
     elif args.command == "fight":

@@ -342,3 +342,13 @@ def rocco(srd, rocco1):
             ch = level_up(srd, ch, **picks)
         return ch
     return at
+
+
+@pytest.fixture(autouse=True)
+def bare_walls(monkeypatch):
+    """No house art, whether or not the owner has painted it: pictures are drawn as they are without it."""
+    from isekai_dm.present import house_art
+    monkeypatch.setattr(house_art, "FOLDER", house_art.FOLDER / "not painted")
+    house_art.house.cache_clear()
+    yield
+    house_art.house.cache_clear()

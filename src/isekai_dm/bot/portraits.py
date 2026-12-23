@@ -15,7 +15,8 @@ from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import can_paint, record_spend
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.gallery import Gallery, GalleryError
-from isekai_dm.bot.profiles import change_profile, load_profile
+from isekai_dm.bot.profiles import PREGEN_LOOKS, change_profile, load_profile
+from isekai_dm.present.house_art import house
 
 DAY = 86_400
 REROLL_DAYS = 30
@@ -181,9 +182,18 @@ def clear_dropped(store, gallery: Gallery, server: str, name: str) -> None:
         change_profile(store, server, name, lambda p, x=picture_id: p["portrait"]["drop"].remove(x))
 
 
+def ready_face(name: str, profile: dict) -> bytes | None:
+    """A ready-made character's picture, unless their player gave them another look. Characters from before the looks
+    were written have none."""
+    key = name.casefold()
+    known = key in PREGEN_LOOKS and profile["appearance"].strip() in ("", PREGEN_LOOKS[key])
+    return house(f"pregen/{key}") if known else None
+
+
 def portrait_of(store, gallery: Gallery, server: str, name: str) -> bytes | None:
-    portrait = load_profile(store, server, name)["portrait"]
-    return gallery.load(server, portrait["kept"]) if portrait else None
+    profile = load_profile(store, server, name)
+    portrait = profile["portrait"]
+    return gallery.load(server, portrait["kept"]) if portrait else ready_face(name, profile)
 
 
 # --- how long they're kept -----------------------------------------------------------------------------

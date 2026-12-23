@@ -10,6 +10,22 @@ from isekai_dm.bot import BotError
 THREAD_LIMITS = {"backstory": (80, "the backstory"), "goal": (25, "the goal"),
                  "unfinished": (25, "the unfinished thing")}
 
+# How the ready-made characters look, for their pictures (isekai-dm art). A player can change it: /portrait describe.
+PREGEN_LOOKS: dict[str, str] = {
+    "kaito": "A lean young man with messy black hair and tired, watchful brown eyes, a high-collared dark leather coat, a "
+             "grey scarf, and a curved sword's hilt over one shoulder.",
+    "mira": "A sturdy dwarf woman with freckles, copper hair in two thick braids and steady green eyes, polished chain mail "
+            "and a round shield with a dent in it.",
+    "rin": "A pale elf woman with long ears, ink-stained fingers, dark circles under violet eyes, and loose navy hair pinned "
+           "up with a quill, in a deep blue robe.",
+    "sora": "A calm woman with short sandy hair and warm hazel eyes, a cream hooded cloak over a chain shirt, and a small "
+            "brass lantern held close.",
+    "mei": "A bright-eyed woman with wavy teal hair under a tilted feathered hat, a patched red travel coat, and a "
+           "well-worn lute on her back.",
+    "goro": "A huge orc man with green skin, small tusks and a gentle smile, greying hair in a topknot, thick arms with old "
+            "scars, and a plain sleeveless work vest.",
+}
+
 PREGEN_THREADS: dict[str, dict[str, str]] = {
     "kaito": {"backstory": "A night-shift clerk in a rainy city who sold cigarettes to strangers and dreamed of being "
                            "someone worth remembering. He died stepping in front of a delivery truck to pull a "
@@ -45,7 +61,7 @@ def _fold(name: str) -> str:
 
 def default_profile(name: str) -> dict:
     threads = PREGEN_THREADS.get(_fold(name), {"backstory": "", "goal": "", "unfinished": ""})
-    return {**threads, "appearance": "", "tips": None, "reactions_off": [],
+    return {**threads, "appearance": PREGEN_LOOKS.get(_fold(name), ""), "tips": None, "reactions_off": [],
             "learned": [], "tipped": {}, "spotlight_sessions": 0, "spotlights": 0,
             "awakened": [], "picks": None, "prizes": [], "duels": {"won": 0, "lost": 0},
             "portrait": None, "painting": None}
