@@ -21,6 +21,12 @@ DAY = 86_400
 REROLL_DAYS = 30
 LOOK_WORDS, LOOK_LETTERS = 80, 600
 NO_LOOK = "Tell the artist how you look first: /portrait describe, in under 80 words."
+OFFER = ("🎨 Shall the artist paint you? Your description goes to OpenAI, which makes the picture. If you're under 18, "
+         "ask a parent first.")
+READY = "🎨 The artist is ready to paint {name}, from the look you described."
+AT_WORK = "🎨 The artist is at work. It takes up to a minute."
+NO_ARTIST = "The artist hasn't arrived yet."
+OLD_BUTTON = "That's an old button. See where you stand with /portrait."
 log = logging.getLogger(__name__)
 
 
@@ -33,6 +39,7 @@ class Job:
     name: str
     prompt: str
     first: bool
+    thread: str = ""        # a White Void's thread, when the painting ends that story
 
 
 # --- rerolls ---------------------------------------------------------------------------------------
@@ -144,17 +151,21 @@ def forget_unfinished(store, server: str, running: set[str]) -> None:
 def choose(store, gallery: Gallery, server: str, player: str, picture_id: str, new: bool) -> str:
     """Keep the new picture, or the old one. Returns the profile's key. It may be a character who fell since."""
     with store.locked():
-        for name, profile in store.profiles(server):
-            portrait = profile.get("portrait")
-            if portrait and portrait["new"] == picture_id and portrait["player"] == player:
-                kept, lost = (picture_id, portrait["kept"]) if new else (portrait["kept"], picture_id)
-                change_profile(store, server, name, lambda p: p["portrait"].update(
-                    kept=kept, new=None, drop=[*p["portrait"]["drop"], lost]))
-                break
-        else:
+        name = holder(store, server, picture_id)
+        portrait = load_profile(store, server, name)["portrait"] if name else None
+        if not portrait or portrait["new"] != picture_id or portrait["player"] != player:
             raise BotError("That choice has passed. See your portrait with /portrait.")
+        kept, lost = (picture_id, portrait["kept"]) if new else (portrait["kept"], picture_id)
+        change_profile(store, server, name, lambda p: p["portrait"].update(
+            kept=kept, new=None, drop=[*p["portrait"]["drop"], lost]))
     clear_dropped(store, gallery, server, name)
     return name
+
+
+def holder(store, server: str, picture_id: str) -> str | None:
+    """The key of the profile a picture belongs to, wherever that character is now."""
+    return next((name for name, p in store.profiles(server)
+                 if p.get("portrait") and picture_id in (p["portrait"]["kept"], p["portrait"]["new"])), None)
 
 
 def clear_dropped(store, gallery: Gallery, server: str, name: str) -> None:

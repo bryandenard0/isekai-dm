@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 import discord
 from discord import app_commands
@@ -15,6 +16,8 @@ from isekai_dm.bot.core import BotCore, Reply
 
 log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
+# One painting at a time, in a thread of its own: friends waiting for portraits never take the threads DM turns need.
+ARTIST = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artist")
 POSTED = "✅ Posted in the thread."
 DO_ACTIONS = ("dodge", "dash", "disengage", "hide", "search", "help", "grapple", "shove", "knock down", "escape", "let go")
 
@@ -189,6 +192,24 @@ async def send_dm(client, player: str, reply: Reply | str) -> None:
 
 
 async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
+    """Send the replies, then make any painting they ask for. It's made even if sending failed: it's been counted."""
+    try:
+        await route_replies(core, interaction, replies)
+    finally:
+        for r in replies:
+            if r.job:
+                await run_job(core, interaction, r.job)
+
+
+async def run_job(core: BotCore, interaction, job) -> None:
+    replies = await asyncio.get_running_loop().run_in_executor(ARTIST, core.paint, job)
+    try:
+        await route_replies(core, interaction, replies)
+    except discord.HTTPException as e:       # after 15 minutes Discord takes no more answers; /portrait shows it
+        log.warning("A portrait couldn't be shown: %s", e)
+
+
+async def route_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
     """Route each Reply: a DM, the admin channel, an edit of the pressed message, a party thread, or the answer."""
     answer = []
     for r in replies:
@@ -301,8 +322,8 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel):(?P<rest>.+)"):
-    """White Void choices, the retire confirmation and Need more time. Routed by custom id, so presses work after a
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art):(?P<rest>.+)"):
+    """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 
     def __init__(self, item: discord.ui.Button) -> None:
@@ -558,6 +579,11 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def senpai(interaction: discord.Interaction, swap: bool = False) -> None:
         await run(interaction, "senpai", swap=swap)
 
+    @app_commands.command(name="portrait", description="Your character's portrait: see it, be painted, or reroll")
+    @app_commands.describe(describe="How you look, in under 80 words", share="Show it to your party")
+    async def portrait(interaction: discord.Interaction, describe: str | None = None, share: bool = False) -> None:
+        await run(interaction, "portrait", describe=describe, share=share)
+
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:
         await run(interaction, "credits")
@@ -636,7 +662,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
 
     for cmd in (character, party, session, duel, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
-                senpai):
+                senpai, portrait):
         tree.add_command(cmd)
     return tree
 

@@ -14,7 +14,8 @@ from datetime import UTC, datetime
 
 from isekai_dm.ai.client import AnthropicClient, DMClient, DMClientError, OfflineClient
 from isekai_dm.ai.fight_ai import action_request
-from isekai_dm.ai.pricing import check_model
+from isekai_dm.ai.painter import OpenAIPainter, Painter
+from isekai_dm.ai.pricing import check_image_model, check_model
 from isekai_dm.ai.primer import dm_rules, load_primer
 from isekai_dm.ai.void_ai import (
     DRAFT_TRIES,
@@ -28,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, shops
+from isekai_dm.bot import BotError, duels, inventory, portraits, shops
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -89,6 +90,7 @@ from isekai_dm.bot.fights import (
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
+from isekai_dm.bot.gallery import Gallery, open_gallery
 from isekai_dm.bot.hound import IN_A_FIGHT as HOUND_IN_A_FIGHT
 from isekai_dm.bot.hound import bring_back, checked_name, fallen_line, hound_text
 from isekai_dm.bot.lessons import (
@@ -234,6 +236,7 @@ class Reply:
     archive: bool = False        # with channel: archive the thread after posting
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
+    job: portraits.Job | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -280,6 +283,18 @@ def make_client(settings: Settings) -> DMClient:
     return AnthropicClient(settings.anthropic_api_key) if settings.anthropic_api_key else OfflineClient()
 
 
+def make_painter(settings: Settings) -> Painter | None:
+    """OpenAI's image model when there is a key; otherwise no artist, and the game plays without portraits."""
+    check_image_model(settings.image_model, settings.image_quality)    # an unpriced model is a startup error
+    if not settings.openai_api_key:
+        return None
+    try:
+        return OpenAIPainter(settings.openai_api_key, settings.image_model, settings.image_quality)
+    except ImportError:
+        log.warning("There is an OpenAI key but no openai package (the `art` extra): no portraits.")
+        return None
+
+
 def _replies(text: str, **kw) -> list[Reply]:
     return [Reply(part, **kw) for part in split_message(text, code=kw.get("code", False))]
 
@@ -294,7 +309,8 @@ def do_step(action: str, target: str | None) -> dict:
 class BotCore:
     def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
                  rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None,
-                 command_grace: float = 0.0, senpai: tuple[Senpai, ...] | None = None) -> None:
+                 command_grace: float = 0.0, senpai: tuple[Senpai, ...] | None = None,
+                 painter: Painter | None = None, gallery: Gallery | None = None) -> None:
         self.command_grace = command_grace               # seconds a round waits for more steps after a command
         self.store, self.srd, self.settings, self.clock = store, srd, settings, clock
         self.rng = rng or random.Random()
@@ -304,6 +320,10 @@ class BotCore:
         self._openings: list[Turn] = []                  # sessions started since the last tick
         self._plans: list[Turn] = []                     # fighters' messages waiting to be read into plans
         self._rounds: set[tuple[str, str]] = set()       # fights whose round is queued or running
+        self.painter = painter or make_painter(settings)
+        self.gallery = gallery or open_gallery(settings.art_url)
+        self._painting: set[str] = set()                 # portraits asked for and not finished
+        self._tidied: set[str] = set()                   # servers whose lost paintings were given back since the start
         self.heartbeat = Heartbeat(settings.heartbeat_file) if settings.heartbeat_file else None
         self._last_beat_log: float | None = None
         check_model(settings.dm_model)                   # an unpriced model is a startup error
@@ -576,7 +596,125 @@ class BotCore:
         out += _replies(render_status(self.srd, ch), channel=c["thread"], code=True)
         out += _replies(status_tour(self.srd, ch), channel=c["thread"])
         arrival = _replies(arrival_text(ch), channel=c["thread"])
+        if self.painter and load_profile(self.store, server, ch.name)["appearance"].strip():
+            return out + arrival + [self._offer(server, player, ch.name, thread=c["thread"])]
         return out + arrival[:-1] + [replace(arrival[-1], archive=True)]
+
+    # --- portraits (Plan 16) ----------------------------------------------------------------------
+    def _offer(self, server: str, player: str, name: str, thread: str = "") -> Reply:
+        """Whether to be painted: the full notice until the player agrees once. `thread` is their White Void's, which
+        stays open for the answer."""
+        agreed = self.store.load_player(server, player)["agreed"]
+        key = f"isekai:art:{server}"
+        buttons = [Button("Paint me", f"{key}:paint:{player}:{thread}", "success")]
+        if thread or not agreed:
+            buttons.append(Button("Not now", f"{key}:later:{player}:{thread}"))
+        return Reply(portraits.READY.format(name=name) if agreed else portraits.OFFER, ephemeral=not thread,
+                     channel=thread or None, buttons=tuple(buttons))
+
+    def _portrait_reply(self, server: str, player: str, name: str) -> Reply:
+        """The character's portrait, for its player alone: with the rerolls left, or a new one to choose about."""
+        from isekai_dm.present.pixels import enlarge, side_by_side
+        portrait, now = load_profile(self.store, server, name)["portrait"], self.clock()
+        portraits.touch(self.store, server, name, now)
+        kept = self.gallery.load(server, portrait["kept"])
+        key, image, text = f"isekai:art:{server}", enlarge(kept) if kept else None, "🎨 Your portrait."
+        if not kept:
+            text = "🎨 Your portrait is safe, but it can't be fetched just now. Try again in a while."
+        if portrait["new"]:
+            new = self.gallery.load(server, portrait["new"])
+            if kept and new:
+                image, text = side_by_side(kept, new), "🎨 The old one is on the left, the new one on the right."
+            return Reply(text, ephemeral=True, image=image, image_name="portrait.png", buttons=(
+                Button("Keep the new one", f"{key}:new:{player}:{portrait['new']}", "success"),
+                Button("Keep the old one", f"{key}:old:{player}:{portrait['new']}")))
+        if self.painter is None:
+            return Reply(text, ephemeral=True, image=image, image_name="portrait.png")
+        record = self.store.load_player(server, player)
+        left = portraits.rerolls_left(record, now)
+        if not left:
+            text += f" Your next reroll comes <t:{int(portraits.next_reroll(record))}:D>."
+        buttons = (Button(f"Reroll ({left} left)", f"{key}:reroll:{player}:{portrait['kept']}"),) if left else ()
+        return Reply(text, ephemeral=True, image=image, image_name="portrait.png", buttons=buttons)
+
+    def _cmd_portrait(self, server, player, describe: str | None = None, share: bool = False):
+        ch = self._own_character(server, player)
+        if describe is not None:
+            portraits.set_look(self.store, server, ch.name, describe)
+        portrait = load_profile(self.store, server, ch.name)["portrait"]
+        if share:
+            return self._share_portrait(server, player, ch.name, portrait)
+        saved = [Reply("🎨 Kept. The artist paints from this next time.", ephemeral=True)] if describe else []
+        if portrait:
+            return saved + [self._portrait_reply(server, player, ch.name)]
+        if self.painter is None:
+            raise BotError(portraits.NO_ARTIST)
+        if self.store.load_player(server, player)["painting"]:
+            raise BotError(portraits.AT_WORK)
+        if not load_profile(self.store, server, ch.name)["appearance"].strip():
+            raise BotError(portraits.NO_LOOK)
+        return saved + [self._offer(server, player, ch.name)]
+
+    def _share_portrait(self, server: str, player: str, name: str, portrait: dict | None) -> list[Reply]:
+        from isekai_dm.present.pixels import enlarge
+        if not portrait:
+            raise BotError("You have no portrait to share yet. Start with /portrait.")
+        party = party_of(self.store, server, player)
+        if party is None or not party.get("thread"):
+            raise BotError("You need a party to share it with. Join one first.")
+        png = self.gallery.load(server, portrait["kept"])
+        if png is None:
+            raise BotError("Your portrait can't be fetched just now. Try again in a while.")
+        portraits.touch(self.store, server, name, self.clock())
+        return [Reply(f"🎨 **{name}**", channel=party["thread"], image=enlarge(png), image_name="portrait.png")]
+
+    def _art_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        try:
+            _prefix, _kind, target, action, owner, what = custom_id.split(":", 5)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target != server or owner != player:
+            return [Reply("That isn't your choice to make.", ephemeral=True)]
+        try:
+            if action in ("new", "old"):
+                name = portraits.choose(self.store, self.gallery, server, player, what, action == "new")
+                return [Reply(f"✔️ You kept the {action} one.", edit=True), self._portrait_reply(server, player, name)]
+            if action == "later":
+                bye = "You can be painted any time: /portrait."
+                return ([Reply("🎨 Not now.", edit=True), Reply(bye, channel=what, archive=True)] if what
+                        else [Reply(f"🎨 {bye}", edit=True)])
+            return self._start_painting(server, player, action, what)
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+
+    def _start_painting(self, server: str, player: str, action: str, what: str) -> list[Reply]:
+        if self.painter is None:
+            raise BotError(portraits.NO_ARTIST)
+        with self.store.locked():
+            portrait = load_profile(self.store, server, self._own_character(server, player).name)["portrait"]
+            if (portrait["kept"] if portrait else None) != (what if action == "reroll" else None):
+                raise BotError(portraits.OLD_BUTTON)      # so an old button never spends a reroll
+            job = portraits.ask(self.store, server, player, self.settings, self.clock())
+            self._painting.add(job.id)
+            self.store.update_player(server, player, lambda r: r.update(agreed=True))
+        if action == "paint" and what:
+            job = replace(job, thread=what)
+        return [Reply(portraits.AT_WORK, edit=True, job=job)]
+
+    def paint(self, job: portraits.Job) -> list[Reply]:
+        """Make the painting a press asked for. Slow (up to two minutes), so it runs in the artist's own thread."""
+        where = {"channel": job.thread, "archive": True} if job.thread else {"ephemeral": True}
+        try:
+            png = portraits.paint(self.store, self.gallery, self.painter, self.settings, job, self.clock())
+        except BotError as e:
+            return [Reply(f"{e} See /portrait." if job.thread else str(e), **where)]
+        finally:
+            self._painting.discard(job.id)
+        if job.thread:
+            from isekai_dm.present.pixels import enlarge
+            return [Reply(f"🎨 **{job.name}**. See it again, share it or try another with /portrait.",
+                          image=enlarge(png), image_name="portrait.png", **where)]
+        return [self._portrait_reply(job.server, job.player, portraits.holder(self.store, job.server, job.id))]
 
     # --- retiring ---------------------------------------------------------------------------------
     def _cmd_retire(self, server, player):
@@ -611,7 +749,9 @@ class BotCore:
                 c = answer(self.store, server, player, text)
             except BotError as e:
                 return [Reply(str(e), channel=c["thread"])]
-            lead = "Kept. When portraits arrive, the artist will draw from this." if step == "appearance" else ""
+            kept = ("Kept. The artist can paint you from this." if self.painter
+                    else "Kept. When portraits arrive, the artist will draw from this.")
+            lead = kept if step == "appearance" else ""
             return self._void_posts(server, player, c, lead=lead)
         if not ask(self.store, server, player, text):
             return [Reply(NO_MORE_QUESTIONS, channel=c["thread"])]
@@ -879,6 +1019,8 @@ class BotCore:
             return self._tourney_press(server, player, custom_id)
         if custom_id.startswith("isekai:duel:"):
             return self._duel_press(server, player, custom_id)
+        if custom_id.startswith("isekai:art:"):
+            return self._art_press(server, player, custom_id)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
@@ -941,6 +1083,9 @@ class BotCore:
                 if party.get("thread"):
                     self.batcher.drop(party["thread"])
                     out += _replies(f"🌙 {text}", channel=party["thread"])
+        for server in set(servers) - self._tidied:   # a restart cut these paintings short
+            self._tidied.add(server)
+            portraits.forget_unfinished(self.store, server, self._painting)
         turns: list[Turn] = []
         for server in servers:                       # wrap-ups first, so a new session's recap can use them
             for job in self.store.wrapups(server):

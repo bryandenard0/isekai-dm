@@ -24,6 +24,16 @@ def pixelate(png: bytes, grid: int = GRID, colors: int = COLORS) -> bytes:
     return _png(small.quantize(colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE))
 
 
+def side_by_side(left: bytes, right: bytes, times: int = TIMES) -> bytes:
+    """Two pictures in one, enlarged, with a gap between them."""
+    a, b = (Image.open(io.BytesIO(p)).convert("RGB") for p in (left, right))
+    gap = a.width // 8
+    both = Image.new("RGB", (a.width + gap + b.width, max(a.height, b.height)), (30, 31, 34))
+    both.paste(a, (0, 0))
+    both.paste(b, (a.width + gap, 0))
+    return enlarge(_png(both), times)
+
+
 def enlarge(png: bytes, times: int = TIMES) -> bytes:
     """The same picture with every pixel `times` as wide and as tall, edges hard."""
     img = Image.open(io.BytesIO(png))

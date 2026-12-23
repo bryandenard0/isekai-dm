@@ -271,3 +271,213 @@ def test_backups_carry_the_rerolls(a):
     import_all(copy, export_all(a.store, 0))
     assert copy.load_player("g", "u1") == a.store.load_player("g", "u1")
     assert load_profile(copy, "g", "Kaito")["portrait"] == a.record()
+
+
+# --- Task 4: /portrait ---------------------------------------------------------------------------------
+
+class Table(Artist):
+    """The same, through BotCore's commands and buttons."""
+
+    def __init__(self, srd, folder, painter=True):
+        from isekai_dm.bot.core import BotCore
+        self.srd, self.now = srd, 1000.0
+        self.gallery, self.painter = open_gallery(str(folder)), FakePainter()
+        self.store = SqliteStore()
+        self.core = BotCore(self.store, srd, S, clock=lambda: self.now, rng=random.Random(1), senpai=(),
+                            painter=self.painter if painter else None, gallery=self.gallery)
+        self.new_character("u1", "Kaito")
+
+    def portrait(self, player="u1", **args):
+        return self.core.command("g", player, "portrait", **args)
+
+    def press(self, reply, label, player="u1"):
+        """Press a button and, as the adapter does, make the painting it asks for."""
+        button = next(b for b in reply.buttons if b.label.startswith(label))
+        assert len(button.custom_id) <= 100
+        out = self.core.button("g", player, button.custom_id)
+        return out + [r for x in out if x.job for r in self.core.paint(x.job)]
+
+    def painted(self):
+        return self.press(self.portrait()[-1], "Paint me")[-1]
+
+
+@pytest.fixture
+def t(srd, tmp_path):
+    return Table(srd, tmp_path)
+
+
+def labels(reply):
+    return [b.label for b in reply.buttons]
+
+
+def test_agree_once(t):
+    for _ in range(2):
+        [offer] = t.portrait()
+        assert "goes to OpenAI" in offer.text and "under 18" in offer.text and offer.ephemeral
+        assert labels(offer) == ["Paint me", "Not now"] and offer.image is None
+    out = t.press(offer, "Not now")
+    assert out[0].edit and not out[0].buttons and not t.painter.prompts
+    t.painted()
+    t.store.lay_to_rest("g", "u1")
+    t.new_character("u1", "Mira")
+    [offer] = t.portrait()
+    assert "OpenAI" not in offer.text and labels(offer) == ["Paint me"]
+
+
+def test_the_picture(t):
+    from isekai_dm.present.pixels import enlarge
+    working, shown = t.press(t.portrait()[0], "Paint me")
+    assert working.edit and "at work" in working.text and not working.buttons
+    assert shown.ephemeral and shown.image == enlarge(t.of()) and shown.image_name == "portrait.png"
+    assert labels(shown) == ["Reroll (2 left)"]
+    old = t.of()
+    both = t.press(shown, "Reroll")[-1]
+    assert labels(both) == ["Keep the new one", "Keep the old one"] and both.ephemeral
+    assert opened(both.image).width > 2 * 512 and t.of() == old
+    [again] = t.portrait()
+    assert labels(again) == labels(both) and again.image == both.image
+    kept = t.press(both, "Keep the new one")
+    assert kept[0].edit and kept[-1].image == enlarge(t.of()) and t.of() != old
+    assert labels(kept[-1]) == ["Reroll (1 left)"]
+    last = t.press(t.press(kept[-1], "Reroll")[-1], "Keep the old one")[-1]
+    assert not last.buttons and f"<t:{int(t.now + 30 * DAY)}:D>" in last.text
+
+
+def opened(png):
+    import io
+
+    from PIL import Image
+    return Image.open(io.BytesIO(png))
+
+
+def test_old_buttons_spend_nothing(t):
+    [offer] = t.portrait()
+    shown = t.press(offer, "Paint me")[-1]
+    [r] = t.press(offer, "Paint me")
+    assert "/portrait" in r.text and r.ephemeral and t.left() == 2
+    t.press(t.press(shown, "Reroll")[-1], "Keep the new one")
+    [r] = t.press(shown, "Reroll")
+    assert r.ephemeral and t.left() == 1 and len(t.painter.prompts) == 2
+
+
+def test_not_your_button(t):
+    [offer] = t.portrait()
+    t.new_character("u2", "Rin")
+    [r] = t.press(offer, "Paint me", player="u2")
+    assert r.ephemeral and not t.painter.prompts and not t.store.load_player("g", "u2")["agreed"]
+    [r] = t.core.button("other", "u1", offer.buttons[0].custom_id)
+    assert r.ephemeral and not t.painter.prompts
+    [r] = t.core.button("g", "u1", "isekai:art:g")
+    assert r.ephemeral
+
+
+def test_share(t):
+    [r] = t.portrait(share=True)
+    assert r.ephemeral and "/portrait" in r.text                # no portrait yet
+    t.painted()
+    [r] = t.portrait(share=True)
+    assert r.ephemeral and "party" in r.text
+    t.core.command("g", "u1", "party_create", name="Lanterns")
+    t.core.thread_created("g", "Lanterns", "t1")
+    [r] = t.portrait(share=True)
+    assert r.channel == "t1" and "Kaito" in r.text and r.image and not r.buttons and not r.ephemeral
+
+
+def test_describe(t):
+    [r] = t.portrait(describe="word " * 81)
+    assert "80 words" in r.text and load_profile(t.store, "g", "Kaito")["appearance"] == "Tall, with a scar."
+    t.portrait(describe="Short,  with a braid.")
+    assert load_profile(t.store, "g", "Kaito")["appearance"] == "Short, with a braid."
+    t.painted()
+    assert "Short, with a braid." in t.painter.prompts[0]
+
+
+def test_without_a_look(t):
+    change_profile(t.store, "g", "Kaito", lambda p: p.update(appearance=""))
+    [r] = t.portrait()
+    assert "/portrait describe" in r.text and not r.buttons
+
+
+def test_without_a_key(srd, tmp_path):
+    from isekai_dm.bot.core import BotCore
+    t = Table(srd, tmp_path, painter=False)
+    assert t.core.painter is None
+    [r] = t.portrait()
+    assert r.text == "The artist hasn't arrived yet." and not r.buttons
+    [r] = t.core.button("g", "u1", "isekai:art:g:paint:u1:")
+    assert r.text == "The artist hasn't arrived yet."
+    with pytest.raises(ValueError):
+        BotCore(SqliteStore(), srd, Settings(image_model="gpt-unknown"))
+
+
+def test_a_portrait_outlives_the_key(srd, tmp_path):
+    t = Table(srd, tmp_path)
+    t.painted()
+    t.core.painter = None
+    [r] = t.portrait()
+    assert r.image and not r.buttons
+
+
+def test_the_picture_cannot_be_read(t):
+    t.painted()
+    for f in t.gallery._files._path.rglob("*.png"):
+        f.unlink()
+    t.gallery._held.clear()
+    [r] = t.portrait()
+    assert r.image is None and "can't be fetched" in r.text
+
+
+def test_a_failure_is_told_privately(t):
+    t.painted()
+    t.core.painter = Fails(PainterError("x"))
+    r = t.press(t.portrait()[0], "Reroll")[-1]
+    assert "cost you nothing" in r.text and r.ephemeral and t.left() == 2
+
+
+def test_spend_line(t):
+    t.painted()
+    [r] = t.core.command("g", "u9", "admin_spend", is_admin=True)
+    assert "🎨 Images: $0.02 of $5.00 (1 call)" in r.text
+
+
+def test_restart_gives_the_reroll_back(t):
+    t.painted()
+    reroll = next(b for b in t.portrait()[0].buttons)
+    [working] = t.core.button("g", "u1", reroll.custom_id)
+    t.core.due(["g"])
+    assert t.left() == 1 and working.job                        # being painted: nothing to give back
+    from isekai_dm.bot.core import BotCore
+    again = BotCore(t.store, t.srd, S, clock=lambda: t.now, senpai=(), painter=t.painter, gallery=t.gallery)
+    again.due(["g"])
+    assert t.left() == 2
+
+
+def _arrival(core):
+    from test_bot_core import _arrive
+    return _arrive(core)
+
+
+def test_the_offer(t):
+    out = _arrival(t.core)
+    *before, offer = out
+    assert before[-1].text.startswith("Haru opens their eyes") and not any(r.archive for r in out)
+    assert offer.channel == "v1" and labels(offer) == ["Paint me", "Not now"] and "OpenAI" in offer.text
+    edit, bye = t.press(offer, "Not now", player="u5")
+    assert edit.edit and bye.channel == "v1" and bye.archive and "/portrait" in bye.text
+    shown = t.press(offer, "Paint me", player="u5")[-1]
+    assert shown.channel == "v1" and shown.archive and shown.image and not shown.buttons and "/portrait" in shown.text
+    assert t.of("Haru") and not shown.ephemeral
+
+
+def test_no_offer_without_a_key(srd, tmp_path):
+    out = _arrival(Table(srd, tmp_path, painter=False).core)
+    assert out[-1].archive and out[-1].text.startswith("Haru opens their eyes")
+
+
+def test_what_the_void_says_about_the_look(srd, tmp_path):
+    from test_bot_core import _walk_to
+    for painter, says in ((True, "Kept. The artist can paint you from this."), (False, "Kept. When portraits arrive")):
+        core = Table(srd, tmp_path, painter=painter).core
+        _walk_to(core, "name")
+        core.message("g", "u5", "v1", "Haru")
+        assert core.message("g", "u5", "v1", "Tall, with a scar.")[0].text.startswith(says)
