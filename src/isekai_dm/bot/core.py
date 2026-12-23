@@ -157,11 +157,13 @@ from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_to
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import abilities_for, find_ability, fold
 from isekai_dm.combat.combatant import sync_to_character
+from isekai_dm.combat.item_use import usable_items
 from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.status import render_status
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.rules.items import item_name
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
@@ -611,7 +613,7 @@ class BotCore:
             save_fight(self.store, server, fight)
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
-        rested = rest_between_sessions(self.store, server, party["name"])
+        rested = rest_between_sessions(self.store, server, party["name"], self.rng)
         return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
                                     "the DM opens the scene there."), *rested]))
 
@@ -925,7 +927,8 @@ class BotCore:
             request = action_request(model=self.settings.helper_model, name=me.name, text=turn.lines[0],
                                      square=fight.enc.position(me.id), board=board_text(fight, me.id),
                                      weapons=attack_names(fight, me, []), spells=castable(self.srd, ch), others=others,
-                                     abilities=ability_lines(self.srd, ch))
+                                     abilities=ability_lines(self.srd, ch),
+                                     items=[item_name(self.srd, i) for i in usable_items(self.srd, ch)])
             result = self.dm.helper(turn.server, request, f"fight plan {turn.party}")
             if result is None:
                 return _replies(FIGHT_OFFLINE, channel=turn.thread)

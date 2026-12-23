@@ -63,8 +63,9 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng, *, keep_below: int 
     return RestResult(new, hp - ch.current_hp, tuple(rolls), notes)
 
 
-def long_rest(ch: Character) -> RestResult:
-    """All HP and spent Hit Point Dice back, one Exhaustion level removed, Temporary HP end."""
+def long_rest(ch: Character, rng: Rng | None = None) -> RestResult:
+    """All HP and spent Hit Point Dice back, one Exhaustion level removed, Temporary HP end. `rng` rolls for the charges
+    wands regain; without it they regain the average."""
     _alive(ch)
     new = replace(ch, current_hp=ch.max_hp, temp_hp=0, hit_dice_spent=0, exhaustion=max(0, ch.exhaustion - 1),
                   slots_expended={}, resources_spent={}, created_slots={}, gift_unsteady=False)
@@ -83,6 +84,8 @@ def long_rest(ch: Character) -> RestResult:
         notes += (f"A new dog has found {ch.name}, and answers to {ch.hound['name']}.",)
     if ch.exhaustion:
         notes += (f"Exhaustion drops to level {new.exhaustion}.",)
+    new, charged = gear.recharge(load_srd(), new, rng)
+    notes += tuple(charged)
     new, attuned = gear.finish_focus(load_srd(), new)
     if attuned:
         notes += (attuned,)

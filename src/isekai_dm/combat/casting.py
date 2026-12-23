@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from isekai_dm.combat.encounter import Encounter
     from isekai_dm.combat.spells import SpellResult
 
+ITEM_NUMBERS, ITEM_NUMBERS_3 = (13, 5), (15, 7)      # SRD: a scroll's save DC and attack bonus, up to level 2 and at 3
+
 # The spells a monster may cast in a fight, each with the one sentence the thread sees
 MONSTER_SPELLS = {
     "bless": "Up to three creatures add 1d4 to every attack roll and saving throw while the caster concentrates.",
@@ -72,11 +74,16 @@ def _daily(usage: dict | None) -> int | None:
     return usage.get("times", 1) if usage and usage.get("type") == "per day" else None
 
 
-def casting_numbers(srd: Srd, caster: Combatant, spell: str) -> CastingNumbers:
-    """The save DC, attack bonus, ability modifier and level this creature casts `spell` with."""
+def casting_numbers(srd: Srd, caster: Combatant, spell: str, item_level: int | None = None) -> CastingNumbers:
+    """The save DC, attack bonus, ability modifier and level this creature casts `spell` with. `item_level`: from a wand
+    or a scroll, whose own DC and attack bonus count."""
     ch = caster.character
     if ch is not None:
         ability = spell_ability(srd, ch, spell) or casting_ability(srd, ch)
+        if item_level is not None:
+            dc, hit = ITEM_NUMBERS if item_level < 3 else ITEM_NUMBERS_3
+            mod = modifier(ch.ability_scores[ability]) if ability else 0
+            return CastingNumbers(dc, hit + gear.spell_attack_bonus(ch), mod, ch.level)
         if ability is None:
             raise SpellError(f"{ch.name} can't cast spells.")
         mod, pb = modifier(ch.ability_scores[ability]), proficiency_bonus(ch.level)

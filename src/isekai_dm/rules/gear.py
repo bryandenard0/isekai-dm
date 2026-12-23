@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from isekai_dm.rules.character import Character
+from isekai_dm.rules.dice import Rng
 from isekai_dm.rules.items import SHIELD, Item, ItemError, item_name, kind_of, plus, usable_by
 from isekai_dm.rules.reskins import base_weapon, resolve_weapon
 from isekai_dm.srd import Srd, normalize
@@ -16,6 +17,9 @@ ELVEN_CLOAK, ELVEN_BOOTS, EAGLE_EYES = "cloak-of-elvenkind", "boots-of-elvenkind
 ARCHERY, DEFENSE = "bracers-of-archery", "bracers-of-defense"
 BROOCH, PERIAPT, ADAMANTINE = "brooch-of-shielding", "periapt-of-wound-closure", "adamantine-armor"
 WAR_MAGE = "wand-of-the-war-mage"
+MISSILES, PEARL = "wand-of-magic-missiles", "pearl-of-power"
+CHARGES = 7                          # in a Wand of Magic Missiles
+USUAL_RECHARGE = 4                   # the average of 1d6+1
 BOWS = ("longbow", "shortbow")
 MAGIC_WEAPON = "Magic weapon"
 ONE_AT_A_TIME = ("armor", "shield", "cloak", "feet", "hands", "eyes", "neck", "held")
@@ -58,7 +62,8 @@ def with_items(srd: Srd, ch: Character, items: list[Item]) -> Character:
                    focus=focus, shield=any(kinds[i.id] == "shield" for i in worn))
 
 
-def _swap(srd: Srd, ch: Character, new: Item) -> Character:
+def swap(srd: Srd, ch: Character, new: Item) -> Character:
+    """The pack with this version of an item in place of the old one."""
     return with_items(srd, ch, [new if i.id == new.id else i for i in items_of(srd, ch)])
 
 
@@ -110,7 +115,7 @@ def take_off(srd: Srd, ch: Character, item_id: str) -> Character:
     item = find(srd, ch, item_id)
     if not item.worn:
         raise ItemError(f"{ch.name} isn't using the {item_name(srd, item)}.")
-    return _swap(srd, ch, replace(item, worn=False))
+    return swap(srd, ch, replace(item, worn=False))
 
 
 def _names(srd: Srd, items: list[Item]) -> str:
@@ -145,12 +150,26 @@ def finish_focus(srd: Srd, ch: Character) -> tuple[Character, str | None]:
         return ch, None
     ch, name = replace(ch, focus=None), item_name(srd, item)
     if item.attuned:
-        return _swap(srd, ch, replace(item, attuned=False)), f"{ch.name} is no longer attuned to the {name}."
+        return swap(srd, ch, replace(item, attuned=False)), f"{ch.name} is no longer attuned to the {name}."
     try:
         _check_attune(srd, ch, item)
     except ItemError as e:
         return ch, str(e)
-    return _swap(srd, ch, replace(item, attuned=True)), f"✨ {ch.name} is attuned to the {name}."
+    return swap(srd, ch, replace(item, attuned=True)), f"✨ {ch.name} is attuned to the {name}."
+
+
+def recharge(srd: Srd, ch: Character, rng: Rng | None = None) -> tuple[Character, list[str]]:
+    """A Long Rest gives wands back 1d6+1 charges (the average without dice) and makes pearls ready again."""
+    said = []
+    for item in items_of(srd, ch):
+        if not item.spent:
+            continue
+        back = item.spent if item.key == PEARL else 1 + rng.randint(1, 6) if rng else USUAL_RECHARGE
+        new = replace(item, spent=max(0, item.spent - back))
+        ch = swap(srd, ch, new)
+        said.append(f"The {item_name(srd, item)} is ready again." if item.key == PEARL else
+                    f"The {item_name(srd, item)} has {CHARGES - new.spent} of {CHARGES} charges.")
+    return ch, said
 
 
 # --- what the gear gives -------------------------------------------------------------------------------
