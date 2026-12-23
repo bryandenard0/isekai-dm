@@ -37,10 +37,11 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 14 | Player against player | 10 (lethal fights), the admin queue |
 | 15 | Senpai: graduates and newcomers | 10, 11 |
 | 16 | Art: portraits, tiles and item pictures | your choice of image model |
+| 16b | Places and maps: what's around the party | 16 |
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14 and 15 are built. Next comes 16, once the image model is chosen. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15 and [16](plans/2027-01-11-art.md) are built. Next comes 16b. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -140,12 +141,15 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 
 ### Plan 16: Art
 
-- **The image model:** your choice. The plan compares cost, licence and quality, and uses the image cap already in settings.
-- **Portraits** from the appearance description saved in the White Void (Plan 7). Round crops of them replace the initials on board tokens.
-- **The tile pack:** a public-domain art pack you confirm the licence of, in place of the flat colours.
-- **Item pictures** for Plan 13's magic items, kept in the world bible.
-- **The bracket reveal art.**
-- **Storage:** images in S3 beside the backups, with a lifecycle rule.
+- **The image model:** OpenAI's `gpt-image-2.5-flare` at medium, about 1.3 cents a picture, under the $5 monthly image cap. All art is 128×128 pixel art in one style.
+- **Portraits** from the appearance description saved in the White Void (Plan 7), with rerolls counted by player. The faces replace the initials on board tokens.
+- **Tiles, item pictures, the Senpai and the arena** are painted once for every game, by a command the owner runs.
+- **Storage:** portraits in S3 beside the backups, kept while they're used and deleted after 90 unused days, with a warning first.
+
+### Plan 16b: Places and maps
+
+- **A painted scene of a place,** when players look around: once for each place, then reused free, with at most 3 new ones a session.
+- **`/map`,** drawn by code from the places the DM has recorded.
 
 ## Campaigns and quests
 
@@ -204,7 +208,7 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 
 1. **Senpai** are ten AI mentors, one for each party with newcomers (Plan 15). Graduates as mentors, with a small reward for teaching, come later.
 2. **Bringing characters back** follows the SRD: *Revivify* within a minute, with a 300 gp diamond. Otherwise death is final (Plan 10).
-3. **The image model** is chosen when Plan 16 is written. Plans 10–15 don't need it.
+3. **The image model** is OpenAI's `gpt-image-2.5-flare`, chosen when Plan 16 was written.
 4. **Order:** death first (Plan 10), then levels 4–5 (Plan 11).
 
 ## Decisions (Dec 20, 2026)

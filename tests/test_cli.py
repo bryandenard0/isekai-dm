@@ -511,3 +511,27 @@ def test_senpai_dry_run(capsys):
     met = re.findall(r"🌸 (\w+)-senpai will look after", out)
     assert len(met) >= 2 and met[0] != met[1]
     assert "⛔" not in out
+
+
+def test_art_dry_run(capsys, tmp_path):
+    assert main(["bot", "--dry-run", "art"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "art"])
+    assert capsys.readouterr().out == out
+    steps = ["=== A first portrait ===", "[Paint me]", "[Reroll (2 left)]",
+             "=== Two rerolls ===", "The old one is on the left", "[Keep the new one]", "[Reroll (1 left)]",
+             "The old one is on the left", "[Keep the old one]", "Your next reroll comes",
+             "=== A new character ===", "[Paint me]", "Your next reroll comes",
+             "=== Faces on the board ===", "⚔️ ", "🖼️ [the board, with the faces of Mira and Rin]",
+             "=== Ninety days ===", "Day 83", "[Keep forever]", "Mira's portrait is kept forever", "Day 90",
+             "Rin: /portrait", "[Paint me]", "Mira: /portrait", "Your portrait."]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, f"{step!r} after {out[max(0, at - 300):at + 600]}"
+        at = found + len(step)
+    assert "⛔" not in out and "<t:" not in out
+    assert "5 paintings" in out
+    main(["bot", "--dry-run", "art", "--boards", str(tmp_path / "pictures")])
+    names = [p.name for p in sorted((tmp_path / "pictures").glob("*.png"))]
+    assert len(names) >= 6 and any("board" in n for n in names) and any("portrait" in n for n in names)

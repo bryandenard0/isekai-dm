@@ -604,15 +604,15 @@ def main(argv: list[str] | None = None) -> int:
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
     bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
                                                         "tournament", "death", "abilities", "levels", "classes", "hound",
-                                                        "casters", "treasure", "duels", "senpai"),
+                                                        "casters", "treasure", "duels", "senpai", "art"),
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
                           "story memory across two sessions, teaching, the White Void, a fight, or levelling up "
                           "and the tournament, death for graduates, class abilities, levels 4 and 5, the two "
                           "homebrew classes, a Pugilist's hound and the Dread Hand, enemies that cast spells, treasure, "
-                          "shops and prizes, duels between players, or the Senpai.")
+                          "shops and prizes, duels between players, the Senpai, or portraits.")
     bot.add_argument("--boards", default=None, metavar="DIR",
-                     help="With --dry-run fight: save every board image the fight posts into this folder.")
+                     help="With --dry-run fight or art: save every picture it posts into this folder.")
     bot.add_argument("--live-check", action="store_true",
                      help="Make two real DM calls (needs ANTHROPIC_API_KEY; costs a few cents) and show tokens and cost.")
     args, rest = parser.parse_known_args(argv)
@@ -685,6 +685,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bot" and args.dry_run and args.scene == "senpai":
         from isekai_dm.cli_senpai import senpai_dry_run
         senpai_dry_run()
+    elif args.command == "bot" and args.dry_run and args.scene == "art":
+        from isekai_dm.cli_portraits import portraits_dry_run
+        portraits_dry_run(boards=args.boards)
     elif args.command == "bot" and args.dry_run and args.scene == "death":
         from isekai_dm.cli_bot import death_dry_run
         death_dry_run()

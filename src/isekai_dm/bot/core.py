@@ -205,7 +205,7 @@ CREDITS = f"""📜 Credits
 Rules data in machine-readable form comes from 5e-bits/5e-database (MIT License).
 The Pugilist's game mechanics are from The Pugilist Class, published by Sterling Vermin Adventuring Co. under the Open Game License version 1.0a. Copyright 2014 Sterling Vermin Adventuring Co. All Rights Reserved. The licence is in the project's repository, in src/isekai_dm/homebrew.
 The Iaijutsu Practitioner is our own version of a class by StevTheRenegade, inspired by the Iaijutsu Swordsman by D&D Wiki user Quel.
-Item icons from game-icons.net, licensed under CC BY 3.0 (<https://creativecommons.org/licenses/by/3.0/>).
+The pictures are made with an OpenAI image model, from our own descriptions.
 🌀 Gifts are this world's house rules, not standard D&D."""
 
 
