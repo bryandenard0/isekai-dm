@@ -18,12 +18,13 @@ from isekai_dm.rules.dice import parse, roll
 from isekai_dm.rules.items import SCROLL, UNITS, Item, ItemError, coins, item_name, on_spell_list
 from isekai_dm.rules.resolve import ability_check
 from isekai_dm.rules.spellcasting import casting_ability, spell_ability
-from isekai_dm.rules.words import a_or_an
+from isekai_dm.rules.words import counted
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import damage_dice, spell_profile
 
 FIGHTING = "Not during a fight. Only /item use works in one, as part of your plan."
 NO_CHARACTER = "You need a character first: /reincarnate, or /character pregen."
+MOST_CHOICES = 12
 NEEDS_THE_FALLEN = ("revivify", "spare-the-dying")
 
 
@@ -34,16 +35,26 @@ class Done:
 
 
 # --- finding things ------------------------------------------------------------------------------------
-def find_item(srd: Srd, ch: Character, text: str, better: Callable[[Item], bool] = lambda i: not i.worn) -> Item:
-    """The item the player means: its name, or a part of it. Of several alike, one that is `better`."""
-    items, want = gear.items_of(srd, ch), fold(text)
-    named = [(fold(item_name(srd, i)), i) for i in items]
-    found = [i for n, i in named if n == want] or [i for n, i in named if want and want in n]
-    if not found:
-        raise BotError(f"{ch.name} has no {text.strip() or 'such thing'}. See /inventory.")
+def matching(srd: Srd, items: list[Item], text: str) -> list[Item]:
+    """The items a player means: those with this name, or else with it as a part of theirs."""
+    want, named = fold(text), [(fold(item_name(srd, i)), i) for i in items]
+    return [i for n, i in named if n == want] or [i for n, i in named if want and want in n]
+
+
+def one_name(srd: Srd, found: list[Item]) -> str:
+    """The one name these all have. Raises BotError with the choices if there are several."""
     names = list(dict.fromkeys(item_name(srd, i) for i in found))
     if len(names) > 1:
-        raise BotError(f"Which one: {', '.join(names)}?")
+        raise BotError(f"Which one: {', '.join(names[:MOST_CHOICES])}{'…' if len(names) > MOST_CHOICES else ''}?")
+    return names[0]
+
+
+def find_item(srd: Srd, ch: Character, text: str, better: Callable[[Item], bool] = lambda i: not i.worn) -> Item:
+    """The item in the pack the player means. Of several alike, one that is `better`."""
+    found = matching(srd, gear.items_of(srd, ch), text)
+    if not found:
+        raise BotError(f"{ch.name} has no {text.strip() or 'such thing'}. See /inventory.")
+    one_name(srd, found)
     return next((i for i in found if better(i)), found[0])
 
 
@@ -56,14 +67,14 @@ def parse_coins(text: str) -> int:
     return copper
 
 
-def _mine(store, server: str, player: str) -> Character:
+def own_character(store, server: str, player: str) -> Character:
     ch = store.character_of(server, player)
     if ch is None:
         raise BotError(NO_CHARACTER)
     return ch
 
 
-def _quiet(store, server: str, player: str) -> dict | None:
+def quiet_party(store, server: str, player: str) -> dict | None:
     """The player's party, which isn't fighting. Call it under the store's lock."""
     party = party_of(store, server, player)
     if _fighting(store, server, player) or (party and store.load_fight(server, party["name"]) is not None):
@@ -98,8 +109,8 @@ def _other(store, server: str, player: str, party: dict | None, name: str) -> st
 # --- changes -------------------------------------------------------------------------------------------
 def _change(srd: Srd, store, server: str, player: str, text: str, change, better) -> tuple[Character, Item]:
     with store.locked():
-        ch = _mine(store, server, player)
-        _quiet(store, server, player)
+        ch = own_character(store, server, player)
+        quiet_party(store, server, player)
         item = find_item(srd, ch, text, better)
         try:
             return store.update_character(server, player, lambda now: change(now, item)), item
@@ -108,7 +119,7 @@ def _change(srd: Srd, store, server: str, player: str, text: str, change, better
 
 
 def wear(srd: Srd, store, server: str, player: str, text: str) -> str:
-    before = _mine(store, server, player)
+    before = own_character(store, server, player)
     ch, item = _change(srd, store, server, player, text, lambda now, i: gear.wear(srd, now, i.id), lambda i: not i.worn)
     worn = {i.id for i in gear.items_of(srd, ch) if i.worn}
     off = [item_name(srd, i) for i in gear.items_of(srd, before) if i.worn and i.id not in worn]
@@ -136,7 +147,7 @@ def attune(srd: Srd, store, server: str, player: str, text: str) -> str:
 
 def give(srd: Srd, store, server: str, player: str, text: str, to: str) -> Done:
     with store.locked():
-        ch, party = _mine(store, server, player), _quiet(store, server, player)
+        ch, party = own_character(store, server, player), quiet_party(store, server, player)
         other = _other(store, server, player, party, to)
         item = find_item(srd, ch, text, lambda i: not i.worn and not i.attuned)
 
@@ -144,7 +155,7 @@ def give(srd: Srd, store, server: str, player: str, text: str, to: str) -> Done:
             a, moved = gear.remove(srd, a, item.id)
             return a, gear.add(srd, b, moved)
         a, b = store.update_two(server, player, other, hand_over)
-    return Done(f"🎁 {a.name} gives {b.name} {a_or_an(item_name(srd, item))}.")
+    return Done(f"🎁 {a.name} gives {b.name} {counted(item_name(srd, item))}.")
 
 
 def take_coins(ch: Character, copper: int) -> Character:
@@ -156,8 +167,8 @@ def take_coins(ch: Character, copper: int) -> Character:
 def pay(srd: Srd, store, server: str, player: str, amount: str, to: str) -> Done:
     copper = parse_coins(amount)
     with store.locked():
-        _mine(store, server, player)
-        other = _other(store, server, player, _quiet(store, server, player), to)
+        own_character(store, server, player)
+        other = _other(store, server, player, quiet_party(store, server, player), to)
         a, b = store.update_two(server, player, other, lambda a, b: (take_coins(a, copper),
                                                                      replace(b, copper=b.copper + copper)))
     return Done(f"💰 {a.name} gives {b.name} {coins(copper)}.")
@@ -166,7 +177,7 @@ def pay(srd: Srd, store, server: str, player: str, amount: str, to: str) -> Done
 # --- using something outside a fight -------------------------------------------------------------------
 def use(srd: Srd, store, server: str, player: str, text: str, target: str | None, rng: random.Random) -> Done:
     with store.locked():
-        ch, party = _mine(store, server, player), _quiet(store, server, player)
+        ch, party = own_character(store, server, player), quiet_party(store, server, player)
         item = find_item(srd, ch, text)
         if item.key == SCROLL:
             return _read(srd, store, server, player, party, ch, item, target, rng)
@@ -176,13 +187,13 @@ def use(srd: Srd, store, server: str, player: str, text: str, target: str | None
             line = _heal(store, server, [who], roll(parse(HEALING[item.key]), rng).total)
             _spend(srd, store, server, player, item)
             drinker = store.character_of(server, who).name
-            did = f"drinks {a_or_an(name)}" if who == player else f"gives {drinker} {a_or_an(name)}"
+            did = f"drinks {counted(name)}" if who == player else f"gives {drinker} {counted(name)}"
             return Done(f"🧪 {ch.name} {did}. {line}")
         if item.key == "potion-of-invisibility":
             who = store.character_of(server, _ally(store, server, player, party, target)) if target else ch
             _spend(srd, store, server, player, item)
             did = "drinks" if who.name == ch.name else f"gives {who.name}"
-            line = f"🧪 {ch.name} {did} {a_or_an(name)}. {who.name} turns Invisible."
+            line = f"🧪 {ch.name} {did} {counted(name)}. {who.name} turns Invisible."
             return Done(line, f"{line} It lasts an hour, or until they attack, deal damage or cast a spell. Narrate it.")
         if item.key == gear.PEARL:
             try:

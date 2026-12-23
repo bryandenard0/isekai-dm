@@ -70,19 +70,22 @@ def random_item(srd: Srd, kind: str, fighters: Sequence[Character], rng: Rng) ->
 
 def _versions(srd: Srd, key: str, kind: str, fighters: Sequence[Character]) -> list[Item]:
     """Every form this entry could take at this rarity, for these fighters: each spell, damage type or weapon."""
+    if key != SCROLL and CATALOGUE[key].rarity != kind:
+        return []
+    made = forms(srd, key, {slot: _in_use(srd, slot, fighters) for slot in ("weapon", "armor")})
+    return [i for i in made if rarity(i) == kind and any(usable_by(srd, ch, i) for ch in fighters)]
+
+
+def forms(srd: Srd, key: str, bases: dict[str, list[str]]) -> list[Item]:
+    """Every form an entry of the catalogue can take, with these weapons and armor to make it from."""
     m = CATALOGUE[key]
     if key == SCROLL:
-        made = [Item("", key, spell=s) for s in SCROLL_SPELLS]
-    elif m.rarity != kind:
-        return []
-    elif key in ("potion-of-resistance", "ring-of-resistance"):
-        made = [Item("", key, damage=t) for t in RESISTANCE_TYPES]
-    elif m.base:
-        made = [Item("", key, base=b) for b in _in_use(srd, m.base, fighters)
-                if key != gear.ADAMANTINE or _hard(srd, b)]
-    else:
-        made = [Item("", key)]
-    return [i for i in made if rarity(i) == kind and any(usable_by(srd, ch, i) for ch in fighters)]
+        return [Item("", key, spell=s) for s in SCROLL_SPELLS]
+    if key in ("potion-of-resistance", "ring-of-resistance"):
+        return [Item("", key, damage=t) for t in RESISTANCE_TYPES]
+    if m.base:
+        return [Item("", key, base=b) for b in bases[m.base] if key != gear.ADAMANTINE or _hard(srd, b)]
+    return [Item("", key)]
 
 
 def _in_use(srd: Srd, slot: str, fighters: Sequence[Character]) -> list[str]:

@@ -13,6 +13,12 @@ SKILL_OPTIONS_REMOVE = {"rogue": ["performance"]}
 MARTIAL_BY_PROPERTY = {"rogue": {"finesse", "light"}, "monk": {"light"}}
 CATEGORY_REPLACE = {"hide-armor": ("light-armor", "medium-armor")}
 
+COST_REPLACE = {        # the SRD's Weapons, Adventuring Gear and Tools tables
+    "longbow": (50, "gp"), "hand-crossbow": (75, "gp"), "javelin": (5, "sp"), "spear": (1, "gp"), "dart": (5, "cp"),
+    "alchemists-fire": (50, "gp"), "basket": (4, "sp"), "bedroll": (1, "gp"), "blanket": (5, "sp"),
+    "caltrops": (1, "gp"), "chest": (5, "gp"), "clothes-travelers": (2, "gp"), "component-pouch": (25, "gp"),
+    "parchment": (1, "sp"), "poisoners-kit": (50, "gp")}
+
 MAGIC_ITEM_TEXT = {     # records whose text was scrambled when the document was converted
     "potions-of-healing": (
         "Potion\n\nYou regain Hit Points when you drink this potion. The number of Hit Points depends on the potion's "
@@ -66,6 +72,9 @@ def apply_class_errata(classes: list[dict], equipment: list[dict]) -> list[dict]
 def apply_equipment_errata(equipment: list[dict]) -> list[dict]:
     equipment = copy.deepcopy(equipment)
     for item in equipment:
+        if item["index"] in COST_REPLACE:
+            quantity, unit = COST_REPLACE[item["index"]]
+            item["cost"] = {"quantity": quantity, "unit": unit}
         if item["index"] in CATEGORY_REPLACE:
             old, new = CATEGORY_REPLACE[item["index"]]
             for cat in item.get("equipment_categories", []):

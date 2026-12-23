@@ -28,7 +28,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, inventory
+from isekai_dm.bot import BotError, inventory, shops
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -390,6 +390,15 @@ class BotCore:
         done = inventory.use(self.srd, self.store, server, player, item, target, self.rng)
         return self._tell_party(server, player, done)
 
+    def _cmd_shop(self, server, player):
+        return [Reply(shops.window(self.srd, self.store, server, player), ephemeral=True)]
+
+    def _cmd_buy(self, server, player, item: str, amount: int = 1):
+        return self._tell_party(server, player, shops.buy(self.srd, self.store, server, player, item, amount))
+
+    def _cmd_sell(self, server, player, item: str, amount: int = 1):
+        return self._tell_party(server, player, shops.sell(self.srd, self.store, server, player, item, amount))
+
     def _tell_party(self, server: str, player: str, done: inventory.Done) -> list[Reply]:
         """What happened, in the thread and for the DM to know; without a thread, only to the player."""
         party = party_of(self.store, server, player)
@@ -397,6 +406,10 @@ class BotCore:
             return [Reply(done.line, ephemeral=True)]
         self.store.append_log(server, party["name"], self.clock(), "note", "bot", done.note or done.line)
         return [Reply("✅ Done.", ephemeral=True), Reply(done.line, channel=party["thread"])]
+
+    def shop_choices(self, server: str, player: str, typed: str) -> list[str]:
+        """The names Discord suggests for /buy: what the open shop sells, its magic goods first, at most 25."""
+        return [n for n in shops.shop_names(self.srd, self.store, server, player) if fold(typed) in fold(n)][:25]
 
     def item_choices(self, server: str, player: str, typed: str) -> list[str]:
         """The names Discord suggests while a player types an item: what their character carries, at most 25."""

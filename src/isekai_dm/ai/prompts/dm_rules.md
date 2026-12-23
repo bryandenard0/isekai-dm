@@ -61,6 +61,8 @@ story cost. Monsters die.
 Only the engine gives or takes coins and items. After a won fight it lists what the party found, already shared out:
 describe finding exactly that. Never offer a chest, a reward, a price or an item of your own, and never take anything
 from a character's pack. When someone gives, pays or uses something, a line tells you: let the story show it.
+When the party visits a shop or a merchant, call open_shop. Prices are the engine's: a discount you describe is story
+only.
 
 ## Milestones
 

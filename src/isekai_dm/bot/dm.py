@@ -14,6 +14,7 @@ from isekai_dm.ai.fight_ai import (
     MILESTONE_TOOL,
     REST_TOOL,
     RESTED,
+    SHOP_TOOL,
     TOURNAMENT_OPENED,
     TOURNAMENT_TOOL,
     milestone_result,
@@ -34,6 +35,7 @@ from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.sessions import active_session
+from isekai_dm.bot.shops import open_shop
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
 from isekai_dm.gifts.use import NEXT_CHECK
 from isekai_dm.rules.character import merged
@@ -116,6 +118,8 @@ class DM:
         story += log_lines(entries, names, self.settings.dm_log_lines)
         fighting = self.store.load_fight(server, party_name) is not None
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
+        if not fighting:
+            tools.append(SHOP_TOOL)
         if not fighting and any(story_gift(ch) for p, ch in chars.items() if ch and p in present):
             tools.append(GIFT_TOOL)
         if any(rest_refusal(self.store, server, party_name, k) is None for k in ("short", "long")):
@@ -186,6 +190,12 @@ class DM:
                         lines = party_rest(self.srd, self.store, server, party_name, kind, self.rng)
                         posts += self._post(server, party_name, ["rest"] * len(lines), lines)
                     answers.append(_tool_answer(call["id"], refusal or RESTED, refusal is not None))
+                    continue
+                if call.get("name") == SHOP_TOOL["name"]:
+                    shop = open_shop(self.srd, self.store, server, party_name, call.get("input", {}), self.rng)
+                    if shop.line:
+                        posts += self._post(server, party_name, ["shop"], [shop.line])
+                    answers.append(_tool_answer(call["id"], shop.answer, shop.is_error))
                     continue
                 if call.get("name") == FIGHT_TOOL["name"]:
                     text, is_error = self._start_fight(server, party_name, call.get("input", {}), session, now)

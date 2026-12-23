@@ -81,6 +81,26 @@ RESTED = ("The party has rested; what each regained is posted. Narrate the quiet
           "numbers.")
 
 
+SHOP_SIZES = ("village", "town", "city")
+SHOP_TOOL = {
+    "name": "open_shop",
+    "description": (
+        "Open a shop when the party goes to one, or meets a merchant. The engine stocks it and sets every price from the "
+        "SRD: a village has simple gear and healing potions, a town all gear and a few scrolls, a city also diamonds "
+        "and a few magic items. Choose the size the place would have. The players buy and sell with their own commands. "
+        "Asking for the same shop again reopens it as it was. It closes when a fight starts."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "The shop's or merchant's name."},
+                       "place": {"type": "string", "description": "Where it is, in a few words."},
+                       "size": {"type": "string", "enum": list(SHOP_SIZES)}},
+        "required": ["name", "place", "size"],
+        "additionalProperties": False,
+    },
+}
+
+
 TOURNAMENT_TOOL = {
     "name": "start_tournament",
     "description": (

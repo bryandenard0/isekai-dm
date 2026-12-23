@@ -269,6 +269,7 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     fight.notes = start_reactions(enc, srd, off)
     _note_reactions(fight)
     save_fight(store, server, fight)
+    store.update_session(server, party_name, lambda s: s.pop("shop", None))
     return fight
 
 

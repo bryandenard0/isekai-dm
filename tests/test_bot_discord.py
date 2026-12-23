@@ -149,7 +149,7 @@ def test_the_command_tree(core):
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
         "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "attack", "cast", "do",
         "board", "bracket", "admin setup", "ability", "hound", "inventory", "item wear", "item remove",
-        "item attune", "item use", "item give", "item pay"}
+        "item attune", "item use", "item give", "item pay", "shop", "buy", "sell"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
     assert [c.value for c in do.parameters[0].choices] == ["dodge", "dash", "disengage", "hide", "search", "help",
                                                          "grapple", "shove", "knock down", "escape", "let go"]

@@ -457,6 +457,26 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def item_pay(interaction: discord.Interaction, amount: str, to: str) -> None:
         await run(interaction, "item_pay", amount=amount, to=to)
 
+    async def shop_names(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        found = core.shop_choices(str(interaction.guild_id), str(interaction.user.id), current)
+        return [app_commands.Choice(name=n, value=n) for n in found]
+
+    @app_commands.command(name="shop", description="What the open shop sells, and what you can afford (only you see it)")
+    async def shop(interaction: discord.Interaction) -> None:
+        await run(interaction, "shop")
+
+    @app_commands.command(name="buy", description="Buy from the open shop, at its price")
+    @app_commands.autocomplete(item=shop_names)
+    async def buy(interaction: discord.Interaction, item: str,
+                  amount: app_commands.Range[int, 1, 20] = 1) -> None:
+        await run(interaction, "buy", item=item, amount=amount)
+
+    @app_commands.command(name="sell", description="Sell to the open shop: half of what it's worth, gems in full")
+    @app_commands.autocomplete(item=item_names)
+    async def sell(interaction: discord.Interaction, item: str,
+                   amount: app_commands.Range[int, 1, 20] = 1) -> None:
+        await run(interaction, "sell", item=item, amount=amount)
+
     @app_commands.command(name="hound", description="Your hound: how it is, a new name, or bring it back")
     @app_commands.describe(name="A new name for it", action="revive: bring it back after a fight, for 2 Moxie Points")
     @app_commands.choices(action=[app_commands.Choice(name="revive", value="revive")])
@@ -556,8 +576,8 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, here, status, inventory, item_group, hound, credits, journal, tips, lessons,
-                reincarnate, admin, move, attack, cast, ability, do, board, bracket):
+    for cmd in (character, party, session, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
+                tips, lessons, reincarnate, admin, move, attack, cast, ability, do, board, bracket):
         tree.add_command(cmd)
     return tree
 
