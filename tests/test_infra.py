@@ -182,3 +182,9 @@ def test_portraits_never_expire():
     assert 'prefix = "portraits/"' in portraits and not re.search(r"^\s*days\s*=", portraits, re.MULTILINE)
     assert "noncurrent_days = 30" in portraits
     assert "/portraits/" in tf("ssm.tf") and "/nightly/" in tf("instance.tf")
+
+
+def test_local_docker_keeps_its_portraits():
+    compose, dockerfile = ((ROOT / f).read_text(encoding="utf-8") for f in ("docker-compose.yml", "Dockerfile"))
+    assert "ART_URL: /data/art" in compose and "- art:/data/art" in compose and "\n  art:" in compose
+    assert dockerfile.index("mkdir -p /data/art") < dockerfile.index("USER isekai")

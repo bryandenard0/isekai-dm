@@ -25,7 +25,11 @@ STYLE = ("Highly detailed modern pixel art with crisp square pixels, a rich limi
 
 
 class PainterError(RuntimeError):
-    """The picture couldn't be made (network, server errors, a full account)."""
+    """The picture couldn't be made (network, server errors, a full account). `billed`: it may cost money all the same."""
+
+    def __init__(self, text: str, billed: bool = False) -> None:
+        super().__init__(text)
+        self.billed = billed
 
 
 class Refused(PainterError):
@@ -69,6 +73,7 @@ class OpenAIPainter:
               "moderation": "auto", "n": 1}
         if who:
             kw["safety_identifier"] = hmac.new(self._key, who.encode(), hashlib.sha256).hexdigest()
+        response = None
         try:
             response = self._sdk.images.generate(**kw)
             png = base64.b64decode(response.data[0].b64_json)
@@ -77,7 +82,8 @@ class OpenAIPainter:
             log.warning("A painting failed: %s (%s)", type(e).__name__, code)
             if code == "moderation_blocked":
                 raise Refused("The description was turned down.") from None
-            raise PainterError(f"The painting failed: {type(e).__name__}.") from None
+            late = type(e).__name__ == "APITimeoutError"          # we gave up waiting: it may still be billed
+            raise PainterError(f"The painting failed: {type(e).__name__}.", billed=late or response is not None) from None
         u = getattr(response, "usage", None)
         return Painting(png, Usage(getattr(u, "input_tokens", 0) or 0, getattr(u, "output_tokens", 0) or 0))
 

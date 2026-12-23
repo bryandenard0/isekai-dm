@@ -112,3 +112,12 @@ def test_settings():
                            "ART_URL": "s3://b/portraits/"})
     assert (s.image_model, s.image_quality, s.art_url) == ("gpt-image-2.6-flare", "high", "s3://b/portraits/")
     assert s.openai_api_key == KEY and KEY not in repr(s)
+
+
+def test_a_painting_we_gave_up_on_may_be_billed():
+    class APITimeoutError(Exception):
+        pass
+    for error, billed in ((APITimeoutError(), True), (ConnectionError(), False)):
+        with pytest.raises(PainterError) as e:
+            OpenAIPainter(KEY, FLARE, "medium", sdk=Sdk(error)).paint("x")
+        assert e.value.billed is billed

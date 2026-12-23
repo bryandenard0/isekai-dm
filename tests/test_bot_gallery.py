@@ -1,7 +1,9 @@
 import logging
+import time
 
 import pytest
 
+from isekai_dm.bot import gallery
 from isekai_dm.bot.gallery import MEMORY, GalleryError, open_gallery
 
 PNG = b"\x89PNG picture"
@@ -115,3 +117,59 @@ def test_a_missing_picture_is_not_an_outage():
     s3.get_object = get
     fresh = open_gallery("s3://b/p/", s3=s3)
     assert fresh.load("s1", "gone") is None and fresh.load("s1", "abc") == PNG
+
+
+class SlowS3(FakeS3):
+    seconds = 0.0
+
+    def get_object(self, **kw):
+        time.sleep(self.seconds)
+        return super().get_object(**kw)
+
+    def delete_object(self, **kw):
+        time.sleep(self.seconds)
+        super().delete_object(**kw)
+
+
+@pytest.fixture
+def slow(monkeypatch):
+    monkeypatch.setattr(gallery, "WAIT_SECONDS", 0.5)
+    s3 = SlowS3()
+    first = open_gallery("s3://b/p/", s3=s3)
+    for name in "abcdef":
+        first.save("s1", name, PNG)
+    return s3
+
+
+def test_a_board_loads_its_faces_together(slow):
+    slow.seconds = 0.15                                            # one after another: 0.9
+    g = open_gallery("s3://b/p/", s3=slow)
+    began = time.monotonic()
+    assert g.load_all("s1", list("abcdef")) == dict.fromkeys("abcdef", PNG)
+    assert time.monotonic() - began < 0.5
+
+
+def test_a_slow_s3_holds_nobody_up(slow):
+    slow.seconds = 1.2
+    g = open_gallery("s3://b/p/", s3=slow)
+    began = time.monotonic()
+    assert g.load_all("s1", ["a", "b"]) == {}
+    assert g.load("s1", "a") is None and g.load("s1", "c") is None  # once it's slow, nothing more is waited for
+    assert time.monotonic() - began < 1.0
+    time.sleep(max(0, 2.6 - (time.monotonic() - began)))
+    assert g.load("s1", "a") == PNG and slow.gets == 3             # it came in the meantime, asked for once
+
+
+def test_a_slow_delete_is_tried_again(slow):
+    slow.seconds = 1.2
+    began = time.monotonic()
+    with pytest.raises(GalleryError):
+        open_gallery("s3://b/p/", s3=slow).delete("s1", "a")
+    assert time.monotonic() - began < 1.0
+
+
+def test_check(make, tmp_path):
+    make().check()
+    (tmp_path / "file").write_bytes(b"")
+    with pytest.raises(GalleryError):
+        open_gallery(str(tmp_path / "file" / "art")).check()

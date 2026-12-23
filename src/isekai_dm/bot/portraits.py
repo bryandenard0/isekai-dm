@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 
 from isekai_dm.ai.painter import Painter, PainterError, Refused, portrait_prompt
-from isekai_dm.ai.pricing import image_cents
+from isekai_dm.ai.pricing import image_cents, most_cents
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import can_paint, record_spend
 from isekai_dm.bot.config import Settings
@@ -26,6 +26,7 @@ NO_LOOK = "Tell the artist how you look first: /portrait describe, in under 80 w
 OFFER = ("🎨 Shall the artist paint you? Your description goes to OpenAI, which makes the picture. If you're under 18, "
          "ask a parent first.")
 READY = "🎨 The artist is ready to paint {name}, from the look you described."
+OUT_OF_PAINT = "The artist is out of paint for this month."
 AT_WORK = "🎨 The artist is at work. It takes up to a minute."
 NO_ARTIST = "The artist hasn't arrived yet."
 OLD_BUTTON = "That's an old button. See where you stand with /portrait."
@@ -81,7 +82,7 @@ def ask(store, server: str, player: str, settings: Settings, now: float) -> Job:
         if portrait and not rerolls_left(record, now):
             raise BotError(f"You have no rerolls left. The next one comes <t:{int(next_reroll(record))}:D>.")
         if not can_paint(store, server, settings, now):
-            raise BotError("The artist is out of paint for this month.")
+            raise BotError(OUT_OF_PAINT)
         species, cls = (x.replace("-", " ").title() for x in (ch.species_index, ch.class_index))
         job = Job(uuid.uuid4().hex, server, player, ch.name, portrait_prompt(look, species, cls), not portrait)
         before = {k: record[k] for k in ("rerolls", "rerolled")}
@@ -113,10 +114,19 @@ def paint(store, gallery: Gallery, painter: Painter, settings: Settings, job: Jo
     takes up to a minute and holds no lock. Whatever goes wrong, the reroll comes back; what it cost is recorded."""
     done = False
     try:
-        painting = painter.paint(job.prompt, who=f"{job.server}:{job.player}")
-        cents = image_cents(settings.image_model, painting.usage)
-        if cents:
-            record_spend(store, job.server, "image", cents, f"portrait of {job.name}", now)
+        gallery.check()
+        if not can_paint(store, job.server, settings, now):          # others were painted while this one waited
+            raise BotError(OUT_OF_PAINT)
+        cents = most = most_cents(settings.image_model, settings.image_quality)
+        try:
+            painting = painter.paint(job.prompt, who=f"{job.server}:{job.player}")
+            cents = image_cents(settings.image_model, painting.usage) or most    # no count in the answer: the most
+        except PainterError as e:
+            cents = most if e.billed else 0
+            raise
+        finally:
+            if cents:
+                record_spend(store, job.server, "image", cents, f"portrait of {job.name}", now)
         from isekai_dm.present.pixels import pixelate
         png = pixelate(painting.png)
         gallery.save(job.server, job.id, png)
@@ -129,6 +139,8 @@ def paint(store, gallery: Gallery, painter: Painter, settings: Settings, job: Jo
         _finish(store, job.server, job.player, job.id, False, keep)
         done = True
         return png
+    except BotError:                                                  # already in the player's words
+        raise
     except Refused:
         raise BotError("The artist can't paint that description. Change it with /portrait describe, then try again. "
                        "It cost you nothing.") from None
@@ -191,9 +203,16 @@ def ready_face(name: str, profile: dict) -> bytes | None:
 
 
 def portrait_of(store, gallery: Gallery, server: str, name: str) -> bytes | None:
-    profile = load_profile(store, server, name)
-    portrait = profile["portrait"]
-    return gallery.load(server, portrait["kept"]) if portrait else ready_face(name, profile)
+    return portraits_of(store, gallery, server, [name]).get(name)
+
+
+def portraits_of(store, gallery: Gallery, server: str, names: list[str]) -> dict[str, bytes]:
+    """The pictures of those who have one, fetched together."""
+    profiles = {n: load_profile(store, server, n) for n in names}
+    kept = {n: p["portrait"]["kept"] for n, p in profiles.items() if p["portrait"]}
+    loaded = gallery.load_all(server, list(kept.values())) if kept else {}
+    faces = {n: loaded.get(kept[n]) if n in kept else ready_face(n, p) for n, p in profiles.items()}
+    return {n: png for n, png in faces.items() if png}
 
 
 # --- how long they're kept -----------------------------------------------------------------------------
@@ -227,6 +246,9 @@ def tend(store, gallery: Gallery, server: str, now: float) -> list[tuple[str, st
         if portrait["warned"] is None:
             warn.append((name, portrait["kept"], goes))
         elif now >= goes:
+            fresh = load_profile(store, server, key)                 # deleting takes a while: it may be used by now
+            if not _unused(fresh, now) or now < _goes_at(fresh["portrait"], now):
+                continue
             try:
                 forget(store, gallery, server, key)
                 log.info("A portrait unused for %d days was deleted.", UNUSED_DAYS)

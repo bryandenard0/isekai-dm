@@ -8,12 +8,15 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Protocol
 
 MEMORY = 64                    # pictures held in memory
 RETRY_SECONDS = 600            # after a failed read, how long S3 is left alone
 SAFE = re.compile(r"[\w-]+")
+WAIT_SECONDS = 1.5              # the longest anyone waits for pictures: Discord wants its answer within 3
+SLOW_SECONDS = 60             # after a slow read, how long nobody waits at all
 log = logging.getLogger(__name__)
 
 
@@ -71,6 +74,9 @@ class Gallery:
         self._files, self._clock = files, clock
         self._held: OrderedDict[str, bytes] = OrderedDict()
         self._down_until: float | None = None
+        self._slow_until: float | None = None
+        self._coming: dict[str, Future] = {}   # reads under way
+        self._pool = ThreadPoolExecutor(8, thread_name_prefix="gallery")
         self._lock = threading.Lock()          # the painter's thread, the DM's and the event loop all come here
 
     @staticmethod
@@ -97,34 +103,66 @@ class Gallery:
 
     def load(self, server: str, picture_id: str) -> bytes | None:
         """The picture, or None when it's missing or can't be read just now."""
-        key = self._key(server, picture_id)
+        return self.load_all(server, [picture_id]).get(picture_id)
+
+    def load_all(self, server: str, picture_ids: list[str]) -> dict[str, bytes]:
+        """Those of these pictures that can be had now. They're fetched together, and nobody waits more than
+        WAIT_SECONDS for the lot: what comes later is there the next time."""
+        keys = {p: self._key(server, p) for p in picture_ids}
+        coming, now = [], self._clock()
         with self._lock:
-            if key in self._held:
-                self._held.move_to_end(key)
-                return self._held[key]
-            if self._down_until is not None and self._clock() < self._down_until:
-                return None
+            down = self._down_until is not None and now < self._down_until
+            slow = self._slow_until is not None and now < self._slow_until
+            for key in keys.values():
+                if key in self._held:
+                    self._held.move_to_end(key)
+                elif key in self._coming:
+                    coming.append(self._coming[key])
+                elif not down:
+                    self._coming[key] = self._pool.submit(self._fetch, key)
+                    coming.append(self._coming[key])
+        if coming and wait(coming, 0 if slow else WAIT_SECONDS).not_done and not slow:
+            self._is_slow()
+        with self._lock:
+            return {p: self._held[key] for p, key in keys.items() if key in self._held}
+
+    def _fetch(self, key: str) -> None:
         try:
             png = self._files.get(key)
+            if png is not None:
+                self._hold(key, png)
+            self._down_until = None
         except Exception as e:  # noqa: BLE001 -- as above
-            log.warning("Portraits can't be read (%s); trying again in %d minutes.", type(e).__name__,
-                        RETRY_SECONDS // 60)
-            self._down_until = self._clock() + RETRY_SECONDS
-            return None
-        self._down_until = None
-        if png is not None:
-            self._hold(key, png)
-        return png
+            with self._lock:
+                known = self._down_until is not None and self._clock() < self._down_until
+                self._down_until = self._clock() + RETRY_SECONDS
+            if not known:
+                log.warning("Portraits can't be read (%s); trying again in %d minutes.", type(e).__name__,
+                            RETRY_SECONDS // 60)
+        finally:
+            with self._lock:
+                self._coming.pop(key, None)
+
+    def _is_slow(self) -> None:
+        log.warning("Portraits are slow to come; not waiting for them for %d seconds.", SLOW_SECONDS)
+        self._slow_until = self._clock() + SLOW_SECONDS
 
     def delete(self, server: str, picture_id: str) -> None:
-        """Gone, or already gone."""
+        """Gone, or already gone. One that takes too long counts as failed, so the caller tries again later."""
         key = self._key(server, picture_id)
         try:
-            self._files.drop(key)
+            self._pool.submit(self._files.drop, key).result(WAIT_SECONDS)
         except Exception as e:
             raise GalleryError(f"The picture couldn't be deleted: {type(e).__name__}.") from e
         with self._lock:
             self._held.pop(key, None)
+
+    def check(self) -> None:
+        """Whether a picture could be saved, asked before one is paid for. Raises GalleryError if not."""
+        try:
+            self._files.put("check", b"")
+        except Exception as e:
+            raise GalleryError(f"Pictures can't be saved: {type(e).__name__}.") from e
 
 
 def _boto3_s3():

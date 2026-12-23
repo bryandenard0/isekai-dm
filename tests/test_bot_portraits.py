@@ -530,3 +530,49 @@ def test_s3_down_in_a_fight(srd, tmp_path, monkeypatch):
     monkeypatch.setattr(t.gallery._files, "get", lambda key: (_ for _ in ()).throw(ConnectionError("S3")))
     [r] = t.core.command("g", "u1", "board")
     assert r.image and asked[-1]["faces"] == {}
+
+
+# --- what the review found --------------------------------------------------------------------------------------
+def test_nothing_is_painted_that_cant_be_kept(a, monkeypatch):
+    def broken():
+        raise GalleryError("a folder no one may write to")
+    monkeypatch.setattr(a.gallery, "check", broken)
+    with pytest.raises(BotError):
+        a.paint()
+    assert a.painter.prompts == [] and a.store.spend_since("g", 0) == []
+
+
+def test_waiting_paintings_stay_within_the_limit(a):
+    a.store.record_spend("g", a.now, "image", 496, "x")
+    a.new_character("u2", "Rin")
+    a.new_character("u3", "Mira")
+    jobs = [a.ask(p) for p in ("u1", "u2", "u3")]                     # all asked for before any is painted
+    for job in jobs[:2]:
+        paint(a.store, a.gallery, a.painter, S, job, a.now)
+    with pytest.raises(BotError, match="month"):
+        paint(a.store, a.gallery, a.painter, S, jobs[2], a.now)
+    assert len(a.painter.prompts) == 2 and a.store.load_player("g", "u3")["painting"] is None
+
+
+def test_a_bill_we_never_saw_counts_in_full(a):
+    from isekai_dm.ai.client import Usage
+    a.painter = Fails(PainterError("late", billed=True))
+    with pytest.raises(BotError):
+        a.paint()
+    assert [e.cents for e in a.store.spend_since("g", 0)] == [2]
+
+    class NoUsage:
+        def paint(self, prompt, who=""):
+            return Painting(FakePainter().paint("x").png, Usage(0, 0))
+    a.painter = NoUsage()
+    a.paint()
+    assert [e.cents for e in a.store.spend_since("g", 0)] == [2, 2]
+
+
+def test_a_slow_board_waits_once(srd, tmp_path, monkeypatch):
+    t, asked = _in_a_fight(srd, tmp_path / "art", monkeypatch)
+    calls = []
+    real = t.core.gallery.load_all
+    monkeypatch.setattr(t.core.gallery, "load_all", lambda s, ids: (calls.append(list(ids)), real(s, ids))[1])
+    t.core.command("g", "u2", "board")
+    assert len(calls) == 1 and asked[-1]["faces"]

@@ -165,3 +165,21 @@ def test_used(k):
         k.core.command("g", player, "here")
     k.core.command("g", "u1", "session_start")
     assert k.record()["used"] == k.record("Mira")["used"] == k.now and k.record("Rin")["used"] == start
+
+
+def test_forever_pressed_during_the_daily_look(k, monkeypatch):
+    """Two portraits are due; while the first is being deleted, an admin keeps the other."""
+    from isekai_dm.bot.portraits import keep_forever
+    k.new_character("u2", "Mira")
+    k.press(k.portrait("u2")[-1], "Paint me", "u2")
+    k.day(83)
+    real = k.gallery.delete
+
+    def delete(server, picture):
+        if k.record("Kaito") and k.record("Mira"):
+            other = "Mira" if picture == k.record("Kaito")["kept"] else "Kaito"
+            keep_forever(k.store, "g", other)
+        real(server, picture)
+    monkeypatch.setattr(k.gallery, "delete", delete)
+    k.day(91)
+    assert [bool(k.record(n)) for n in ("Kaito", "Mira")].count(True) == 1

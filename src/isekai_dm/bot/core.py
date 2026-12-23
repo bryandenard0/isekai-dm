@@ -1936,14 +1936,14 @@ class BotCore:
 
     def _faces(self, server: str, fight) -> dict[str, bytes]:
         """The portraits of everyone on the board who has one. Being drawn counts as being used."""
-        faces = {}
         for name in fight.fighters.values():
             portraits.touch(self.store, server, name, self.clock())
-            faces[name] = portraits.portrait_of(self.store, self.gallery, server, name)
+        faces = portraits.portraits_of(self.store, self.gallery, server, list(fight.fighters.values()))
         if SENPAI in fight.enc.combatants:
             s = assigned(self.store.load_party(server, fight.party) or {}, self.senpai)
-            faces[SENPAI] = house(senpai_key(s)) if s else None
-        return {cid: png for cid, png in faces.items() if png}
+            if s and (png := house(senpai_key(s))):
+                faces[SENPAI] = png
+        return faces
 
     def _board_reply(self, server: str, fight, viewer: str, *, overlay=None, glow: bool = False, **kw) -> Reply:
         """A viewer's own board: the image, or the text board without Pillow."""
