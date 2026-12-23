@@ -26,7 +26,7 @@ class Spot:
 class Layout:
     title: str
     spots: list[Spot]
-    paths: list[tuple[str, str]]
+    paths: list[tuple[str, str, str, int]]      # (a, b, direction, steps): a lies that way from b
     hidden: int         # how many places didn't fit
 
 
@@ -62,7 +62,7 @@ def layout(places: dict[str, dict], known: dict[str, str], here: str | None, wit
             if link["to"] in ways and link["to"] != k:
                 ways[link["to"]].append((k, link["direction"], link["steps"]))
                 ways[k].append((link["to"], opposite(link["direction"]), link["steps"]))
-                paths.append((k, link["to"]))
+                paths.append((k, link["to"], link["direction"], link["steps"]))
 
     cells: dict[str, tuple[int, int]] = {}
     for start in ([at_here] if at_here else []) + shown:
@@ -81,4 +81,4 @@ def layout(places: dict[str, dict], known: dict[str, str], here: str | None, wit
     return Layout(title,
                   [Spot(k, places[k]["name"], places[k]["kind"], x, y, known[k] == "heard", k == at_here)
                    for k, (x, y) in cells.items()],
-                  [(a, b) for a, b in paths if a in cells and b in cells], len(shown) - len(cells))
+                  [p for p in paths if p[0] in cells and p[1] in cells], len(shown) - len(cells))

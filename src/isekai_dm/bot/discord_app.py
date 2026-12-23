@@ -546,6 +546,17 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         found = core.shop_choices(str(interaction.guild_id), str(interaction.user.id), current)
         return [app_commands.Choice(name=n, value=n) for n in found]
 
+    async def map_names(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        found = core.map_choices(str(interaction.guild_id), str(interaction.user.id), current)
+        return [app_commands.Choice(name=n, value=n) for n in found]
+
+    @app_commands.command(name="map", description="The places your party knows, and how they lie (only you see it)")
+    @app_commands.describe(place="See the inside of a place; leave it out for the wide world", view="In words instead")
+    @app_commands.choices(view=[app_commands.Choice(name="text", value="text")])
+    @app_commands.autocomplete(place=map_names)
+    async def map_(interaction: discord.Interaction, place: str | None = None, view: str | None = None) -> None:
+        await run(interaction, "map", place=place, view=view)
+
     @app_commands.command(name="shop", description="What the open shop sells, and what you can afford (only you see it)")
     async def shop(interaction: discord.Interaction) -> None:
         await run(interaction, "shop")
@@ -681,7 +692,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, duel, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
+    for cmd in (character, party, session, duel, here, status, inventory, item_group, map_, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
                 senpai, portrait):
         tree.add_command(cmd)

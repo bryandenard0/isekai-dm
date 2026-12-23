@@ -36,7 +36,7 @@ def test_contradiction():
                           c=place("C", ("b", "north", 1)))
     out = layout(places, known, "a")
     assert len(set(at(out).values())) == 3
-    assert sorted(out.paths) == [("a", "c"), ("b", "a"), ("c", "b")]
+    assert sorted(out.paths) == [("a", "c", "north", 1), ("b", "a", "north", 1), ("c", "b", "north", 1)]
 
 
 def test_taken():
