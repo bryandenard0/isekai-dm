@@ -74,7 +74,7 @@ def classes_dry_run(seed: int = CLASSES_SEED) -> None:
     from isekai_dm.bot.profiles import change_profile
     clock = DemoClock()
     clock.now = DM_START
-    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=ClassesClient())
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, senpai=(), rng=random.Random(seed), client=ClassesClient())
     who = {"u1": "Rocco", "u2": "Iris"}
     void: dict = {"replies": [], "player": "u1"}
 

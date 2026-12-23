@@ -111,9 +111,10 @@ def _in_reach(enc, me, target, reach: int) -> bool:
     return enc.board.distance_between(me.id, target.id) <= reach
 
 
-def enemy_turn(enc, srd: Srd) -> list[str]:
-    """The current (enemy) combatant's turn: target, move, attack. Returns the engine's lines."""
-    me = enc.actor
+def enemy_turn(enc, srd: Srd, act=None) -> list[str]:
+    """The current (enemy) combatant's turn: target, move, attack. Returns the engine's lines. `act`: what
+    they do with a turn they can take, instead of that."""
+    act, me = act or _act, enc.actor
     if not me.in_fight or GROVELING in me.effects:
         return []
     if me.effects & {ASLEEP, DROWSY}:
@@ -124,8 +125,8 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
         return [f"💫 {e}"]
     up = enc.stand_up()
     if up:
-        return [*up, *_act(enc, srd, me)]
-    return _act(enc, srd, me)
+        return [*up, *act(enc, srd, me)]
+    return act(enc, srd, me)
 
 
 def _act(enc, srd: Srd, me) -> list[str]:

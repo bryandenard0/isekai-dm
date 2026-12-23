@@ -874,6 +874,7 @@ def load_profile_of(core, name):
 
 def test_falling_wakes_the_knocked_out_and_tells_the_dm(core):
     from isekai_dm.ai.client import OfflineClient
+    core.senpai = ()                                               # no one is left standing
     _fight(core)
     core.dm.client = OfflineClient()
     _last_round(core, knock=["Kaito", "Mira"])

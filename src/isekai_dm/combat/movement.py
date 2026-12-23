@@ -17,7 +17,7 @@ from isekai_dm.combat.board import (
     shortest_path,
     step_cost,
 )
-from isekai_dm.combat.combatant import stat_block
+from isekai_dm.combat.combatant import holding_back, stat_block
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.sight import can_see
 from isekai_dm.gifts.library import holds
@@ -115,7 +115,7 @@ class MovementFeatures:
             for cid, at in self.board.positions.items():
                 e = self.combatants[cid]
                 if (cid in seen or cid == mover.grappling or e.side == mover.side or e.dead or e.hp == 0 or "incapacitated" in e.conditions
-                        or "addled" in e.effects or not _has_melee(srd, e)
+                        or "addled" in e.effects or holding_back(e) or not _has_melee(srd, e)
                         or not self.may_react(cid) or self.drawn_to(cid) not in (None, mover.id)
                         or not can_see(self, srd, cid, mover.id)):
                     continue  # (an Opportunity Attack needs a creature you can see leaving your reach)

@@ -103,6 +103,15 @@ def stat_block(srd: Srd, c: Combatant) -> dict:
     return {**record, "actions": list(c.attacks)} if c.attacks else record
 
 
+SENPAI = "senpai"        # the combatant id of the party's Senpai (combat/senpai.py)
+ROUSED = "roused"        # what ends their holding back
+
+
+def holding_back(c: Combatant) -> bool:
+    """A Senpai who leaves the fighting to the others: no attack of any kind."""
+    return c.id == SENPAI and ROUSED not in c.effects
+
+
 def _names(values) -> frozenset[str]:
     out = set()
     for v in values or []:

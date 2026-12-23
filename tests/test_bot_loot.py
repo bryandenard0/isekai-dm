@@ -112,6 +112,7 @@ def test_the_fallen_leave_their_things(core):  # noqa: F811
 
 
 def test_after_a_loss_the_things_are_lost(core):  # noqa: F811
+    core.senpai = ()                                   # no one is left standing
     _rich(core)
     f = load_fight(core.store, "g", "Lanterns")
     k, m = f.enc.combatants["Kaito"], f.enc.combatants["Mira"]
