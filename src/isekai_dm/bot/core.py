@@ -28,7 +28,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError
+from isekai_dm.bot import BotError, inventory
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -162,9 +162,12 @@ from isekai_dm.combat.item_use import usable_items
 from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
+from isekai_dm.present.inventory import inventory_text
 from isekai_dm.present.status import render_status
+from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
-from isekai_dm.rules.items import item_name
+from isekai_dm.rules.gear import items_of
+from isekai_dm.rules.items import ItemError, item_name
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
@@ -308,7 +311,7 @@ class BotCore:
             if command.startswith("admin_"):
                 require_admin(is_admin, self.settings)
             return handler(server, player, **args)
-        except (BotError, GiftError) as e:
+        except (BotError, GiftError, ItemError) as e:
             return [Reply(str(e), ephemeral=True)]
 
     def _name(self, server: str, player: str) -> str:
@@ -355,6 +358,53 @@ class BotCore:
         fighter = fight.enc.combatants[fight.fighters[player]]
         return replace(sync_to_character(fighter), hound=hound_after(fight.enc, fighter))
 
+    # --- the pack ----------------------------------------------------------------------------
+    def _cmd_inventory(self, server, player):
+        ch = self._as_it_stands(server, player, self._own_character(server, player))
+        return _replies(inventory_text(self.srd, ch), ephemeral=True)
+
+    def _cmd_item_wear(self, server, player, item: str):
+        return [Reply(inventory.wear(self.srd, self.store, server, player, item), ephemeral=True)]
+
+    def _cmd_item_remove(self, server, player, item: str):
+        return [Reply(inventory.remove(self.srd, self.store, server, player, item), ephemeral=True)]
+
+    def _cmd_item_attune(self, server, player, item: str):
+        return [Reply(inventory.attune(self.srd, self.store, server, player, item), ephemeral=True)]
+
+    def _cmd_item_give(self, server, player, item: str, to: str):
+        return self._tell_party(server, player, inventory.give(self.srd, self.store, server, player, item, to))
+
+    def _cmd_item_pay(self, server, player, amount: str, to: str):
+        return self._tell_party(server, player, inventory.pay(self.srd, self.store, server, player, amount, to))
+
+    def _cmd_item_use(self, server, player, item: str, target: str | None = None, square: str | None = None,
+                      amount: int | None = None):
+        """In a fight, a step in the plan; outside one, now."""
+        party = party_of(self.store, server, player)
+        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
+        if fight is not None and player in fight.fighters:
+            return self._add_step(server, player, {"kind": "use", "item": item, "target": target, "square": square,
+                                                   "amount": amount})
+        done = inventory.use(self.srd, self.store, server, player, item, target, self.rng)
+        return self._tell_party(server, player, done)
+
+    def _tell_party(self, server: str, player: str, done: inventory.Done) -> list[Reply]:
+        """What happened, in the thread and for the DM to know; without a thread, only to the player."""
+        party = party_of(self.store, server, player)
+        if party is None or not party.get("thread"):
+            return [Reply(done.line, ephemeral=True)]
+        self.store.append_log(server, party["name"], self.clock(), "note", "bot", done.note or done.line)
+        return [Reply("✅ Done.", ephemeral=True), Reply(done.line, channel=party["thread"])]
+
+    def item_choices(self, server: str, player: str, typed: str) -> list[str]:
+        """The names Discord suggests while a player types an item: what their character carries, at most 25."""
+        ch = self.store.character_of(server, player)
+        if ch is None:
+            return []
+        names = dict.fromkeys(item_name(self.srd, i) for i in items_of(self.srd, ch))
+        return [n for n in names if fold(typed) in fold(n)][:25]
+
     def _cmd_hound(self, server, player, name: str | None = None, action: str | None = None):
         """The player's hound: how it is, a new name, or bringing it back."""
         ch = self._own_character(server, player)
@@ -368,14 +418,14 @@ class BotCore:
             if fighting:
                 raise BotError(HOUND_IN_A_FIGHT)
             new = checked_name(self.srd, self.store, server, player, name)
-            self.store.save_character(server, player, replace(ch, hound={**ch.hound, "name": new}))
+            self.store.update_character(server, player, lambda now: replace(now, hound={**now.hound, "name": new}))
             return [Reply(f"✅ Your hound answers to {new} now.", ephemeral=True)]
         if name is not None or action != "revive":
             raise BotError("One thing at a time: /hound name:<name>, or /hound action:revive.")
         if fighting:
             raise BotError(f"Not during a fight: it takes a minute to bring {ch.hound['name']} back.")
         after, said = bring_back(self.srd, ch)
-        self.store.save_character(server, player, after)
+        self.store.update_character(server, player, lambda now: merged(ch, after, now))
         if party is None or not party.get("thread"):
             return [Reply(said, ephemeral=True)]
         self.store.append_log(server, party["name"], self.clock(), "note", "bot", said)

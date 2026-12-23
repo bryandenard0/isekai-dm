@@ -19,6 +19,7 @@ BROOCH, PERIAPT, ADAMANTINE = "brooch-of-shielding", "periapt-of-wound-closure",
 WAR_MAGE = "wand-of-the-war-mage"
 MISSILES, PEARL = "wand-of-magic-missiles", "pearl-of-power"
 CHARGES = 7                          # in a Wand of Magic Missiles
+PEARL_MOST = 3                       # the highest slot level a pearl brings back
 USUAL_RECHARGE = 4                   # the average of 1d6+1
 BOWS = ("longbow", "shortbow")
 MAGIC_WEAPON = "Magic weapon"
@@ -156,6 +157,22 @@ def finish_focus(srd: Srd, ch: Character) -> tuple[Character, str | None]:
     except ItemError as e:
         return ch, str(e)
     return swap(srd, ch, replace(item, attuned=True)), f"✨ {ch.name} is attuned to the {name}."
+
+
+def use_pearl(srd: Srd, ch: Character, item_id: str) -> tuple[Character, int]:
+    """The Pearl of Power brings back the highest spent spell slot it can: (the character, the slot's level)."""
+    item = find(srd, ch, item_id)
+    name = item_name(srd, item)
+    if not item.attuned:
+        raise ItemError(f"{ch.name} isn't attuned to the {name}.")
+    if item.spent:
+        raise ItemError(f"The {name} is spent until a Long Rest.")
+    level = max((n for n, spent in ch.slots_expended.items() if spent and n <= PEARL_MOST), default=None)
+    if level is None:
+        raise ItemError(f"{ch.name} has no spent spell slot of level {PEARL_MOST} or lower.")
+    slots = {**ch.slots_expended, level: ch.slots_expended[level] - 1}
+    ch = replace(ch, slots_expended={k: v for k, v in slots.items() if v})
+    return swap(srd, ch, replace(item, spent=1)), level
 
 
 def recharge(srd: Srd, ch: Character, rng: Rng | None = None) -> tuple[Character, list[str]]:

@@ -11,7 +11,7 @@ from isekai_dm.bot.levelups import LORE_SKILLS, new_spell_count, pick_name, sugg
 from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.rules.abilities import ABILITY_NAMES, normalize_ability
-from isekai_dm.rules.character import Character, _class_skill_choice
+from isekai_dm.rules.character import Character, _class_skill_choice, merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.feats import ABILITY_FEAT_LEVEL, FEATS, has_feat
 from isekai_dm.rules.features import FIGHTING_STYLES, LANDS, SCHOLAR_SKILLS, add_mastery, wild_shape_forms
@@ -334,7 +334,7 @@ def change_pick(srd: Srd, store, server: str, player: str, choice: str, value: s
     after = replace(now, **_merge(now, old, new), max_hp=most, current_hp=current)
     if after.hound and not now.hound:                 # a new dog, under a name no one else has
         after = replace(after, hound={**after.hound, "name": free_name(srd, store, server, player)})
-    store.save_character(server, player, after)
+    store.update_character(server, player, lambda current: merged(now, after, current))
     record = {**picks, "kwargs": kwargs, "chosen": chosen, "owed": owed}
     change_profile(store, server, now.name, lambda p: p.update(picks=record))
     return after, _changes(srd, before, picks["kwargs"], kwargs, now, after)

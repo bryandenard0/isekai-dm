@@ -85,6 +85,7 @@ def leave(store, server: str, player: str) -> tuple[dict | None, str]:
     if not party["members"]:
         store.delete_party(server, party["name"])
         store.delete_session(server, party["name"])
+        store.delete_fight(server, party["name"])
         return None, f"{party['name']} has disbanded."
     note = f"You left {party['name']}."
     if party["leader"] == player:

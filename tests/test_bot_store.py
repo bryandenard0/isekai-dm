@@ -220,3 +220,22 @@ def test_laid_to_rest_the_fallen_move_aside_and_free_their_name(store, kaito, mi
     assert [c.name for c in store.fallen_of("g", "u1")] == ["Kaito (fallen)"]
     store.save_character("g", "u1", mira)
     assert store.lay_to_rest("g", "u3") is None              # no living character: nothing to do
+
+
+def test_changing_two_characters(store, kaito, mira):
+    """Plan 13: both are saved or neither, whichever driver."""
+    store.save_character("s1", "u1", kaito)
+    store.save_character("s1", "u2", mira)
+
+    def pay(a, b):
+        return replace(a, copper=1), replace(b, copper=2)
+    store.update_two("s1", "u1", "u2", pay)
+    assert (store.character_of("s1", "u1").copper, store.character_of("s1", "u2").copper) == (1, 2)
+
+    def spoil(a, b):
+        raise ValueError("no")
+    with pytest.raises(ValueError):
+        store.update_two("s1", "u1", "u2", spoil)
+    with pytest.raises(LookupError):
+        store.update_character("s2", "u1", lambda ch: ch)
+    assert store.character_of("s1", "u1").copper == 1

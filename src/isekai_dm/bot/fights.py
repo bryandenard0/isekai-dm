@@ -184,6 +184,12 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
                 now: float, players=None, kind: str = "tutorial") -> Fight:
     """Check the DM's layout against the rules and the budget, then roll initiative. Fighters are `players` (the
     session's) or, without it, the members marked here. Raises FightError."""
+    with store.locked():                     # no one changes their gear while the fight copies it
+        return _start_fight(srd, store, server, party_name, spec, rng, now, players, kind)
+
+
+def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: random.Random, now: float, players,
+                 kind: str) -> Fight:
     if store.load_fight(server, party_name) is not None:
         raise FightError("A fight is already on.")
     party = store.load_party(server, party_name)
@@ -315,6 +321,11 @@ def hound_after(enc: Encounter, owner: Combatant) -> dict | None:
 def end_fight(store, server: str, fight: Fight) -> list[str]:
     """Write each fighter's HP and resources back to their character; knocked-out fighters wake at 1 HP. Returns
     the names of those who were knocked out."""
+    with store.locked():
+        return _end_fight(store, server, fight)
+
+
+def _end_fight(store, server: str, fight: Fight) -> list[str]:
     knocked = []
     for player, name in fight.fighters.items():
         c = fight.enc.combatants[name]

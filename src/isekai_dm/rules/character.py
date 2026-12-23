@@ -1,7 +1,7 @@
 """A level-1 character built from the SRD by the 2024 creation rules."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 
 from isekai_dm.rules.abilities import apply_background_increase, assign_standard_array, modifier
 from isekai_dm.rules.errors import CreationError
@@ -168,3 +168,9 @@ def build_character(
         shield=shield,
         weapons=tuple(weapons),
     )
+
+
+def merged(before: Character, after: Character, now: Character) -> Character:
+    """`now`, with only what changed from `before` to `after`: a slow step's result, laid over what others saved since."""
+    return replace(now, **{f.name: getattr(after, f.name) for f in fields(Character)
+                           if getattr(after, f.name) != getattr(before, f.name)})

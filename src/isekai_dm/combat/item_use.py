@@ -30,7 +30,6 @@ POTIONS = (*HEALING, "potion-of-resistance", "potion-of-heroism", "potion-of-inv
 TOUCH_FT = 5
 HEROISM_HP = 10
 WAND_MOST = 3                    # charges in one use
-PEARL_MOST = 3                   # the highest slot level a pearl brings back
 INVISIBLE = "invisible"
 FILLER = frozenset({"a", "an", "the", "my", "our", "of", "one", "some", "last"})
 SCROLL_CHECK_DC = 10              # plus the spell's level, for a scroll above what the reader can cast
@@ -58,6 +57,14 @@ def _usable(srd: Srd, ch: Character, item: Item) -> bool:
 def usable_items(srd: Srd, ch: Character) -> list[Item]:
     """What this character could use on a turn."""
     return [i for i in gear.items_of(srd, ch) if _usable(srd, ch, i)]
+
+
+def scroll_check(srd: Srd, ch: Character, spell: str) -> tuple[str, int] | None:
+    """(ability, DC) of the check a scroll above the reader's level needs, or None."""
+    level = spell_profile(srd, spell).level
+    if level <= max(max_slots(srd, ch), default=0):
+        return None
+    return spell_ability(srd, ch, spell) or casting_ability(srd, ch), SCROLL_CHECK_DC + level
 
 
 def _why_not(srd: Srd, c: Combatant, item: Item) -> str:
@@ -153,11 +160,11 @@ class ItemFeatures:
     def master_scroll(self: Encounter, srd: Srd, c: Combatant, item: Item) -> tuple[bool, str]:
         """The scroll is used up, and a spell above the reader's level takes a check: (whether it works, what to say)."""
         c.character = gear.remove(srd, c.character, item.id)[0]
-        level = spell_profile(srd, item.spell).level
-        if level <= max(max_slots(srd, c.character), default=0):
+        needed = scroll_check(srd, c.character, item.spell)
+        if needed is None:
             return True, ""
-        ability = spell_ability(srd, c.character, item.spell) or casting_ability(srd, c.character)
-        check = self._skill_check(srd, c, ability, None, SCROLL_CHECK_DC + level)
+        ability, dc = needed
+        check = self._skill_check(srd, c, ability, None, dc)
         line = f" It's above {c.name}'s level: {ABILITY_NAMES[ability]} check {check.total} vs DC {check.dc}, "
         return check.success, line + ("a success." if check.success else
                                       "a failure. The words fade and the scroll is gone.")
@@ -213,16 +220,10 @@ class ItemFeatures:
         return UseResult(line, spell=result)
 
     def _pearl(self: Encounter, srd: Srd, c: Combatant, item: Item) -> UseResult:
-        name, ch = item_name(srd, item), c.character
-        if not item.attuned:
-            raise ActionError(_why_not(srd, c, item))
-        if item.spent:
-            raise ActionError(f"The {name} is spent until a Long Rest.")
-        level = max((n for n, spent in ch.slots_expended.items() if spent and n <= PEARL_MOST), default=None)
-        if level is None:
-            raise ActionError(f"{c.name} has no spent spell slot of level {PEARL_MOST} or lower.")
+        try:
+            new, level = gear.use_pearl(srd, c.character, item.id)
+        except ItemError as e:
+            raise ActionError(str(e)) from e
         self.use("action")
-        slots = {**ch.slots_expended, level: ch.slots_expended[level] - 1}
-        c.character = gear.swap(srd, replace(ch, slots_expended={k: v for k, v in slots.items() if v}),
-                                replace(item, spent=1))
-        return UseResult(f"🔮 {c.name}'s {name} brings back a level {level} spell slot.")
+        c.character = new
+        return UseResult(f"🔮 {c.name}'s {item_name(srd, item)} brings back a level {level} spell slot.")

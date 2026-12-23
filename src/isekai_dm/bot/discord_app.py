@@ -413,6 +413,50 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         found = core.ability_choices(str(interaction.guild_id), str(interaction.user.id), current)
         return [app_commands.Choice(name=n, value=n) for n in found]
 
+    @app_commands.command(name="inventory", description="Your gold and everything you carry (only you see it)")
+    async def inventory(interaction: discord.Interaction) -> None:
+        await run(interaction, "inventory")
+
+    item_group = app_commands.Group(name="item", description="Wear, attune, use, give or pay")
+
+    async def item_names(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        found = core.item_choices(str(interaction.guild_id), str(interaction.user.id), current)
+        return [app_commands.Choice(name=n, value=n) for n in found]
+
+    @item_group.command(name="wear", description="Put something on, or take a weapon in hand")
+    @app_commands.autocomplete(item=item_names)
+    async def item_wear(interaction: discord.Interaction, item: str) -> None:
+        await run(interaction, "item_wear", item=item)
+
+    @item_group.command(name="remove", description="Take something off, or put a weapon away")
+    @app_commands.autocomplete(item=item_names)
+    async def item_remove(interaction: discord.Interaction, item: str) -> None:
+        await run(interaction, "item_remove", item=item)
+
+    @item_group.command(name="attune", description="Attune to an item at your next rest; pick an attuned one to let it go")
+    @app_commands.autocomplete(item=item_names)
+    async def item_attune(interaction: discord.Interaction, item: str) -> None:
+        await run(interaction, "item_attune", item=item)
+
+    @item_group.command(name="use", description="Use a potion, scroll or wand: in a fight it joins your plan")
+    @app_commands.describe(target="Who it's for; leave it out for yourself", square="In a fight: where a scroll's area goes",
+                           amount="A wand's charges, 1 to 3")
+    @app_commands.autocomplete(item=item_names)
+    async def item_use(interaction: discord.Interaction, item: str, target: str | None = None, square: str | None = None,
+                       amount: app_commands.Range[int, 1, 3] | None = None) -> None:
+        await run(interaction, "item_use", item=item, target=target, square=square, amount=amount)
+
+    @item_group.command(name="give", description="Give something to a character in your party")
+    @app_commands.describe(to="Their character's name")
+    @app_commands.autocomplete(item=item_names)
+    async def item_give(interaction: discord.Interaction, item: str, to: str) -> None:
+        await run(interaction, "item_give", item=item, to=to)
+
+    @item_group.command(name="pay", description="Give gold to a character in your party")
+    @app_commands.describe(amount="Gold pieces, like 5; or 5 sp for silver", to="Their character's name")
+    async def item_pay(interaction: discord.Interaction, amount: str, to: str) -> None:
+        await run(interaction, "item_pay", amount=amount, to=to)
+
     @app_commands.command(name="hound", description="Your hound: how it is, a new name, or bring it back")
     @app_commands.describe(name="A new name for it", action="revive: bring it back after a fight, for 2 Moxie Points")
     @app_commands.choices(action=[app_commands.Choice(name="revive", value="revive")])
@@ -512,8 +556,8 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, here, status, hound, credits, journal, tips, lessons, reincarnate, admin, move,
-                attack, cast, ability, do, board, bracket):
+    for cmd in (character, party, session, here, status, inventory, item_group, hound, credits, journal, tips, lessons,
+                reincarnate, admin, move, attack, cast, ability, do, board, bracket):
         tree.add_command(cmd)
     return tree
 

@@ -36,6 +36,7 @@ from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
 from isekai_dm.gifts.use import NEXT_CHECK
+from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
@@ -242,7 +243,9 @@ class DM:
         ch = outcome.character
         if ch is None or ch == roll_party[ch.name.lower()][0]:
             return
-        self.store.save_character(server, self.store.character_named(server, ch.name)[0], ch)
+        before = roll_party[ch.name.lower()][0]
+        self.store.update_character(server, self.store.character_named(server, ch.name)[0],
+                                    lambda now: merged(before, ch, now))
         if roll_party[ch.name.lower()][0].gift_unsteady and not ch.gift_unsteady:
             fight = load_fight(self.store, server, party_name)
             if fight is not None and ch.name in fight.enc.combatants:
