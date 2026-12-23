@@ -1,4 +1,4 @@
-# What the server may do: be managed by SSM, pull its image, read its own settings, write backups and logs.
+# What the server may do: be managed by SSM, pull its image, read its own settings, write backups, portraits and logs.
 
 data "aws_iam_policy_document" "ec2_trust" {
   statement {
@@ -53,6 +53,11 @@ data "aws_iam_policy_document" "bot" {
     sid       = "Backups"
     actions   = ["s3:PutObject", "s3:GetObject"]
     resources = ["${aws_s3_bucket.backups.arn}/*"]
+  }
+  statement {
+    sid       = "ForgetPortraits"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.backups.arn}/portraits/*"]
   }
   statement {
     sid       = "ListBackups"

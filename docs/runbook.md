@@ -207,6 +207,22 @@ It prints how many rows it restored. Delete `drill.db` and `backup.json.gz` afte
 
 To rotate `DB_PASSWORD` too, change it inside Postgres first (`ALTER USER isekai PASSWORD '…'` from `docker exec -it isekai-db-1 psql -U isekai`), then in SSM, then run a deploy of the current tag so the server picks it up.
 
+## Turning on portraits
+
+Do these in order. **The Terraform comes first:** before it, the backup bucket deletes everything after 30 days, portraits included.
+
+1. Apply the Terraform (as in step 5). The plan should change the bucket's lifecycle rules and the server's permissions, and add `OPENAI_API_KEY` and `ART_URL`. It must not replace the server.
+2. In the OpenAI account, set a monthly budget. The bot has its own limit (`MONTHLY_IMAGE_CAP_USD`, $5); this one is the backstop. If painting later fails with a verification error, complete OpenAI's organization verification.
+3. Put the OpenAI key in SSM:
+
+   ```powershell
+   $t = Read-Host "OpenAI API key" -AsSecureString; aws ssm put-parameter --name /isekai-dm/prod/OPENAI_API_KEY --type SecureString --overwrite --value ([System.Net.NetworkCredential]::new("", $t).Password); Remove-Variable t
+   ```
+
+4. Restart the bot. `/portrait` now offers a painting, about 2 cents each. `/admin spend` shows the month so far.
+
+A portrait nobody has used for 90 days is deleted, after a note in the admin channel a week before. For 30 days after that, its old version is still in the bucket under `portraits/`.
+
 ## Jan 23: turning on the AI DM
 
 Put the Anthropic key in SSM (as in step 7, with `/isekai-dm/prod/ANTHROPIC_API_KEY`), restart the bot, then from a shell on the server, as root, run the live check (it makes a few real calls, about 8 cents):

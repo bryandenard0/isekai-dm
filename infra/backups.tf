@@ -1,4 +1,4 @@
-# The nightly backups: private, encrypted, versioned, kept 30 days.
+# The nightly backups, kept 30 days, and the players' portraits, kept for good. Private, encrypted, versioned.
 
 resource "aws_s3_bucket" "backups" {
   bucket = "${local.name}-backups-${local.account}"
@@ -40,12 +40,28 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups" {
   rule {
     id     = "expire-old-backups"
     status = "Enabled"
-    filter {}
+    filter {
+      prefix = "nightly/" # never the whole bucket: the portraits live here too
+    }
     expiration {
       days = 30
     }
     noncurrent_version_expiration {
       noncurrent_days = 7
+    }
+  }
+  # A portrait has no expiry. One the bot deleted can still be brought back for 30 days.
+  rule {
+    id     = "clear-deleted-portraits"
+    status = "Enabled"
+    filter {
+      prefix = "portraits/"
+    }
+    expiration {
+      expired_object_delete_marker = true
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 30
     }
   }
 }
