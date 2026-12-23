@@ -10,6 +10,7 @@ from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack, require_can_act
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import DUG_IN, add_condition
+from isekai_dm.combat.hound import BITES
 from isekai_dm.combat.hp import DamageReport, apply_hit, grant_temp_hp
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.derived import light_or_no_armor
@@ -118,10 +119,15 @@ class PugilistFeatures:
         c.character = spend(srd, c.character, "moxie")
         amount = max(1, self._roll_fist(srd, c) + c.character.level + modifier(c.ability_scores["con"]))
         now = grant_temp_hp(c, amount)
-        return f"💪 {c.name} braces up: {now} temporary HP."
+        dog = self.hound_of(c.id)
+        if dog is None or dog.down:
+            return f"💪 {c.name} braces up: {now} temporary HP."
+        return f"💪 {c.name} braces up: {now} temporary HP. {dog.name} has {grant_temp_hp(dog, amount)}."
 
-    def one_two_punch(self: Encounter, srd: Srd, targets: list[str], then: str | None = None) -> list[CombatAttack]:
+    def one_two_punch(self: Encounter, srd: Srd, targets: list[str], then: str | None = None) -> list:
         self._moxie_user(srd, "Moxie")
+        if then in BITES:
+            return self._punch_and_bite(srd, targets, BITES[then])
         return self._punches(srd, targets, 2, points=1, then=then)
 
     def stick_and_move(self: Encounter, srd: Srd, target_id: str, how: str) -> list:
@@ -135,9 +141,11 @@ class PugilistFeatures:
         turn = self.turns[c.id]
         if how == "dash":
             turn.movement += self._speed_now(c)
-            return [*out, f"💨 {c.name} keeps moving: Dash."]
-        turn.disengaged = True
-        return [*out, f"🦶 {c.name} slips out of reach: Disengage."]
+            out.append(f"💨 {c.name} keeps moving: Dash.")
+        else:
+            turn.disengaged = True
+            out.append(f"🦶 {c.name} slips out of reach: Disengage.")
+        return [*out, *self._hound_joins(srd, self._get(target_id))]
 
     # --- Bloodied But Unbowed ---------------------------------------------------------------------------------
     def bloodied_but_unbowed(self: Encounter, srd: Srd, combatant_id: str) -> str:
@@ -161,7 +169,7 @@ class PugilistFeatures:
             return []
         srd = load_srd()
         left = uses_left(srd, c.character)
-        if not left["bloodied-but-unbowed"] or not (c.bloodied or left["moxie"] == 0):
+        if not left["bloodied-but-unbowed"] or not (c.bloodied or left["moxie"] == 0) or self._revenge_first(srd, c):
             return []
         self.reacted.append((c.id, "bloodied-but-unbowed"))
         return [self.bloodied_but_unbowed(srd, c.id)]
@@ -246,14 +254,20 @@ class PugilistFeatures:
             return out, [f"🥊 Cross Counter: {me.name} rolls with it and takes {min(cut, total)} less damage."]
         return hook, done
 
-    def _strike_back(self: Encounter, srd: Srd, me: Combatant, foe: Combatant) -> list[str]:
-        """Cross Counter left no damage: a punch at the attacker, as part of the same Reaction."""
-        from isekai_dm.combat.tactics import attack_text
+    def _punch_back_at(self: Encounter, srd: Srd, me: Combatant, foe: Combatant) -> dict | None:
+        """How a punch at the attacker would go, or None if it can't be thrown."""
         if foe.down or not me.conscious:
-            return []
+            return None
         try:
-            geo = {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, me, foe, FISTS)}
+            return {"within_5ft": True, "ranged": False, **self._board_kwargs(srd, me, foe, FISTS)}
         except ActionError:                      # out of reach (a long weapon), or behind something
+            return None
+
+    def _strike_back(self: Encounter, srd: Srd, me: Combatant, foe: Combatant) -> list[str]:
+        """A punch at the attacker, as part of a Reaction already spent (Cross Counter, Revenging Strike)."""
+        from isekai_dm.combat.tactics import attack_text
+        geo = self._punch_back_at(srd, me, foe)
+        if geo is None:
             return []
         r = self._resolve_attack(srd, me, foe, FISTS, attack_action=False, **geo)
         return [f"↩️ {me.name} strikes back.", *attack_text(self, r)]

@@ -5,13 +5,15 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.attack import AttackMods, CombatAttack, require_can_act
+from isekai_dm.combat.attack import SAVAGE, AttackMods, CombatAttack, require_can_act
 from isekai_dm.combat.bard import BardFeatures
 from isekai_dm.combat.cleric import ClericFeatures
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import add_condition
+from isekai_dm.combat.dread import DREAD, DreadFeatures
 from isekai_dm.combat.druid import DruidFeatures
 from isekai_dm.combat.grapple import GrappleFeatures
+from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE, hex_dice
 from isekai_dm.combat.hp import apply_hit, heal
 from isekai_dm.combat.iaijutsu import IaijutsuFeatures, blade_die
 from isekai_dm.combat.monk import MonkFeatures, martial_arts_dice
@@ -103,6 +105,8 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         extra_damage.append(("Colossus Slayer", "1d8", None))
     if enc.marks.get(attacker.id) == target.id:
         extra_damage.append(("Hunter's Mark", "1d6", "force"))
+    if hex_dice(enc, attacker, target):
+        extra_damage.append(("Hex", HEX_DICE, HEX_TYPE))
     if (attacker.id, target.id) in enc.vexes:
         advantage.append(f"Advantage: Vex on {target.name}.")
     if ch is not None and attacker.grappling == target.id and has_feat(srd, ch, "grappler"):
@@ -130,8 +134,9 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
         great_weapon = True
     savage = (ch is not None and record["index"] != "unarmed-strike" and has_feat(srd, ch, "savage-attacker")
               and (attacker.id, "savage-attacker") not in enc._once_per_turn)
+    dread = attacker.id in enc.dread_hands and record["index"] == UNARMED
     return AttackMods(extra_parts=tuple(extra_parts), crit_on=crit_on, great_weapon=great_weapon,
-                      savage=savage,
+                      savage=savage or dread, twice=DREAD if dread else SAVAGE,
                       advantage=tuple(advantage), extra_damage=tuple(extra_damage), flat_damage=tuple(flat_damage),
                       sneak_dice=sneak_dice, ally_adjacent=ally_adjacent,
                       martial_arts=martial_arts_dice(srd, attacker, record["index"]), damage_type=damage_type,
@@ -140,7 +145,7 @@ def attack_modifiers(enc: Encounter, srd: Srd, attacker: Combatant, target: Comb
 
 
 class ClassFeatures(MovementFeatures, GeometryFeatures, GrappleFeatures, IaijutsuFeatures, ReachFeatures, BardFeatures, ClericFeatures,
-                    DruidFeatures, MonkFeatures, PaladinFeatures, PugilistFeatures, RangerFeatures, RogueFeatures, SorcererFeatures,
+                    DruidFeatures, MonkFeatures, PaladinFeatures, DreadFeatures, PugilistFeatures, RangerFeatures, RogueFeatures, SorcererFeatures,
                     WarlockFeatures):
     """Per-class actions, mixed into Encounter."""
 

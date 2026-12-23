@@ -225,6 +225,54 @@
   }
  },
  {
+  "index": "hand-of-dread-3",
+  "name": "Hand of Dread 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "hand-of-dread-black-magic",
+    "name": "Black Magic"
+   },
+   {
+    "index": "hand-of-dread-dread-hand",
+    "name": "Dread Hand"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "hand-of-dread",
+   "name": "Hand of Dread"
+  }
+ },
+ {
+  "index": "dog-and-hound-3",
+  "name": "Dog and Hound 3",
+  "source": "homebrew",
+  "level": 3,
+  "features": [
+   {
+    "index": "dog-and-hound-brawlers-best-friend",
+    "name": "Brawler's Best Friend"
+   },
+   {
+    "index": "dog-and-hound-mutt-with-moxie",
+    "name": "Mutt With Moxie"
+   }
+  ],
+  "class": {
+   "index": "pugilist",
+   "name": "Pugilist"
+  },
+  "subclass": {
+   "index": "dog-and-hound",
+   "name": "Dog and Hound"
+  }
+ },
+ {
   "index": "iaijutsu-practitioner-1",
   "name": "Iaijutsu Practitioner 1",
   "source": "homebrew",

@@ -51,6 +51,11 @@ class Combatant:
     last_d20: int | None = None     # the last number they rolled on a d20 test (Traded Fate)
     fight: object = field(default=None, repr=False, compare=False)   # the Encounter they are in, for Gifts that answer
     focused_blow: bool = False      # Concentrated Blow: the next draw has Advantage and double damage
+    owner: str | None = None        # whose hound this is: it acts on that creature's turn (combat/hound.py)
+    attacks: tuple[dict, ...] = ()  # attacks that replace the stat block's, for a companion whose numbers are its owner's
+    check_bonuses: dict[str, int] | None = None   # a companion's ability check bonuses
+    grip_dc: int | None = None      # the DC its grip and its bite set
+    left: bool = False              # gone from the fight, but not dead: its owner died
 
     @property
     def conscious(self) -> bool:
@@ -82,6 +87,12 @@ def from_character(srd: Srd, ch: Character, *, side: str = "party", protected: b
         weak_saves=gift.get("weak_saves", frozenset()), weak_save_types=gift.get("weak_save_types", frozenset()),
         sheathed=blade_sheathed(srd, ch),            # every fight starts with the blade in its scabbard
     )
+
+
+def stat_block(srd: Srd, c: Combatant) -> dict:
+    """The monster record this creature fights by, with its own attacks where it has them."""
+    record = srd.monster(c.monster_index)
+    return {**record, "actions": list(c.attacks)} if c.attacks else record
 
 
 def _names(values) -> frozenset[str]:

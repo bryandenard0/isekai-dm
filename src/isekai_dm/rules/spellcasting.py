@@ -17,27 +17,39 @@ class SpellError(ValueError):
     """A spell can't be chosen or cast. The message is written for the player."""
 
 
+HAND_OF_DREAD = "hand-of-dread"
+
+
 def casting_ability(srd: Srd, ch: Character) -> str | None:
     """'int', 'wis' or 'cha' for casting classes; None for Barbarian, Fighter, Monk and Rogue."""
     spellcasting = srd.cls(ch.class_index).get("spellcasting")
     return spellcasting["spellcasting_ability"]["index"] if spellcasting else None
 
 
-def _ability_mod(srd: Srd, ch: Character) -> int:
-    ability = casting_ability(srd, ch)
+def spell_ability(srd: Srd, ch: Character, spell: str | None = None) -> str | None:
+    """The ability this character casts `spell` with: Constitution for Black Magic, else the class's own."""
+    return "con" if spell is not None and spell in _dark(ch) else casting_ability(srd, ch)
+
+
+def _dark(ch: Character) -> tuple[str, ...]:
+    return ch.dark_spells if ch.subclass == HAND_OF_DREAD else ()
+
+
+def _ability_mod(srd: Srd, ch: Character, spell: str | None = None) -> int:
+    ability = spell_ability(srd, ch, spell)
     if ability is None:
         raise SpellError(f"{ch.name} can't cast spells as {a_or_an(srd.cls(ch.class_index)['name'])}.")
     return modifier(ch.ability_scores[ability])
 
 
-def spell_save_dc(srd: Srd, ch: Character) -> int:
+def spell_save_dc(srd: Srd, ch: Character, spell: str | None = None) -> int:
     """8 + spellcasting ability modifier + Proficiency Bonus."""
-    return 8 + _ability_mod(srd, ch) + proficiency_bonus(ch.level)
+    return 8 + _ability_mod(srd, ch, spell) + proficiency_bonus(ch.level)
 
 
-def spell_attack_bonus(srd: Srd, ch: Character) -> int:
+def spell_attack_bonus(srd: Srd, ch: Character, spell: str | None = None) -> int:
     """Spellcasting ability modifier + Proficiency Bonus."""
-    return _ability_mod(srd, ch) + proficiency_bonus(ch.level)
+    return _ability_mod(srd, ch, spell) + proficiency_bonus(ch.level)
 
 
 def is_pact_caster(ch: Character) -> bool:
@@ -272,6 +284,42 @@ def learn_cantrips(srd: Srd, ch: Character, names: list[str], count: int) -> Cha
     return replace(ch, cantrips=(*ch.cantrips, *(r["index"] for r in records)))
 
 
+def dark_spell(srd: Srd, name: str) -> dict:
+    """The record of a spell Black Magic may teach. Raises CreationError."""
+    record = _lookup(srd, [name], CreationError)[0]
+    if not any(c["index"] == "warlock" for c in record["classes"]):
+        raise CreationError(f"{record['name']} isn't a Warlock spell, and Black Magic takes only those.")
+    if record["index"] == "hellish-rebuke":
+        raise CreationError("Hellish Rebuke is a reaction, and spells cast as reactions aren't in the game yet.")
+    if record["level"] > 1:
+        raise CreationError(f"{record['name']} is a level {record['level']} spell; Black Magic takes cantrips and level 1.")
+    return record
+
+
+def learn_dark_spells(srd: Srd, ch: Character, names) -> Character:
+    """Black Magic: two cantrips and one level 1 spell from the Warlock list. Raises CreationError."""
+    records = [dark_spell(srd, n) for n in names]
+    if len({r["index"] for r in records}) != len(records):
+        raise CreationError("You named a spell twice; Black Magic takes three different ones.")
+    if sorted(r["level"] for r in records) != [0, 0, 1]:
+        raise CreationError("Black Magic teaches two cantrips and one level 1 spell from the Warlock list.")
+    return replace(ch, dark_spells=tuple(r["index"] for r in sorted(records, key=lambda r: r["level"])))
+
+
+def swap_dark_spell(srd: Srd, ch: Character, old: str, new: str) -> Character:
+    """One of the three for another of the same level, on gaining a level. Raises CreationError."""
+    out = _lookup(srd, [old], CreationError)[0]
+    if out["index"] not in ch.dark_spells:
+        raise CreationError(f"{out['name']} isn't one of {ch.name}'s Black Magic spells.")
+    into = dark_spell(srd, new)
+    if into["index"] in ch.dark_spells:
+        raise CreationError(f"{ch.name} already knows {into['name']}.")
+    if into["level"] != out["level"]:
+        kind = "a cantrip" if out["level"] == 0 else "a level 1 spell"
+        raise CreationError(f"{out['name']} is {kind}, so it's swapped for another one, not {into['name']}.")
+    return replace(ch, dark_spells=tuple(into["index"] if s == out["index"] else s for s in ch.dark_spells))
+
+
 def cast_ritual(srd: Srd, ch: Character, spell: str) -> SpellProfile:
     """Cast a prepared Ritual spell as a ritual: 10 minutes longer, no spell slot. Out of combat only.
     A Wizard (Ritual Adept) may also cast any Ritual in the spellbook without preparing it."""
@@ -333,6 +381,7 @@ def always_prepared(srd: Srd, ch: Character) -> tuple[str, ...]:
             spells.append(LAND_SPELLS_5[ch.land])
     if any(i == "pact-of-the-tome" for i in ch.invocations):
         spells += ch.tome_spells
+    spells += _dark(ch)
     return tuple(dict.fromkeys(spells))
 
 

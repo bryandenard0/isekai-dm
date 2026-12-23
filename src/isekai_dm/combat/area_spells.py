@@ -92,7 +92,7 @@ class AreaSpellFeatures:
         shape, size = p.area
         caught: list[str] = []
         notes: list[str] = []
-        for cid in self.order:
+        for cid in self.turn_order():
             c = self.combatants[cid]
             at = board.positions.get(cid)
             if c.dead or at is None or at not in squares:

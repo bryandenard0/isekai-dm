@@ -76,6 +76,7 @@ class Srd:
         self._skills = table("skill", "Skills")
         self._levels = _Table("class level", read("Levels") + homebrew("levels"))
         self._monsters = table("monster", "Monsters")
+        self._companions = _Table("companion", homebrew("companions"))   # found by name, never listed
         self._spells = table("spell", "Spells")
         self._subclasses = _Table("subclass", read("Subclasses") + homebrew("subclasses"))
         self._features = _Table("feature", read("Features") + homebrew("features"))
@@ -103,7 +104,10 @@ class Srd:
         return self._skills.get(name)
 
     def monster(self, name: str) -> dict:
-        return self._monsters.get(name)
+        try:
+            return self._companions.get(name)
+        except SrdLookupError:
+            return self._monsters.get(name)
 
     def spell(self, name: str) -> dict:
         return self._spells.get(name)

@@ -143,7 +143,8 @@ class LastingSpellFeatures:
         """Someone moved: each foe newly among the spirits saves, and one on its own turn slows down."""
         now = self._among_spirits() - before
         notes: list[str] = []
-        for caster_id, foe_id in sorted(now, key=lambda x: self.order.index(x[1])):
+        order = self.turn_order() if now else []
+        for caster_id, foe_id in sorted(now, key=lambda x: order.index(x[1])):
             foe = self.combatants[foe_id]
             if foe_id == self.current and (foe_id, "among-spirits") not in self._once_per_turn:
                 self._once_per_turn.add((foe_id, "among-spirits"))

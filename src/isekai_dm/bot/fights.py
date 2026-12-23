@@ -24,14 +24,15 @@ from isekai_dm.combat.abilities import (
     hide_lines,
     metamagic_of,
     run_ability,
+    same_name,
 )
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.grapple import one_handed, two_handed
+from isekai_dm.combat.hound import HOUND, from_hound, has_hound, place_hound
 from isekai_dm.combat.lasting import HYPNOTIZED
-from isekai_dm.combat.ranger import FREE_CASTS
 from isekai_dm.combat.reactions import start_reactions
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.gifts.library import holds
@@ -39,7 +40,7 @@ from isekai_dm.gifts.tricks.hooks import FROZEN
 from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
-from isekai_dm.rules.features import uses_left
+from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
@@ -183,6 +184,8 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
             m = srd.monster(str(group.get("monster", "")))
         except SrdLookupError as e:
             raise FightError(str(e)) from e
+        if m["index"] == HOUND:
+            raise FightError(f"{m['name']} isn't an enemy.")
         count, squares = group.get("count"), list(group.get("squares") or [])
         if not isinstance(count, int) or not 1 <= count <= MAX_PER_MONSTER:
             raise FightError(f"Between 1 and {MAX_PER_MONSTER} of each monster, not {count}.")
@@ -214,6 +217,13 @@ def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: 
         board = board_from_layout(layout, combatants, ambient=light)
     except BoardError as e:
         raise FightError(str(e)) from e
+    for c in party_side:                     # each hound beside its owner
+        if has_hound(c.character):
+            dog = from_hound(srd, c.character, protected=c.protected)
+            if any(dog.name.casefold() == x.name.casefold() for x in combatants):      # two owners, one name
+                dog = replace(dog, name=f"{c.name}'s {dog.name}")
+            if place_hound(board, combatants, c, dog):
+                combatants.append(dog)
     surprise = spec.get("surprise", "none")
     surprised = ({c.id for c in party_side} if surprise == "party"
                  else {c.id for c in enemies} if surprise == "enemies" else set())
@@ -262,13 +272,23 @@ def round_prompt(fight: Fight) -> str:
             f"( is table talk.) The round plays out when everyone has posted, or <t:{int(fight.deadline)}:R>.")
 
 
+def hound_after(enc: Encounter, owner: Combatant) -> dict | None:
+    """The hound as the fight leaves it: with the HP it has left, awake again, or fallen."""
+    before = owner.character.hound
+    dog = next((c for c in enc.combatants.values() if c.owner == owner.id), None)
+    if dog is None:
+        return before
+    fallen = dog.dead and not dog.left
+    return {**before, "hp": 0 if fallen else max(1, dog.hp), "fallen": fallen}
+
+
 def end_fight(store, server: str, fight: Fight) -> list[str]:
     """Write each fighter's HP and resources back to their character; knocked-out fighters wake at 1 HP. Returns
     the names of those who were knocked out."""
     knocked = []
     for player, name in fight.fighters.items():
         c = fight.enc.combatants[name]
-        ch = sync_to_character(c)
+        ch = replace(sync_to_character(c), hound=hound_after(fight.enc, c))
         if c.dead:
             store.save_character(server, player, ch)      # the core then records the death (bot/death.py)
             continue
@@ -329,6 +349,8 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
     out = []
     for step in raw:
         kind = step.get("kind")
+        if kind == "attack" and _names_the_hound(enc, me, step.get("weapon")):       # "attack the goblin with Biscuit"
+            kind, step = "ability", {"kind": "ability", "name": "hounds-bite", "target": step.get("target")}
         if kind not in STEP_KINDS:
             raise FightError(UNREADABLE)
         s = {"kind": kind}
@@ -379,12 +401,21 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             s["option"] = "prone" if fold(step.get("option") or "") in ("prone", "down", "knockdown") else "push"
         elif kind in ("search", "help", "grapple"):
             s["target"] = _target(fight, step.get("target"))
+        if kind in ("attack", *GRIPS) and enc.combatants[s["target"]].owner == me.id:
+            raise FightError(f"{enc.combatants[s['target']].name} is your own hound.")
         out.append(s)
     try:
         check_timing(srd, ch, out)
     except ActionError as e:
         raise FightError(str(e)) from e
     return out
+
+
+def _names_the_hound(enc: Encounter, me: Combatant, weapon: str | None) -> bool:
+    dog = next((c for c in enc.combatants.values() if c.owner == me.id), None)
+    if not weapon or dog is None or fold(weapon) in {fold(w) for w in me.character.weapons} | {"unarmedstrike"}:
+        return False                                   # a real weapon's name comes first
+    return any(same_name(weapon, n) for n in (dog.name, me.character.hound["name"], "hound", "hound's bite"))
 
 
 def attack_names(fight: Fight, me: Combatant, before: list[dict]) -> list[str]:
@@ -628,8 +659,8 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
             changes.remove(x)
         return lines + attack_text(enc, a)
     if k == "cast":
-        feature, resource = FREE_CASTS.get(srd.spell(s["spell"])["index"], ("", ""))      # Favored Enemy pays first
-        free = (feature in me.features and not s.get("slot") and uses_left(srd, me.character).get(resource, 0) > 0)
+        _, resource = free_cast(srd, me.character, srd.spell(s["spell"])["index"]) or ("", "")     # pays before a slot
+        free = bool(resource) and not s.get("slot") and uses_left(srd, me.character).get(resource, 0) > 0
         meta = metamagic_of(changes, s)
         r = enc.cast(srd, s["spell"], targets=cast_targets(enc, srd, me, s), at=s.get("square"),
                      aim=s.get("aim"), slot_level=s.get("slot"), free=free, metamagic=meta or None)
@@ -664,7 +695,9 @@ def _step(fight: Fight, srd: Srd, me: Combatant, s: dict, changes: list[dict] | 
             _spent(fight, me, [s], [s])
         else:
             fight.hinted.setdefault(me.id, []).append(a.key)       # they know it: no hint for it
-        if any(line.startswith(f"⚔️ {me.name} attacks ") for line in lines):
+        dog = enc.hound_of(me.id)
+        mine = (me.name, dog.name) if dog is not None else (me.name,)
+        if any(line.startswith(f"⚔️ {n} attacks ") for n in mine for line in lines):
             fight.attacked.add(me.id)
         if sum(c.hp for c in foes) < hp:
             fight.hurt.add(me.id)
@@ -743,7 +776,7 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = N
         else:
             if s["kind"] == "attack" and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
                 swing = s
-        if s["kind"] in GRIPS and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
+        if (s["kind"] in GRIPS or s.get("name") == "hounds-bite") and fight.enc.turns[me.id].extra_attacks > _attacks_ahead(plan[i + 1:]):
             swing = {"kind": "attack", "target": s["target"], "weapon": one_handed(srd, me)}
         lines += _opportunities(fight, srd)
     return lines + (_extra_attacks(fight, srd, me, swing, changes) if swing is not None else [])
@@ -774,7 +807,7 @@ def _attacks_ahead(steps: list[dict]) -> int:
     for s in steps:
         if s.get("name") == "action-surge":
             break
-        n += s["kind"] in ("attack", *GRIPS)
+        n += s["kind"] in ("attack", *GRIPS) or s.get("name") == "hounds-bite"
     return n
 
 
@@ -859,6 +892,15 @@ def _enemy_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         return [f"{me.name} hesitates."]
 
 
+def _hound_turn(fight: Fight, srd: Srd) -> list[str]:
+    """The current fighter's hound, if they have one; as with an enemy, an engine error costs only its turn."""
+    try:
+        return fight.enc.hound_turn(srd)
+    except (ValueError, LookupError):
+        log.exception("A hound's turn failed in %s's fight", fight.party)
+        return ["🐕 The hound hesitates."]
+
+
 def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     """Every turn of the round in initiative order: fighters' plans, then enemies by the engine's tactics."""
     enc = fight.enc
@@ -875,6 +917,8 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         dead |= {me.name} if me.dead else set()
         if me.conscious and enc.is_over() is None:            # the start of a turn can end the fight
             lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me, gripped)
+        if me.side == "party" and enc.is_over() is None:
+            lines += _hound_turn(fight, srd)
         lines += enc._drain_gifts()
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
@@ -882,6 +926,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
             if enc.combatants[n].dead and n not in dead:
                 dead.add(n)
                 lines.append(f"✝ {n} has died.")
+        lines += enc._drain_gifts()
     for name in fight.fighters.values():   # who was swung at (hit or miss) and who took damage this round
         if any(f" attacks {name} with " in line for line in lines):
             fight.attacked.add(name)

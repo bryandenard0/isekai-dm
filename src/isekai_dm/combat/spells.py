@@ -5,12 +5,13 @@ from dataclasses import dataclass, replace
 
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
+from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE
 from isekai_dm.combat.hp import DamageReport, apply_hit, heal
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
 from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.resolve import rescue_roll
-from isekai_dm.rules.spellcasting import casting_ability, spell_attack_bonus, spell_save_dc
+from isekai_dm.rules.spellcasting import spell_ability, spell_attack_bonus, spell_save_dc
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, projectile_count
 
@@ -43,6 +44,7 @@ class SpellResult:
     notes: tuple[str, ...]
     dc: int | None = None
     again: bool = False  # a spell already up, called on again with no new slot
+    free: bool = False   # a class feature paid for it, not a slot
 
 
 DISCIPLE_OF_LIFE = "life-disciple-of-life"
@@ -68,14 +70,14 @@ def _empower(dmg: RollResult, count: int, rng: Rng) -> tuple[RollResult, int]:
     return replace(dmg, rolls=tuple(rolls), kept=tuple(rolls), total=total), len(low)
 
 
-def _caster_mod(srd: Srd, caster: Combatant) -> int:
-    return modifier(caster.character.ability_scores[casting_ability(srd, caster.character)])
+def _caster_mod(srd: Srd, caster: Combatant, spell: str) -> int:
+    return modifier(caster.character.ability_scores[spell_ability(srd, caster.character, spell)])
 
 
 def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: Rng, *, critical: bool = False) -> RollResult:
     expr = parse(damage_dice(p, slot_level=slot, character_level=caster.character.level))
     if p.add_mod:
-        expr = DiceExpr(expr.count, expr.sides, expr.modifier + _caster_mod(srd, caster))
+        expr = DiceExpr(expr.count, expr.sides, expr.modifier + _caster_mod(srd, caster, p.index))
     return roll(expr, rng, extra_dice=expr.count if critical else 0)
 
 
@@ -88,7 +90,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                   transmute: str | None = None, cover_bonus: dict[str, int] | None = None,
                   target_advantage: dict[str, tuple[str, ...]] | None = None,
                   target_disadvantage: dict[str, tuple[str, ...]] | None = None,
-                  save_bonus: dict[str, tuple[int, str]] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  save_bonus: dict[str, tuple[int, str]] | None = None, hexed: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch = caster.character
@@ -115,7 +117,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     potent = p.level == 0 and POTENT_CANTRIP in caster.features  # Evoker: half damage on a miss or a save
 
     if p.kind == "attack":
-        bonus = spell_attack_bonus(srd, ch) + d20_penalty(caster)
+        bonus = spell_attack_bonus(srd, ch, p.index) + d20_penalty(caster)
         for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
@@ -141,8 +143,13 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             reasons = ctx.reasons
             if hit:
                 dmg = damage(critical)
-                report = apply_hit(target, [(max(0, dmg.total), damage_type)], critical=critical, nonlethal=nonlethal)
+                parts = [(max(0, dmg.total), damage_type)]
                 reasons = (*reasons, *agonizing_note)
+                if target.id == hexed:
+                    curse = parse(HEX_DICE)
+                    parts.append((roll(curse, rng, extra_dice=curse.count if critical else 0).total, HEX_TYPE))
+                    reasons = (*reasons, f"Hex: +{parts[-1][0]} {HEX_TYPE} damage.")
+                report = apply_hit(target, parts, critical=critical, nonlethal=nonlethal)
                 if repelling and _size(srd, target) in PUSHABLE:
                     reasons = (*reasons, f"{target.name} is pushed 10 feet away.")
             elif potent and p.dice:
@@ -152,7 +159,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
                                           bonus + rescue, ac, rescue))
     elif p.kind == "save":
-        dc = spell_save_dc(srd, ch) + dc_bonus
+        dc = spell_save_dc(srd, ch, p.index) + dc_bonus
         if p.dice:
             shared = damage()
         for target in targets:

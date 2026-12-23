@@ -413,6 +413,13 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         found = core.ability_choices(str(interaction.guild_id), str(interaction.user.id), current)
         return [app_commands.Choice(name=n, value=n) for n in found]
 
+    @app_commands.command(name="hound", description="Your hound: how it is, a new name, or bring it back")
+    @app_commands.describe(name="A new name for it", action="revive: bring it back after a fight, for 2 Moxie Points")
+    @app_commands.choices(action=[app_commands.Choice(name="revive", value="revive")])
+    async def hound(interaction: discord.Interaction, name: str | None = None,
+                    action: app_commands.Choice[str] | None = None) -> None:
+        await run(interaction, "hound", name=name, action=action.value if action else None)
+
     @app_commands.command(name="do", description="In a fight: dodge, dash, disengage, hide, search, help, grapple, shove or escape")
     @app_commands.choices(action=[app_commands.Choice(name=a, value=a) for a in DO_ACTIONS])
     async def do(interaction: discord.Interaction, action: app_commands.Choice[str],
@@ -505,7 +512,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, here, status, credits, journal, tips, lessons, reincarnate, admin, move,
+    for cmd in (character, party, session, here, status, hound, credits, journal, tips, lessons, reincarnate, admin, move,
                 attack, cast, ability, do, board, bracket):
         tree.add_command(cmd)
     return tree

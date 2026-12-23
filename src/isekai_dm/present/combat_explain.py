@@ -23,7 +23,8 @@ def explain_damage(r: DamageReport, target_name: str, kind: str = "character") -
     tag = f" ({', '.join(tags)})" if tags else ""
     sentence = f"{target_name} takes {r.taken} {r.damage_type} damage{tag}."
     if r.died:
-        outcome = f"{target_name} is defeated." if kind == "monster" else f"{target_name} has died."
+        outcome = {"monster": f"{target_name} is defeated.", "hound": f"{target_name} has fallen."}.get(
+            kind, f"{target_name} has died.")
     elif r.knocked_out:
         outcome = f"{target_name} is knocked out."
     elif r.dropped_to_zero:

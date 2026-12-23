@@ -28,6 +28,7 @@ from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.fights import FightError, load_fight, opening_text, save_fight, start_fight
 from isekai_dm.bot.gifts import gift_note, story_gift, story_use, told
+from isekai_dm.bot.hound import hound_note
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
@@ -97,7 +98,8 @@ class DM:
         present = set(session["players"])
         profiles = {p: load_profile(self.store, server, ch.name) for p, ch in chars.items() if ch}
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
-                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")), gift_note(ch))
+                              p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")), gift_note(ch),
+                              hound_note(ch))
                    for p, ch in chars.items() if ch]
         here_now = [(ch.name, profiles[p]) for p, ch in chars.items() if ch and p in present]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}

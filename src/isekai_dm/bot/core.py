@@ -68,6 +68,7 @@ from isekai_dm.bot.fights import (
     extend,
     fighter_of,
     hidden,
+    hound_after,
     load_fight,
     next_round,
     opening_text,
@@ -81,6 +82,8 @@ from isekai_dm.bot.fights import (
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
+from isekai_dm.bot.hound import IN_A_FIGHT as HOUND_IN_A_FIGHT
+from isekai_dm.bot.hound import bring_back, checked_name, fallen_line, hound_text
 from isekai_dm.bot.lessons import (
     CORE,
     DEATH_SAVE_TIP,
@@ -335,8 +338,43 @@ class BotCore:
             raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
                            "with /character pregen.")
         fighter = self._in_the_fight(server, player)
-        ch = sync_to_character(fighter) if fighter else ch
+        ch = self._as_it_stands(server, player, ch)
         return _replies(render_status(self.srd, ch, fallen=ch.dead, fighter=fighter), ephemeral=True, code=True)
+
+    def _as_it_stands(self, server: str, player: str, ch):
+        """The character with the HP and uses they have this moment, their hound's too: a fight saves them at its end."""
+        party = party_of(self.store, server, player)
+        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
+        if fight is None or player not in fight.fighters:
+            return ch
+        fighter = fight.enc.combatants[fight.fighters[player]]
+        return replace(sync_to_character(fighter), hound=hound_after(fight.enc, fighter))
+
+    def _cmd_hound(self, server, player, name: str | None = None, action: str | None = None):
+        """The player's hound: how it is, a new name, or bringing it back."""
+        ch = self._own_character(server, player)
+        if action is None and name is None:
+            return _replies(hound_text(self._as_it_stands(server, player, ch)), ephemeral=True)
+        if ch.hound is None:
+            hound_text(ch)                              # says who gets one
+        party = party_of(self.store, server, player)
+        fighting = party is not None and self.store.load_fight(server, party["name"]) is not None
+        if action is None:
+            if fighting:
+                raise BotError(HOUND_IN_A_FIGHT)
+            new = checked_name(self.srd, self.store, server, player, name)
+            self.store.save_character(server, player, replace(ch, hound={**ch.hound, "name": new}))
+            return [Reply(f"✅ Your hound answers to {new} now.", ephemeral=True)]
+        if name is not None or action != "revive":
+            raise BotError("One thing at a time: /hound name:<name>, or /hound action:revive.")
+        if fighting:
+            raise BotError(f"Not during a fight: it takes a minute to bring {ch.hound['name']} back.")
+        after, said = bring_back(self.srd, ch)
+        self.store.save_character(server, player, after)
+        if party is None or not party.get("thread"):
+            return [Reply(said, ephemeral=True)]
+        self.store.append_log(server, party["name"], self.clock(), "note", "bot", said)
+        return [Reply(f"{after.hound['name']} is back at your side.", ephemeral=True), Reply(said, channel=party["thread"])]
 
     def _in_the_fight(self, server: str, player: str):
         """The player's combatant in the fight they are in, or None."""
@@ -924,7 +962,7 @@ class BotCore:
         self.store.append_log(server, party, now, "roll", "bot", engine)
         out = _replies(engine, channel=turn.thread) if engine else []
         fighters = [f"{c.name}: {c.hp}/{c.max_hp} HP" + ("" if c.conscious else " (down)")
-                    for c in fight.enc.combatants.values() if c.side == "party"]
+                    for c in fight.enc.combatants.values() if c.side == "party" and not c.left]
         story = self.dm.narrate_round(server, party, fighters, lines)
         if story:
             out += _replies(story, channel=turn.thread)
@@ -971,6 +1009,10 @@ class BotCore:
             change_profile(self.store, server, name, lambda p, new=new: p["learned"].extend(x.key for x in new))
             labels += [x.label for x in new]
             learned.append(f"📚 {name} learned: {', '.join(labels)}.")
+        for player in fight.fighters:
+            ch = self.store.character_of(server, player)
+            fallen = fallen_line(ch) if ch else None
+            learned += [fallen] if fallen else []
         if fight.kind == "tournament":
             lines, note = self._match_over(server, fight, winner == "party", now)
             self.store.append_log(server, fight.party, now, "note", "bot", note)

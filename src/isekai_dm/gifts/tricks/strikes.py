@@ -37,6 +37,7 @@ class Swing:
     notes: list = field(default_factory=list)
     held: list | None = None                     # Delayed Thunder: the damage that waits
     fired: bool = False
+    fist: bool = False                           # an Unarmed Strike of their own (the Dread Hand's reroll)
     owed: list = field(default_factory=list)     # (holder, Gift): prices that wait for the damage
 
 
@@ -210,6 +211,8 @@ class StrikeTricks:
                 new = again()
                 s.notes.append(f"🌀 Second Glance: {a.name} rolls again: {d20.natural} becomes {new.natural}.")
                 d20 = new
+            if s.fist:
+                d20 = self._dread_again(a, d20, lands, again, s.notes)
             return self._trade_fate(a, t, d20, lands, s.notes)
         return hook
 

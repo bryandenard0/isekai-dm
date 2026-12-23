@@ -97,6 +97,8 @@ def passive_perception(srd: Srd, c) -> int:
         from isekai_dm.rules.derived import skill_bonus
 
         return 10 + skill_bonus(srd, c.character, "perception")
+    if c.check_bonuses:
+        return 10 + c.check_bonuses["wis"]
     record = srd.monster(c.monster_index) or {}
     listed = record.get("senses", {}).get("passive_perception")
     if listed is not None:

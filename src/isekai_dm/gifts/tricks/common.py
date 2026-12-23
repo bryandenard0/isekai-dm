@@ -45,8 +45,9 @@ def who(enc, me, g, s: dict, side: str, feet: int | None = None, *, awake: bool 
 
 
 def willing(enc, t) -> None:
-    """Allies are taken as willing until they say otherwise with /ability name:Allies' Gifts option:off."""
-    if "allies-gifts" in (enc.auto_reactions or {}).get(t.id, ()):
+    """Allies are taken as willing until they say otherwise with /ability name:Allies' Gifts option:off. A hound's owner
+    speaks for it."""
+    if "allies-gifts" in (enc.auto_reactions or {}).get(t.owner or t.id, ()):
         raise ActionError(f"{t.name} has switched Allies' Gifts off.")
 
 

@@ -17,6 +17,7 @@ from isekai_dm.combat.board import (
     shortest_path,
     step_cost,
 )
+from isekai_dm.combat.combatant import stat_block
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.sight import can_see
 from isekai_dm.gifts.library import holds
@@ -146,6 +147,7 @@ class MovementFeatures:
         spent, towed = 0, mover.grappling
         spotted: list[str] = []
         at_step = {i: [cid for j, cid in provoked if j == i] for i, _ in provoked}
+        knocked, upright = False, "prone" not in mover.conditions
         whisked = None                             # the square they had reached when a Gift took them elsewhere
         for i, sq in enumerate(path):
             before = self.board.positions[mover.id]
@@ -158,6 +160,9 @@ class MovementFeatures:
                     self.offers[cid] = mover.id
                     self.offer_squares[cid] = self.board.positions[mover.id]  # the square being left
             if mover.hp == 0 or mover.dead:
+                break
+            knocked = knocked or (upright and i in at_step and "prone" in mover.conditions)
+            if knocked and not self._sharing(mover):               # a hound's bite brought it down
                 break
             if self.board.positions[mover.id] != before:           # Coward's Door: the walk is over
                 whisked = before
@@ -179,7 +184,7 @@ class MovementFeatures:
             spotted += self._spirit_entries(among)
             answers, fell = self._gift_steps(mover, left, sq)
             spotted += answers
-            if fell and not self._sharing(mover):
+            if (fell or knocked) and not self._sharing(mover):
                 break
         turn.free_move = 0  # it was one move, right away
         loose = self._settle_drag(mover)
@@ -197,7 +202,7 @@ class MovementFeatures:
                           notes=tuple(notes))
 
     def _monster_opportunity(self, srd: Srd, monster, mover):
-        action = next(a["name"] for a in srd.monster(monster.monster_index).get("actions", [])
+        action = next(a["name"] for a in stat_block(srd, monster).get("actions", [])
                       if "attack_bonus" in a and "Melee" in a.get("desc", ""))
         from isekai_dm.combat.reactions import attack_with_reactions
         return attack_with_reactions(self, srd, mover.id, action, within_5ft=True, ranged=False,
@@ -232,7 +237,7 @@ def reach_of(srd: Srd, c) -> int:
             if any(p["index"] == "reach" for p in record.get("properties", [])):
                 best = 10 + far
         return best
-    reaches = [int(m.group(1)) for a in srd.monster(c.monster_index).get("actions", [])
+    reaches = [int(m.group(1)) for a in stat_block(srd, c).get("actions", [])
                for m in [REACH_RE.search(a.get("desc", ""))] if m]
     return max(reaches, default=5)
 
@@ -447,4 +452,4 @@ def _has_melee(srd: Srd, c) -> bool:
     if c.character is not None:
         return True
     return any("attack_bonus" in a and "Melee" in a.get("desc", "")
-               for a in srd.monster(c.monster_index).get("actions", []))
+               for a in stat_block(srd, c).get("actions", []))

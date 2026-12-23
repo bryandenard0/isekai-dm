@@ -239,11 +239,11 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         else:
             base = parse(dice_text)
             expr = DiceExpr(base.count, base.sides, base.modifier + damage_mod)
-            rolls = [cast(expr, base.count if critical else 0) for _ in range(2 if savage else 1)]
+            rolls = [cast(expr, base.count if critical else 0) for _ in range(2 if savage and not max_damage else 1)]
             if great_weapon:
                 rolls = [_great_weapon(r) for r in rolls]
             damage_roll = max(rolls, key=lambda r: r.total)
-            if savage:
+            if len(rolls) == 2:
                 twice = tuple(r.total - expr.modifier for r in rolls)
             damage = max(0, damage_roll.total)
         for label, dice, kind in extra_damage:

@@ -11,6 +11,8 @@ from difflib import SequenceMatcher
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import CombatAttack
 from isekai_dm.combat.class_features import mastery_of_index
+from isekai_dm.combat.dread import DREAD_FEATURE
+from isekai_dm.combat.hound import BITES, has_hound
 from isekai_dm.combat.monk import OPEN_HAND_TECHNIQUES
 from isekai_dm.combat.pugilist import BLESSINGS
 from isekai_dm.combat.rogue import CUNNING_STRIKES, NO_POISON
@@ -27,7 +29,7 @@ from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.rules.sorcery import METAMAGIC, TRANSMUTE_TYPES
-from isekai_dm.rules.spellcasting import slots_left
+from isekai_dm.rules.spellcasting import always_prepared, slots_left
 from isekai_dm.srd import Srd
 
 NOW, ON_HIT, NEXT_ATTACK, NEXT_SPELL = "now", "on_hit", "next_attack", "next_spell"
@@ -55,6 +57,12 @@ class Ability:
 
 def fold(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def same_name(text: str, name: str) -> bool:
+    """Whether the text is this name, in any alphabet, whatever its capitals and punctuation."""
+    text = str(text)
+    return text.strip().casefold() == name.casefold() or (fold(text) != "" and fold(text) == fold(name))
 
 
 # --- what the entries run -----------------------------------------------------------------------------
@@ -200,6 +208,13 @@ def _horde_breaker(enc, srd, me, s):
     return enc.horde_breaker(srd, s["target"], weapon)
 
 
+def _hound(enc, srd, me, s):
+    what = s.get("option") or "bite"
+    if what in ("grapple", "push"):
+        return enc.order_hound(srd, "bite", s.get("target"), what)
+    return enc.order_hound(srd, what, s.get("target"))
+
+
 # --- the registry ---------------------------------------------------------------------------------------
 B, A, F = "bonus action", "action", "no action"
 GRABS = ("grapple", "push", "prone")
@@ -284,6 +299,15 @@ _CLASS = (
             options=("exhaustion",), uses="dig-deep", free_with=("exhaustion",)),
     Ability("haymaker", "Haymaker", "with an attack", "Bet 1 Moxie Point: a hit does full damage and gives it back.",
             None, "pugilist-haymaker", NEXT_ATTACK, uses="moxie"),
+    Ability("dread-hand", "Dread Hand", "with an attack",
+            "Your arm turns monstrous for 3 rounds: better punches, and one back when they hit you.",
+            None, DREAD_FEATURE, NEXT_ATTACK, uses="dread-hand"),
+    Ability("hound", "Hound", B, "Your hound bites, or its bite grapples or pushes; or it dashes, disengages or helps.",
+            _hound, "dog-and-hound-brawlers-best-friend", target="strike",
+            options=("bite", "grapple", "push", "dash", "disengage", "help")),
+    Ability("hounds-bite", "Hound's Bite", "one attack", "Your hound bites in place of one of your attacks.",
+            lambda enc, srd, me, s: enc.hounds_bite(srd, s["target"], s.get("option") or "prone"),
+            "dog-and-hound-brawlers-best-friend", target="strike", options=("prone", "grapple", "push")),
     Ability("street-blessing", "Street Blessing", B, "For a minute: burning fists, or grace (better saves).",
             lambda enc, srd, me, s: enc.street_blessing(srd, s["option"]), "street-saint-street-blessing",
             options=BLESSINGS, option_needed=True, uses="street-blessing"),
@@ -328,7 +352,9 @@ _INVOKED = {"armor-of-shadows": ("Armor of Shadows", "Wrap yourself in shadow: A
 
 ABILITY_NAMES = {a.key: a.name for a in _CLASS} | {k: m.name for k, m in METAMAGIC.items()} | {
     k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave",
-    "punch-and-grab": "Punch and Grab"}
+    "punch-and-grab": "Punch and Grab", "move-hex": "Move Hex"}
+
+ABILITY_OPTIONS = {*GRABS, "grapple-prone", *BITES} | {o for a in _CLASS for o in a.options}
 
 
 def _trick_ability(g: UniqueGift, level: int) -> Ability | None:
@@ -371,6 +397,8 @@ def abilities_for(srd: Srd, ch: Character) -> list[Ability]:
             a = replace(a, options=OPEN_HAND_TECHNIQUES)
         if a.key in ("bonus-punch", "one-two-punch") and "pugilist-heavy-hitter" in has:
             a = replace(a, options=GRABS)
+        if a.key == "one-two-punch" and has_hound(ch):
+            a = replace(a, options=(*a.options, *BITES))
         if a.key == "heavy-hitter" and "squared-circle-bone-bender" in has:
             a = replace(a, options=(*GRABS, "grapple-prone"))
         if a.key == "wild-shape":
@@ -382,6 +410,9 @@ def abilities_for(srd: Srd, ch: Character) -> list[Ability]:
             for k in ch.metamagic]
     out += [Ability(k, name, A, line, lambda enc, srd, me, s: enc.invoke(srd, s["name"]), "warlock-eldritch-invocations")
             for k, (name, line) in _INVOKED.items() if has_invocation(ch, k)]
+    if "hex" in (*ch.prepared_spells, *always_prepared(srd, ch)):
+        out.append(Ability("move-hex", "Move Hex", B, "When your hexed foe falls, curse another on a later turn.",
+                           lambda enc, srd, me, s: enc.move_hex(srd, s["target"]), None, target="needed"))
     mine = _gift_ability(ch)
     out += [mine] if mine else []
     if has_feat(srd, ch, "grappler") and "pugilist-heavy-hitter" not in has:
@@ -424,6 +455,8 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
                 raise ActionError(not_in_a_fight(g))
             raise ActionError(f"{g.name} is always on: {power_text(g, ch.level)}")
         raise ActionError(f"{g.name} fires by itself ({TRIGGERS[g.trigger].text[0].lower()}{TRIGGERS[g.trigger].text[1:]}).")
+    if ch.hound and same_name(text, ch.hound["name"]):                 # last: a real ability's name comes first
+        return next(a for a in mine if a.key == "hound")
     part = [a for a in mine if len(want) > 2 and want in fold(a.name)]
     if len(part) == 1:
         return part[0]
@@ -454,6 +487,10 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
     ch = me.character
     a = find_ability(srd, ch, raw.get("name") or raw.get("ability") or "")
     s: dict = {"kind": "ability", "name": a.key}
+    if a.key in HOUND_ORDERS:
+        enc.hound_listens(me.id)
+        if fold(raw.get("option") or "") in ("dash", "disengage"):       # it needs no target
+            a = replace(a, target=None)
     if a.key == "gift":
         s["label"] = a.name
     if raw.get("target"):
@@ -477,6 +514,8 @@ def check_ability(enc, srd: Srd, me, raw: dict, target_of: Callable[[str], str],
         s["option"] = _match_option(ch, a, raw["option"])
     elif a.option_needed:
         raise ActionError(f"Which one? {a.name}'s options: {', '.join(a.options)}.")
+    if s.get("option") in BITES:
+        enc.hound_listens(me.id)
     if raw.get("amount") is not None and a.amount:
         n = raw["amount"]
         if not isinstance(n, int) or isinstance(n, bool) or n < 1:
@@ -540,6 +579,9 @@ def change_attack(enc, srd: Srd, me, weapon: str, changes: list[dict], target: s
             elif s["name"] == "haymaker":
                 enc._haymaker_ready(srd, me, weapon)
                 flags["haymaker"] = True
+            elif s["name"] == "dread-hand":
+                enc._dread_ready(srd, me)
+                flags["dread_hand"] = True
             elif s["name"] == "gift":
                 enc._arm_ready(srd, me, weapon, enc.combatants[target])
                 flags["gift"] = True
@@ -570,6 +612,7 @@ def metamagic_of(changes: list[dict], cast: dict) -> dict:
     return out
 
 
+HOUND_ORDERS = ("hound", "hounds-bite")
 HARMS = {"lands-aid", "fighting-words", "divine-smite"}        # hurts without an attack: a stopped clock forbids it
 
 
