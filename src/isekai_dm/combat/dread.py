@@ -1,4 +1,4 @@
-"""The Hand of Dread's arm: raised with an attack, once per rest, for a minute. Punches keep the better of two damage
+"""The Hand of Dread's arm: raised with an attack, once per rest, for 3 rounds. Punches keep the better of two damage
 rolls, the first miss each turn is rolled again, and a melee hit can be answered with a punch. Mixed into Encounter."""
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 DREAD = "Dread Hand"
 DREAD_FEATURE = "hand-of-dread-dread-hand"
-DREAD_ROUNDS = 10                       # one minute
+DREAD_ROUNDS = 3                        # ours: a minute (10) out-damaged every front-line class
 REVENGE = "revenging-strike"
 
 
@@ -35,7 +35,7 @@ class DreadFeatures:
         self._dread_ready(srd, c)
         c.character = spend(srd, c.character, "dread-hand")
         self.dread_hands[c.id] = self.round + DREAD_ROUNDS
-        return f"🖤 {c.name}'s arm twists into something monstrous: the {DREAD}, for a minute."
+        return f"🖤 {c.name}'s arm twists into something monstrous: the {DREAD}, for 3 rounds."
 
     def _dread_fades(self: Encounter, c: Combatant) -> list[str]:
         if self.round < self.dread_hands.get(c.id, self.round + 1):

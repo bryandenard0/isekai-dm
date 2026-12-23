@@ -300,7 +300,7 @@ _CLASS = (
     Ability("haymaker", "Haymaker", "with an attack", "Bet 1 Moxie Point: a hit does full damage and gives it back.",
             None, "pugilist-haymaker", NEXT_ATTACK, uses="moxie"),
     Ability("dread-hand", "Dread Hand", "with an attack",
-            "Your arm turns monstrous for a minute: better punches, and one back when they hit you.",
+            "Your arm turns monstrous for 3 rounds: better punches, and one back when they hit you.",
             None, DREAD_FEATURE, NEXT_ATTACK, uses="dread-hand"),
     Ability("hound", "Hound", B, "Your hound bites, or its bite grapples or pushes; or it dashes, disengages or helps.",
             _hound, "dog-and-hound-brawlers-best-friend", target="strike",

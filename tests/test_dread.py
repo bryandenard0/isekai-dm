@@ -144,10 +144,10 @@ def test_the_hand_rises_with_an_attack(srd, dread):
         enc2.attack(srd, "goblin-1", FIST, dread_hand=True, **NEAR)
 
 
-def test_it_lasts_ten_rounds(srd, dread):
+def test_it_lasts_three_rounds(srd, dread):
     enc, me, _ = fight(srd, dread(), [10] * 400)
     enc.attack(srd, "goblin-1", FIST, dread_hand=True, **NEAR)
-    for _ in range(9):
+    for _ in range(2):
         next_turn_of(enc, me.id)
     assert me.id in enc.dread_hands
     next_turn_of(enc, me.id)

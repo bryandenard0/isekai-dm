@@ -95,7 +95,7 @@ What graduation changes, at its core: a graduate's fights are real.
 
 The Pugilist's other two subclasses. Each needs something the engine doesn't have yet:
 - **Dog and Hound:** a companion that acts on its owner's turn, takes orders, can be hurt and can be brought back;
-- **Hand of Dread:** a class with no spell slots that casts Warlock spells with Constitution, and a limb that changes for a minute.
+- **Hand of Dread:** a class with no spell slots that casts Warlock spells with Constitution, and a limb that changes for 3 rounds.
 - The full plan: [2027-01-06-hound-and-dread-hand.md](plans/2027-01-06-hound-and-dread-hand.md). It also makes Hex add its damage, for Warlocks too.
 
 ### Plan 12: Monsters that cast spells

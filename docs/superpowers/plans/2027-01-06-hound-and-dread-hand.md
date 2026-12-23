@@ -4,7 +4,7 @@
 
 **Goal:** the Pugilist's last two subclasses, playable from level 3 to 5:
 - **Dog and Hound:** a dog that fights beside its owner, takes orders, can be hurt and can be brought back;
-- **Hand of Dread:** a brawler with a little Warlock magic, and an arm that turns monstrous for a minute.
+- **Hand of Dread:** a brawler with a little Warlock magic, and an arm that turns monstrous for 3 rounds.
 
 It also fixes **Hex** for Warlocks. Today Hex spends a spell slot and concentration, then adds no damage. The Hand of Dread leans on Hex, so it's repaired first.
 
@@ -70,7 +70,7 @@ It also fixes **Hex** for Warlocks. Today Hex spends a spell slot and concentrat
   - **Shared Moxie:** Brace Up gives it the same temporary HP. In One-Two Punch it can make one or both attacks. In Stick and Move it gets an action of its own.
 - **Hand of Dread:**
   - **Black Magic:** two Warlock cantrips and one level 1 Warlock spell, cast with Constitution. The level 1 spell can be cast once per Long Rest without a slot. One of the three can be swapped at each later level, for one of the same spell level.
-  - **Dread Hand,** once per Short or Long Rest: starts with an attack of the Attack action and lasts 10 rounds.
+  - **Dread Hand,** once per Short or Long Rest: starts with an attack of the Attack action and lasts 3 rounds. (The plan first said 10. Measured, that dealt too much damage, so it was cut after the build.)
     - A melee hit on the Pugilist can be answered with an Unarmed Strike, as a Reaction.
     - An Unarmed Strike that hits rolls its damage dice twice and keeps the better.
     - The first Unarmed Strike to miss each turn is rolled again, and the new roll stands.

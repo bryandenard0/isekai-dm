@@ -118,9 +118,6 @@ def measured(cls: str, level: int, style: str | None = None) -> tuple[float, flo
 # comes with treasure), the Practitioner's level 5 damage is a little under 70% of the Fighter's. The mark is strict,
 # so the test says so when a change brings it into range.
 LOW = pytest.mark.xfail(strict=True, reason="Iaijutsu Practitioner 5 deals a little less than the range allows")
-# Also reported rather than tuned: the Dread Hand's reroll, better damage and punch back last a whole fight, so the Hand
-# of Dread deals a little more than the range allows at level 3, and clearly more at level 5.
-HIGH = pytest.mark.xfail(strict=True, reason="Hand of Dread deals more than the range allows")
 MEASURES = ("damage a round", "rounds standing")
 
 
@@ -131,9 +128,7 @@ def test_the_new_classes_are_in_the_front_lines_range(cls, level, what):
     _in_range(measured(cls, level), level, what, cls)
 
 
-@pytest.mark.parametrize(("style", "level", "what"), [
-    pytest.param(s, n, w, marks=HIGH if (s, w) == (STYLES[1], MEASURES[0]) else ())
-    for s in STYLES for n in (3, 5) for w in MEASURES])
+@pytest.mark.parametrize(("style", "level", "what"), [(s, n, w) for s in STYLES for n in (3, 5) for w in MEASURES])
 def test_the_new_styles_are_in_the_front_lines_range(style, level, what):
     _in_range(measured("Pugilist", level, style), level, what, style)
 

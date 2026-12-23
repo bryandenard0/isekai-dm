@@ -88,7 +88,7 @@ Two homebrew classes sit beside the twelve in the free rules, from the White Voi
 - **They fire by themselves:** Cross Counter, Bloodied But Unbowed and Swagger Streak. **`/ability name:Cross Counter option:off`** switches one off.
 
 - **The hound:** **`/hound`** shows how your dog is doing, **`/hound name:<name>`** renames it, and **`/hound action:revive`** brings it back after a fight for 2 Moxie Points. In a fight it follows you and Dodges until you give an order: **`/ability name:Hound`** (a Bonus Action: bite, grapple, push, dash, disengage or help), **`/ability name:Hound's Bite`** in place of an attack, or bites as part of One-Two Punch. "Attack the goblin with Biscuit" works too.
-- **The Dread Hand:** add **`/ability name:Dread Hand`** to an attack, once per rest. For a minute your punches keep the better of two damage rolls, the first miss each turn is rolled again, and you punch back when a melee attack hits you.
+- **The Dread Hand:** add **`/ability name:Dread Hand`** to an attack, once per rest. For 3 rounds your punches keep the better of two damage rolls, the first miss each turn is rolled again, and you punch back when a melee attack hits you.
 - **Hex** now adds its damage, for Warlocks too, and moves to a new target when the first one falls.
 
 `isekai-dm bot --dry-run hound` shows a hound's fight, its fall and its return, then the Dread Hand, offline.
