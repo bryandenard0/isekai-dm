@@ -142,7 +142,7 @@ def test_a_burst_gets_one_dm_turn_and_everything_is_logged(core):
                                               text_result("The door groans open.", Usage(10, 5))])
     _party(core)
     core.command("g", "u2", "here")
-    [r] = core.command("g", "u1", "session_start")
+    r, _senpai = core.command("g", "u1", "session_start")
     assert "Session started for Lanterns with Kaito, Mira" in r.text and not r.ephemeral
     assert "the DM opens the scene there" in r.text
     [r] = core.tick(["g"])                                         # the opening scene

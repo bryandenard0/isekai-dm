@@ -130,6 +130,9 @@ def roster_lines(store, server: str, party: dict) -> list[str]:
         mark = "👑" if p == party["leader"] else "·"
         who = f"{ch.name} · Lv {ch.level} {srd.cls(ch.class_index)['name']}" if ch else p
         lines.append(f"{mark} {who}")
+    if party.get("senpai"):
+        from isekai_dm.bot.senpai import title
+        lines.append(f"🌸 {title(party['senpai']['name'])}, your Senpai")
     if party["invites"]:
         n = len(party["invites"])
         lines.append(f"✉️ {n} invite{'s' if n != 1 else ''} pending")

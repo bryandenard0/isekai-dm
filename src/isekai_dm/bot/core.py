@@ -118,6 +118,8 @@ from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.rests import rest_between_sessions
+from isekai_dm.bot.senpai import Senpai, load_cast, look_after, senpai_text
+from isekai_dm.bot.senpai import swap as swap_senpai
 from isekai_dm.bot.sessions import (
     active_session,
     check_pauses,
@@ -291,10 +293,11 @@ def do_step(action: str, target: str | None) -> dict:
 class BotCore:
     def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
                  rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None,
-                 command_grace: float = 0.0) -> None:
+                 command_grace: float = 0.0, senpai: tuple[Senpai, ...] | None = None) -> None:
         self.command_grace = command_grace               # seconds a round waits for more steps after a command
         self.store, self.srd, self.settings, self.clock = store, srd, settings, clock
         self.rng = rng or random.Random()
+        self.senpai = load_cast(settings.senpai_file, srd) if senpai is None else senpai     # (): no one has any
         self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
         self._openings: list[Turn] = []                  # sessions started since the last tick
@@ -699,6 +702,7 @@ class BotCore:
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
         rested = rest_between_sessions(self.store, server, party["name"], self.rng)
         owed = pay_owed(self.srd, self.store, server, party["members"], self.rng) if fight is None else []
+        owed = look_after(self.store, server, party["name"], self.senpai) + owed
         if owed and party.get("thread"):
             self.store.append_log(server, party["name"], self.clock(), "note", "bot", " ".join(owed))
         return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
@@ -1824,6 +1828,16 @@ class BotCore:
         if t is None:
             raise BotError("Your party has no tournament yet: it opens at level 3.")
         return _replies(bracket_text(t), ephemeral=True)
+
+    def _cmd_senpai(self, server, player, swap: bool = False):
+        """Who looks after the party, or (its leader, once) someone else."""
+        if not swap:
+            return _replies(senpai_text(self.store, server, player, self.senpai), ephemeral=True)
+        new = swap_senpai(self.store, server, player, self.senpai)
+        party = party_of(self.store, server, player)
+        line = f"🌸 {new.title} looks after {party['name']} from now on. {new.personality}"
+        self.store.append_log(server, party["name"], self.clock(), "note", "bot", line)
+        return _replies(line)
 
     def _cmd_board(self, server, player, view: str | None = None):
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""
