@@ -7,6 +7,7 @@ import heapq
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import lru_cache
 
 TERRAIN = ("wall", "rubble", "water", "darkness", "fog")
 DIFFICULT = ("rubble", "water")
@@ -162,9 +163,17 @@ def shortest_path(board: Board, start: Square, goal: Square, *,
                   climb: bool = False) -> tuple[int, tuple[Square, ...]] | None:
     """(cost in feet, path without `start` and ending at `goal`), or None. `blocked`: squares that can't be
     entered (enemies)."""
+    return cheapest_path(board, start, [goal], blocked=blocked, extra=extra, climb=climb)
+
+
+def cheapest_path(board: Board, start: Square, goals: list[Square], *, blocked: frozenset[Square], extra: int = 0,
+                  climb: bool = False) -> tuple[int, tuple[Square, ...]] | None:
+    """shortest_path to whichever goal costs least (the first of them on a tie), from one search."""
     best = _search(board, start, blocked, extra, climb)
-    if goal not in best:
+    goals = [g for g in goals if g in best]
+    if not goals:
         return None
+    goal = min(goals, key=lambda g: best[g][0])
     path = []
     sq: Square | None = goal
     while sq is not None and sq != start:
@@ -234,6 +243,12 @@ def segment_blocked(a: Point, b: Point, sq: Square) -> bool:
     return sq.col < x < sq.col + 1 and sq.row < y < sq.row + 1
 
 
+@lru_cache(maxsize=65536)
+def _crosses(from_sq: Square, i: int, to_sq: Square, j: int, sq: Square) -> bool:
+    """segment_blocked for a line from one square's corner to another's: the same lines come up all fight long."""
+    return segment_blocked(_corners(from_sq)[i], _corners(to_sq)[j], sq)
+
+
 def _edge_neighbor(a: Point, b: Point, sq: Square) -> Square | None:
     """When a→b runs along one of sq's edges, the square on the other side of that edge."""
     span = _clip(a, b, sq)
@@ -286,17 +301,19 @@ def cover(board: Board, from_sq: Square, to_sq: Square, *, creatures: frozenset[
     wall_squares = [s for s in between if board.terrain_at(s) == "wall"]
     adjacent = board.distance(from_sq, to_sq) <= FEET
     body_squares = [] if adjacent else [s for s in between if s in creatures and s not in wall_squares]
+    if not wall_squares and not body_squares:
+        return NO_COVER
     best: tuple[int, Cover] | None = None
-    for corner in _corners(from_sq):
+    for i, corner in enumerate(_corners(from_sq)):
         hit_walls: set[Square] = set()
         hit_bodies: set[Square] = set()
         blocked = 0
         body_line = False
-        for end in _corners(to_sq):
+        for j, end in enumerate(_corners(to_sq)):
             walled = [s for s in wall_squares if _wall_blocks(board, corner, end, s)]
             hit_walls.update(walled)
             blocked += bool(walled)
-            bodies = [s for s in body_squares if segment_blocked(corner, end, s)]
+            bodies = [s for s in body_squares if _crosses(from_sq, i, to_sq, j, s)]
             hit_bodies.update(bodies)
             body_line = body_line or bool(bodies)
         level = _level(blocked)
@@ -315,6 +332,11 @@ def has_line_of_sight(board: Board, from_sq: Square, to_sq: Square) -> bool:
 
 def segment_squares(a: Square, b: Square) -> list[Square]:
     """The squares the line between the two squares' centers passes through, in order, ends excluded."""
+    return list(_segment_squares(a, b))
+
+
+@lru_cache(maxsize=20736)              # every pair on the largest board: the same lines are asked for all fight long
+def _segment_squares(a: Square, b: Square) -> tuple[Square, ...]:
     half = Fraction(1, 2)
     pa, pb = (a.col + half, a.row + half), (b.col + half, b.row + half)
     hits = []
@@ -322,4 +344,4 @@ def segment_squares(a: Square, b: Square) -> list[Square]:
         span = _clip(pa, pb, sq)
         if span is not None and segment_blocked(pa, pb, sq):
             hits.append((span[0], sq))
-    return [sq for _, sq in sorted(hits)]
+    return tuple(sq for _, sq in sorted(hits))

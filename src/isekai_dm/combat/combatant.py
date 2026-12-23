@@ -49,17 +49,24 @@ class Combatant:
     grappling: str | None = None    # the id of the creature this one is holding
     sheathed: bool = False          # an Iai Blade in its scabbard, with a hand free to draw it
     last_d20: int | None = None     # the last number they rolled on a d20 test (Traded Fate)
+    made_save: bool = False             # rolled a saving throw in this fight
     fight: object = field(default=None, repr=False, compare=False)   # the Encounter they are in, for Gifts that answer
     focused_blow: bool = False      # Concentrated Blow: the next draw has Advantage and double damage
     owner: str | None = None        # whose hound this is: it acts on that creature's turn (combat/hound.py)
     attacks: tuple[dict, ...] = ()  # attacks that replace the stat block's, for a companion whose numbers are its owner's
     check_bonuses: dict[str, int] | None = None   # a companion's ability check bonuses
     grip_dc: int | None = None      # the DC its grip and its bite set
+    spell_uses: dict[str, int] | None = None   # a monster's spells left today (combat/casting.py); None: all of them
     left: bool = False              # gone from the fight, but not dead: its owner died
 
     @property
     def conscious(self) -> bool:
         return not self.dead and self.hp > 0 and "unconscious" not in self.conditions
+
+    @property
+    def in_fight(self) -> bool:
+        """Awake, or only put to sleep by a spell."""
+        return not self.down and ("unconscious" not in self.conditions or "asleep" in self.effects)
 
     @property
     def down(self) -> bool:
@@ -146,6 +153,12 @@ class SaveResult:
     auto_fail: bool
     reasons: tuple[str, ...]
     rescue: int = 0  # Bardic Inspiration added after a failure
+    blessed: int = 0  # Bless added to the roll
+
+    @property
+    def shown(self) -> str:
+        """The total, with Bless named: "14 (Bless +3)"."""
+        return f"{self.total} (Bless +{self.blessed})" if self.blessed else str(self.total)
 
 
 def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False,
@@ -154,7 +167,8 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
                    bonus_from: tuple[str, ...] = (), damage_type: str | None = None) -> SaveResult:
     """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty.
     `bonus`: a flat addition such as cover against an area (`bonus_from` names it for the reasons)."""
-    from isekai_dm.combat.conditions import d20_penalty, save_context  # conditions imports this module
+    from isekai_dm.combat.blessings import bless_roll
+    from isekai_dm.combat.conditions import d20_penalty, save_context  # both import this module
 
     ability = normalize_ability(ability)
     if damage_type and damage_type in c.weak_save_types:
@@ -169,13 +183,15 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
         grace = roll(DiceExpr(1, 4), rng).total
         total += grace
         bonus_from, bonus = (*bonus_from, "Street Blessing"), bonus + grace
+    blessed = bless_roll(c, rng)
+    total += blessed
     reasons = (*ctx.reasons, f"+{bonus} from {' and '.join(bonus_from)}") if bonus and bonus_from else ctx.reasons
     rescue = 0
     if total < dc and rescue_die:  # Bardic Inspiration after a failed save
         from isekai_dm.rules.resolve import rescue_roll
         rescue = rescue_roll(rescue_die, rng)
         total += rescue
-    c.last_d20 = d20.natural
+    c.last_d20, c.made_save = d20.natural, True
     if total < dc and c.fight is not None:
         total += c.fight._lend(c, ability, dc, total)
-    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue)
+    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue, blessed)

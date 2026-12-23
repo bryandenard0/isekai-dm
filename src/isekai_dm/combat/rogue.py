@@ -59,7 +59,7 @@ class RogueFeatures:
         ch = attacker.character
         dc = 8 + modifier(ch.ability_scores["dex"]) + proficiency_bonus(ch.level)
         save = combatant_save(target, "dex", dc, self.rng, dodging=self.turns[target.id].dodging)
-        shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+        shown = "automatically fails" if save.auto_fail else f"saves {save.shown} vs DC {dc}"
         if save.success:
             return f"Trip: {target.name} {shown} and stays up."
         fell, why = add_condition(target, "prone")

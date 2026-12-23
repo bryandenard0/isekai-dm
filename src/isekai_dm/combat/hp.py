@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.blessings import bless_roll
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import add_condition, remove_condition
 from isekai_dm.gifts.library import holds
@@ -183,6 +184,7 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
         raise ValueError(f"{c.name} doesn't need to make a death saving throw.")
     roll = rng.randint(1, 20)
     grace = rng.randint(1, 4) if "street-grace" in c.effects else 0       # Street Blessing helps every save
+    grace += bless_roll(c, rng)
     c.last_d20 = roll
     if holds(c.character, "possums-mercy"):
         grace += growth_steps(c.character.level)

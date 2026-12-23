@@ -6,13 +6,17 @@ from dataclasses import replace
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
-from isekai_dm.combat.board import Square, shortest_path, step_cost
+from isekai_dm.combat.board import BoardError, Square, cheapest_path, shortest_path, step_cost
+from isekai_dm.combat.casting_tactics import action_plans, choose_bonus_spell, fallback_plans
 from isekai_dm.combat.combatant import stat_block
 from isekai_dm.combat.grapple import one_handed
+from isekai_dm.combat.holding import ASLEEP, DROWSY, GROVELING
 from isekai_dm.combat.movement import RANGE_RE, reach_of
 from isekai_dm.combat.reactions import attack_with_reactions
 from isekai_dm.combat.sight import can_see
 from isekai_dm.present.combat_explain import explain_attack_line, explain_damage
+from isekai_dm.present.spell_explain import explain_spell
+from isekai_dm.rules.spellcasting import SpellError
 from isekai_dm.srd import Srd
 
 AFTER_A_FALL = tuple(f"🌀 {name}:" for name in ("Returning Tide", "Not Yet", "Last Word", "Bitter Aftertaste"))
@@ -58,13 +62,8 @@ def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
     """Walk as far as this turn's movement allows toward the cheapest of `goal_squares`."""
     board = enc.board
     blocked = enc._enemy_squares(me)
-    best = None
-    for goal in goal_squares:
-        if board.terrain_at(goal) == "wall" or (board.occupant(goal) not in (None, me.id)):
-            continue
-        found = shortest_path(board, board.positions[me.id], goal, blocked=blocked, extra=enc._drag_cost(me))
-        if found and (best is None or found[0] < best[0]):
-            best = found
+    open_to = [g for g in goal_squares if board.terrain_at(g) != "wall" and board.occupant(g) in (None, me.id)]
+    best = cheapest_path(board, board.positions[me.id], open_to, blocked=blocked, extra=enc._drag_cost(me))
     if best is None:
         return []
     budget, stop = enc.turns[me.id].movement, None
@@ -77,13 +76,9 @@ def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
     if stop is None:
         return []
     try:
-        result = enc.move(srd, str(stop), confirm=True)
+        return _walk(enc, srd, str(stop))
     except ActionError:
         return []
-    lines = list(result.notes)
-    for a in result.attacks:
-        lines += attack_text(enc, a)
-    return lines + auto_opportunities(enc, srd)
 
 
 def beast_attacks(srd: Srd, beast: str) -> list[str]:
@@ -119,8 +114,10 @@ def _in_reach(enc, me, target, reach: int) -> bool:
 def enemy_turn(enc, srd: Srd) -> list[str]:
     """The current (enemy) combatant's turn: target, move, attack. Returns the engine's lines."""
     me = enc.actor
-    if not me.conscious:
+    if not me.in_fight or GROVELING in me.effects:
         return []
+    if me.effects & {ASLEEP, DROWSY}:
+        return [f"💤 {me.name} {'sleeps' if ASLEEP in me.effects else 'sways, half asleep'}."]
     try:
         require_can_act(me)
     except ActionError as e:             # turned, asleep or held: the turn is lost
@@ -132,11 +129,59 @@ def enemy_turn(enc, srd: Srd) -> list[str]:
 
 
 def _act(enc, srd: Srd, me) -> list[str]:
-    board = enc.board
+    """The turn of a creature that can act: a Bonus Action spell, the action, and another Bonus Action spell."""
     source = enc.fear_source(me)
     if source is not None:
         return _flee(enc, srd, me, source)
-    standing = [c for c in enc.combatants.values() if c.side != me.side and c.conscious and c.id in board.positions]
+    lines = _cast(enc, srd, me, [choose_bonus_spell(enc, srd, me)])
+    if _still_up(enc, me):
+        lines += _main(enc, srd, me)
+    if _still_up(enc, me):
+        lines += _cast(enc, srd, me, [choose_bonus_spell(enc, srd, me, after=True)])
+    return lines
+
+
+def _still_up(enc, me) -> bool:
+    return me.conscious and enc.is_over() is None
+
+
+def _cast(enc, srd: Srd, me, plans) -> list[str]:
+    """Cast the first of these the engine allows. Returns its lines, or [] when none went off."""
+    lines: list[str] = []
+    for plan in plans:
+        if plan is None:
+            continue
+        try:
+            if plan.move is not None and plan.move != str(enc.board.positions[me.id]):
+                lines += _walk(enc, srd, plan.move)
+                if not _still_up(enc, me):
+                    return lines
+            result = enc.monster_cast(srd, plan.spell, targets=list(plan.targets), at=plan.at, aim=plan.aim)
+        except (ActionError, SpellError, BoardError):
+            continue
+        return lines + explain_spell(result, {cid: c.name for cid, c in enc.combatants.items()}).split("\n")
+    return lines
+
+
+def _walk(enc, srd: Srd, square: str) -> list[str]:
+    result = enc.move(srd, square, confirm=True)
+    lines = list(result.notes)
+    for a in result.attacks:
+        lines += attack_text(enc, a)
+    return lines + auto_opportunities(enc, srd)
+
+
+def _main(enc, srd: Srd, me) -> list[str]:
+    """The action, with this turn's movement: a spell worth more than a blow, an attack, or what's left."""
+    lines = _cast(enc, srd, me, action_plans(enc, srd, me))
+    if not _still_up(enc, me) or not enc.turns[me.id].action:
+        return lines
+    return lines + _fight(enc, srd, me)
+
+
+def _fight(enc, srd: Srd, me) -> list[str]:
+    board = enc.board
+    standing = [c for c in enc.combatants.values() if c.side != me.side and c.in_fight and c.id in board.positions]
     foes = [c for c in standing if can_see(enc, srd, me.id, c.id)]
     only = enc.drawn_to(me.id)
     if only is not None:                                      # All Eyes: no one else will do
@@ -148,10 +193,13 @@ def _act(enc, srd: Srd, me) -> list[str]:
     if not foes:
         known = list(enc.known.get(me.side, {}).values())
         lines = _approach(enc, srd, me, [sq for s in known for sq in _squares_near(board, s, 5)])
+        if _still_up(enc, me):
+            lines += _cast(enc, srd, me, fallback_plans(enc, srd, me))
         if not lines:
             enc.dodge()
             lines = [f"🛡️ {me.name} can't find anyone and takes the Dodge action."]
         return lines
+    foes = [c for c in foes if c.conscious] or foes      # a sleeper only when no one else is up
     held = bool(enc.grapplers_of(me.id))      # Disadvantage against anyone but whoever holds it
     target = min(foes, key=lambda c: (held and c.grappling != me.id, board.distance_between(me.id, c.id), c.hp, c.name))
     melee, ranged = _actions(srd, me)
@@ -168,11 +216,15 @@ def _act(enc, srd: Srd, me) -> list[str]:
     lines += _approach(enc, srd, me, near)
     if not me.conscious:
         return lines
-    target_alive = target.conscious and target.id in board.positions
+    target_alive = target.in_fight and target.id in board.positions
     if melee and target_alive and _in_reach(enc, me, target, reach):
         lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, melee[0]))
     elif ranged and target_alive and board.distance_between(me.id, target.id) <= ranged[0][2]:
         lines += attack_text(enc, attack_with_reactions(enc, srd, target.id, ranged[0][0]))
+    elif cast := _cast(enc, srd, me, fallback_plans(enc, srd, me)):
+        lines += cast
+    elif not lines and enc._vines_on(me) is not None:
+        return enc.escape_grapple(srd)[1]
     elif not lines:
         enc.dodge()
         lines.append(f"🛡️ {me.name} takes the Dodge action.")

@@ -349,7 +349,7 @@ class PugilistFeatures:
         dc = 8 + con + proficiency_bonus(c.character.level)
         save = combatant_save(t, "wis", dc, self.rng, rescue_die=self._held_die(t.id))
         lines = [self._rescue_note(t, save.rescue)] if save.rescue else []
-        shown = "automatically fails" if save.auto_fail else f"Wisdom save {save.total} vs DC {dc}"
+        shown = "automatically fails" if save.auto_fail else f"Wisdom save {save.shown} vs DC {dc}"
         if save.success:
             return "\n".join([f"🤬 {c.name} insults {t.name}: {shown}. It shrugs it off.", *lines])
         report = apply_hit(t, [(max(0, self._roll_fist(srd, c) + con), "psychic")], nonlethal=self.nonlethal)

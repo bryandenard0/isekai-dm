@@ -224,7 +224,7 @@ def test_spirit_guardians_ends_with_concentration(cleric3):
 def test_counterspell_and_revivify_are_refused_unspent(cleric3, wizard3, fighter3):
     enc, me, _ = battle(at5(wizard3))
     before = slots(me)
-    with pytest.raises(SpellError, match="no foe casts spells yet"):
+    with pytest.raises(SpellError, match="works by itself"):
         enc.cast(SRD, "counterspell", targets=["goblin-1"])
     assert slots(me) == before and enc.turns[me.id].reaction
     enc, me, _ = battle(at5(cleric3), lay(party=("B4", "B5")), allies=(fighter3,))

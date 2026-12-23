@@ -286,7 +286,7 @@ class ClassFeatures(MovementFeatures, GeometryFeatures, GrappleFeatures, Iaijuts
         elif mastery == "topple" and result.hit and not target.dead:
             dc = 8 + result.ability_mod + proficiency_bonus(ch.level)
             save = combatant_save(target, "con", dc, self.rng)
-            shown = "automatically fails" if save.auto_fail else f"saves {save.total} vs DC {dc}"
+            shown = "automatically fails" if save.auto_fail else f"saves {save.shown} vs DC {dc}"
             if save.success:
                 notes.append(f"Topple: {t} {shown} and stays up.")
             else:

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import re
 
-from isekai_dm.combat.spells import POTENT_NOTE, SpellResult, TargetOutcome
+from isekai_dm.combat.casting import MONSTER_SPELLS
+from isekai_dm.combat.spells import DOES_NOT_SLEEP, POTENT_NOTE, SpellResult, TargetOutcome
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.spellcasting import max_slots, slots_left
@@ -58,13 +59,15 @@ def _failure_effects(o: TargetOutcome) -> str:
 
 def _save_line(o: TargetOutcome, name: str, half: bool) -> str:
     s = o.save
+    if s.roll is None and any(n.endswith(DOES_NOT_SLEEP) for n in s.reasons):
+        return f"→ {name} {DOES_NOT_SLEEP}"
     if s.roll is None and s.success:  # Careful Spell
         return f"→ {name} succeeds automatically (Careful Spell)."
     if s.auto_fail:
         match = re.search(r"while (\w+)", s.reasons[0]) if s.reasons else None
         why = f" ({match.group(1)})" if match else ""
         return f"→ {name} automatically fails{why}. {_failure_effects(o)}{_fate(o, name)}"
-    head = f"→ {name}: {ABILITY_NAMES[s.ability]} save {s.total} vs DC {s.dc}."
+    head = f"→ {name}: {ABILITY_NAMES[s.ability]} save {s.shown} vs DC {s.dc}."
     if s.success:
         if o.damage is not None and half:
             kind = f" {o.damage.damage_type}" if o.damage.damage_type else ""
@@ -84,9 +87,10 @@ def _is_area_note(note: str) -> bool:
 def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     caster = names.get(r.caster_id, r.caster_id)
     cost = "cantrip" if r.slot_level == 0 else "no slot" if r.free else f"level {r.slot_level} slot"
-    lines = [f"✨ {caster} calls on {r.spell.name} again (no new slot)." if r.again
-             else f"✨ {caster} casts {r.spell.name} ({cost})."]
-    area = [n for n in r.notes if _is_area_note(n)]  # where an area landed reads before who saved
+    lines = [f"✨ {caster} calls on {r.spell.name} again{'' if r.innate else ' (no new slot)'}." if r.again
+             else f"✨ {caster} casts {r.spell.name}{'' if r.innate else f' ({cost})'}."]
+    # where an area landed, and who tried to stop the spell, read before who saved
+    area = [n for n in r.notes if _is_area_note(n) or " answers with Counterspell " in n]
     lines += area
     for o in r.outcomes:
         name = names.get(o.target_id, o.target_id)
@@ -118,7 +122,9 @@ def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
         if note in area:
             continue
         if note == p.rules_text:
-            if show_text:
+            if r.innate:           # a foe's spell: one plain sentence, once per casting
+                lines += [] if r.again else [f"📜 {MONSTER_SPELLS[p.index]}"]
+            elif show_text:
                 lines.append(f"📜 {note}")
         else:
             lines.append(note)

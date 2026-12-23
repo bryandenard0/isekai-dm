@@ -130,7 +130,7 @@ class TrickFeatures(passive.PassiveTricks, actions.ActionTricks, strikes.StrikeT
         self._roughen()
 
     def _roughen(self: Encounter) -> None:
-        self.board.rough = frozenset(sq for z in self.zones if z.spell == STONES for sq in z.squares)
+        self.board.rough = frozenset(sq for z in self.zones if z.kind in ("stones", "vines") for sq in z.squares)
 
     # --- turns ---------------------------------------------------------------------------------------------
     def _remember_turn(self: Encounter, c: Combatant) -> None:

@@ -151,7 +151,7 @@ class GrappleFeatures:
         aim = {"grapple": f"tries to grapple {t.name}", "push": f"tries to shove {t.name} back",
                "prone": f"tries to knock {t.name} down"}[what]
         rolled = ("it automatically fails the save" if save.auto_fail
-                  else f"{ABILITY_NAMES[ability]} save {save.total} vs DC {dc}")
+                  else f"{ABILITY_NAMES[ability]} save {save.shown} vs DC {dc}")
         head = f"🤼 {c.name} {aim}: {rolled}."
         if save.success:
             return [f"{head} {t.name} holds firm.", *notes]
@@ -199,6 +199,9 @@ class GrappleFeatures:
         """An action: Athletics or Acrobatics against the grappler's DC. Returns (check, lines)."""
         c = self.actor
         holders = self.grapplers_of(c.id)
+        vines = self._vines_on(c)
+        if not holders and vines is not None:
+            return self._tear_free(srd, c, vines)
         if not holders:
             raise ActionError(f"{c.name} isn't Grappled by anyone.")
         self.use("action")

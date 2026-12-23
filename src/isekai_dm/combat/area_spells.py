@@ -17,6 +17,7 @@ ZONE_SPELLS = {
     "fog-cloud": ("fog", "🌫️", "", "The fog clears.", "fog"),
     "darkness": ("magical-darkness", "🌑", " Darkvision can't see through it.", "The darkness lifts.",
                  "magical-darkness"),
+    "entangle": ("vines", "🌿", " It costs double to cross.", "The vines wither.", ""),
 }
 
 
@@ -95,7 +96,7 @@ class AreaSpellFeatures:
         for cid in self.turn_order():
             c = self.combatants[cid]
             at = board.positions.get(cid)
-            if c.dead or at is None or at not in squares:
+            if c.dead or at is None or at not in squares or (p.index == "entangle" and cid == caster.id):
                 continue
             if at != origin:
                 walls = cover(board, origin, at)
@@ -140,7 +141,8 @@ class AreaSpellFeatures:
         notes = [f"{emoji} {caster.name}'s {p.name} fills {describe_area(shape, size, origin=origin)}.{tail}"]
         if kind == "magical-darkness":
             notes += self._dispel_lights(squares, caster, p.name)
-        notes += [x for x in (self.teach(tip_key),) if x]
+        notes += [x for x in (self.teach(tip_key) if tip_key else "",) if x]
+        self._roughen()
         return notes + self._reveal_hidden(srd)
 
     def _close_zones(self, caster_id: str, spell: str) -> list[str]:
@@ -149,13 +151,14 @@ class AreaSpellFeatures:
         if not gone:
             return []
         self.zones = [z for z in self.zones if z not in gone]
+        self._roughen()
         from isekai_dm.srd import load_srd
 
         return [ZONE_SPELLS[spell][3], *self._reveal_hidden(load_srd())]
 
     def _area_targets(self, caster, p: SpellProfile, area: AreaCast, named: list[str]) -> list[str]:
         """The creatures the spell affects: everyone caught, or for 'of your choice' spells the named ones."""
-        if not named and p.of_choice and p.max_targets:  # Slow: up to six, and the caster would pick foes
+        if not named and p.of_choice:                    # the caster would pick foes (Slow: up to six)
             foes = [t for t in area.caught if self.combatants[t].side != caster.side]
             return sorted(foes, key=lambda t: self.board.distance(area.origin, self.board.positions[t]))[:p.max_targets]
         if not named:

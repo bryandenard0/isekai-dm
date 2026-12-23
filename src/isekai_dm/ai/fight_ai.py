@@ -10,7 +10,11 @@ FIGHT_TOOL = {
         "1-12), walls and other terrain, one starting square per character who is here, the light and who is "
         "surprised. The rules engine checks it (a bad layout comes back as an error to fix), rolls initiative and "
         "from then on runs every move, attack and enemy turn. After it starts, describe the moment the fight breaks "
-        "out in a sentence or two and stop. Keep fights fair: level-1 characters face weak monsters (CR 1/4 at most)."),
+        "out in a sentence or two and stop. Keep fights fair: level-1 characters face weak monsters (CR 1/4 at most). "
+        "Some monsters cast spells: a Priest Acolyte or a Sprite fits any level, a Dust Mephit level 2 and up, a Dryad, "
+        "an Imp or a Quasit level 4 and up, a Cultist Fanatic, a Druid or a Priest level 5. Use at most "
+        "one Priest Acolyte, Dryad, Imp, Cultist Fanatic, Druid or Priest in a fight, with guards that don't cast; Sprites, "
+        "Dust Mephits and Quasits may come in groups. The engine casts for them."),
     "strict": True,
     "input_schema": {
         "type": "object",
@@ -131,11 +135,12 @@ Only what the player said they do this turn; never add steps they didn't ask for
 Kinds: move (square: where to), attack (target: a name from the board's list; weapon: one of the character's, or
 null for the first), cast (spell: one the character has; target and/or square; aim: a direction for a cone or line,
 else null; amount: a spell slot's level if they name one, else null), dash, disengage, dodge, hide, search (target: who to look for), help (target: an enemy, so an ally
-attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Medicine check),
+attacks it with Advantage; or a dying ally at 0 HP, to stabilize them with a Medicine check; or an ally a spell has put to sleep or dazed, to wake them),
 grapple (target: who to grab and hold), shove (target; option: push, or prone to knock them down), escape (break
-out of a grapple), release (let go of someone held),
+out of a grapple, or out of vines that hold them), release (let go of someone held),
 ability (ability: a name from the character's abilities below, never any other; target: who it is for, if it needs
 someone; option: one of its options, or null; amount: points or a slot level if they name one, else null).
+A Spiritual Weapon, Call Lightning or Vampiric Touch that is already up strikes again with another cast step of that spell.
 An ability marked "with an attack" or "with a spell" goes right before that step; one used "after a hit" goes right
 after the attack. One attack is enough even for someone who can attack twice: the engine makes the second attack.
 Write two only when the player names two targets.

@@ -19,6 +19,8 @@ from isekai_dm.bot.tournament import (
     make_divisions,
     match_over,
     match_spec,
+    round_name,
+    rounds,
     save_tournament,
     vote_format,
 )
@@ -60,7 +62,7 @@ def at_round(rnd, fmt="team"):
     return t
 
 
-@pytest.mark.parametrize("rnd", range(3))
+@pytest.mark.parametrize("rnd", range(4))
 def test_the_engine_can_play_every_challenger(rnd):
     t = at_round(rnd)
     store = party()
@@ -71,13 +73,16 @@ def test_the_engine_can_play_every_challenger(rnd):
         enc.end_turn()
     lines = enemy_turn(enc, SRD)
     assert lines and fight.enc.nonlethal
+    assert foe.name == f"{ROSTER[rnd].monster} 1"
+    if rnd == 2:
+        assert "✨ Dryad 1 casts Entangle." in lines
     assert ROSTER[rnd].lesson.endswith(".")
 
 
-def test_brackets_have_8_seats_and_are_seeded():
+def test_brackets_have_16_seats_and_are_seeded():
     alone, team = tourney("alone"), tourney("team")
     assert [d.entry for d in alone.divisions] == ["Kaito", "Mira"] and len(team.divisions) == 1
-    assert all(len(d.seats) == 8 and len(set(d.seats)) == 8 for d in alone.divisions)
+    assert all(len(d.seats) == 16 and len(set(d.seats)) == 16 for d in alone.divisions)
     assert tourney().divisions[0].seats == tourney().divisions[0].seats
     assert team.divisions[0].seats[1] in ROSTER[0].names
     kaito, mira = alone.divisions
@@ -88,7 +93,7 @@ def test_a_team_match_scales_with_the_party_and_stays_in_budget():
     store = party()
     spec = match_spec(tourney("team"))
     assert spec["enemies"][0] == {"monster": "Guard", "count": 2, "squares": ["J4", "J5"]}
-    for rnd in range(3):
+    for rnd in range(4):
         t = at_round(rnd)
         start_fight(SRD, store, "g", "Lanterns", match_spec(t), random.Random(1), 1.0, kind="tournament")
         store.delete_fight("g", "Lanterns")
@@ -99,11 +104,11 @@ def test_a_team_match_scales_with_the_party_and_stays_in_budget():
 def test_wins_meet_the_roster_in_order():
     t = tourney("team")
     met = []
-    for _ in range(3):
+    for _ in range(4):
         d = t.divisions[0]
         met.append(d.seats[d.opponent(t.round)])
         match_over(t, True)
-    assert [ROSTER.index(next(c for c in ROSTER if m in c.names)) for m in met] == [0, 1, 2]
+    assert [ROSTER.index(next(c for c in ROSTER if m in c.names)) for m in met] == [0, 1, 2, 3]
     assert t.done and champions(t) == ["Lanterns"]
 
 
@@ -148,3 +153,65 @@ def test_bracket_text_and_storage():
     store = SqliteStore()
     save_tournament(store, "g", t)
     assert load_tournament(store, "g", "Lanterns") == t
+
+
+# --- sixteen seats and a caster (Plan 12, Task 7) ---------------------------------------------------------------------------
+def test_sixteen_seats():
+    t = tourney("team")
+    d = t.divisions[0]
+    assert rounds(d) == 4
+    assert [round_name(r, 4) for r in range(4)] == ["Round 1", "The quarterfinal", "The semifinal", "The final"]
+    met = []
+    for _ in range(4):
+        met.append(match_spec(t)["enemies"][0]["monster"])
+        match_over(t, True)
+    assert met == ["Guard", "Scout", "Dryad", "Spy"] and champions(t) == ["Lanterns"]
+    for n in range(1, 9):                                 # however many brackets draw from the same names
+        many = Tournament("Lanterns", "the Ember Cup", "Saltmere", fmt="alone", seed=n)
+        make_divisions(many, [(f"u{i}", f"Hero {i}") for i in range(n)])
+        assert all(len(set(x.seats)) == 16 and "" not in x.seats for x in many.divisions)
+
+
+def test_an_old_bracket_finishes():
+    """A tournament saved with 8 seats, one round in."""
+    seats = ["Kaito", "Hesk of the Iron Door", "Wren Farsight", "Tamsin Rook", "Sable Quill", "Odile Fenn",
+             "Pell Dunmore", "Ivo Hartgrave"]
+    doc = {"party": "Lanterns", "name": "the Ember Cup", "place": "Saltmere", "fmt": "alone", "votes": {},
+           "divisions": [{"entry": "Kaito", "players": ["u1"], "seats": seats, "winners": [[0, 2, 4, 7]], "out": False}],
+           "round": 1, "current": 0, "seed": 3, "done": False, "announced": True, "revealed": True}
+    t = Tournament.from_doc(doc)
+    spec = match_spec(t)
+    assert spec["enemies"][0]["monster"] == "Scout"
+    assert spec["reason"] == "The semifinal of the Ember Cup: Kaito against Wren Farsight."
+    match_over(t, True)
+    spec = match_spec(t)
+    assert spec["enemies"][0]["monster"] == "Spy" and spec["reason"].startswith("The final of") and not t.done
+    match_over(t, True)
+    assert t.done and champions(t) == ["Kaito"]
+    assert "quarterfinal" not in bracket_text(t) and "Champion: Kaito" in bracket_text(t)
+
+
+def test_the_bracket_fits_a_message():
+    from isekai_dm.bot.core import _replies
+    t = Tournament("Lanterns", "the Ember Cup", "Saltmere", fmt="alone", seed=2)
+    make_divisions(t, [(f"u{i}", f"Hero {i}") for i in range(8)])
+    whole = bracket_text(t)
+    parts = [r.text for r in _replies(whole)]
+    assert len(parts) > 1 and all(len(p) <= 2000 for p in parts)
+    assert "".join(whole.split()) == "".join("".join(parts).split())
+
+
+def test_the_saving_throw_tip_and_lesson():
+    from isekai_dm.bot.fights import Fight, resolve_round
+    from isekai_dm.combat.teaching import TIPS
+    t = at_round(2)
+    f = start_fight(SRD, party(), "g", "Lanterns", match_spec(t), random.Random(1), 1.0, kind="tournament")
+    foes = [c.id for c in f.enc.combatants.values() if c.side == "enemy"]
+    f.enc.order = [*foes, *f.fighters.values()]
+    f.enc._index, f.enc.current = 0, foes[0]
+    text = "\n".join(resolve_round(f, SRD).lines)
+    assert text.count("💡 " + TIPS["save"]) == 1 and f.saved
+    assert Fight.from_doc(f.to_doc()).saved == f.saved
+    old = f.to_doc()
+    del old["saved"]
+    assert Fight.from_doc(old).saved == set()

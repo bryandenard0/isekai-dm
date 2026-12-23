@@ -1135,7 +1135,7 @@ def test_a_won_match_posts_the_result_and_the_next_match_starts(core):
     lines, after, _ = _end_match(core)
     assert lines[0].startswith("🏆 Kaito beat ")
     assert "The crowd roars." in after
-    assert any(t.startswith("⚔️ A fight! The semifinal of the Ember Cup: Kaito against ") for t in after)
+    assert any(t.startswith("⚔️ A fight! The quarterfinal of the Ember Cup: Kaito against ") for t in after)
 
 
 def test_a_lost_match_knocks_out_and_makes_a_rival(core):
@@ -1157,8 +1157,8 @@ def test_a_lost_match_knocks_out_and_makes_a_rival(core):
 def test_a_champion_enters_the_hall_and_everyone_graduates(core):
     from isekai_dm.bot.profiles import load_profile
     _cup(core, solo=True)
-    _end_match(core)
-    _end_match(core)
+    for _ in range(3):
+        _end_match(core)
     lines, after, requests = _end_match(core, narration="The Ember Cup is Kaito's.")
     assert "🏆 Kaito won the Ember Cup at the arena at Saltmere. Their names go into the Hall of Champions." in lines
     assert "🎓 Kaito has finished the tutorial." in lines

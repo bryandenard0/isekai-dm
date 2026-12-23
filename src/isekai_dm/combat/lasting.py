@@ -5,9 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.blessings import BLESSED
 from isekai_dm.combat.board import cover
+from isekai_dm.combat.casting import casting_numbers, spell_save_edges
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import IMPLIES, add_condition, effective_speed, remove_condition
+from isekai_dm.combat.holding import ASLEEP, DROWSY, HYPNOTIZED, VINES
 from isekai_dm.combat.hp import apply_hit, heal, revivify
 from isekai_dm.combat.sight import can_see
 from isekai_dm.rules.dice import parse, roll
@@ -18,10 +21,11 @@ from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, spell_profil
 if TYPE_CHECKING:
     from isekai_dm.combat.encounter import Encounter
 
-STRIKES_AGAIN = ("call-lightning", "vampiric-touch")     # "until the spell ends, you can take a Magic action to..."
+STRIKES_AGAIN = ("call-lightning", "vampiric-touch", "spiritual-weapon")     # "until the spell ends, you can take a Magic action to..."
 SPIRITS, SPIRITS_FEET = "spirit-guardians", 15
-SLOW, HYPNOTIZED = "slow-spell", "hypnotized"            # effects a spell leaves that aren't conditions
-EFFECT_WORDS = {SLOW: "slowed", HYPNOTIZED: "dazed"}
+SLOW = "slow-spell"                                       # effects a spell leaves that aren't conditions
+EFFECT_WORDS = {SLOW: "slowed", HYPNOTIZED: "dazed", BLESSED: "blessed", DROWSY: "drowsy", ASLEEP: "asleep",
+                VINES: "caught in the vines"}
 
 
 class LastingSpellFeatures:
@@ -31,7 +35,7 @@ class LastingSpellFeatures:
     def _castable_now(self: Encounter, p: SpellProfile, targets: list[str]) -> None:
         """Refuse what can't work, before anything is spent."""
         if p.index == "counterspell":
-            raise SpellError("Counterspell answers a foe's spell, and no foe casts spells yet, so nothing was spent.")
+            raise SpellError("Counterspell works by itself, when a foe casts a level 2 or higher spell. Nothing was spent.")
         if p.index == "revivify":
             if len(targets) != 1:
                 raise SpellError("Revivify touches one creature; name exactly one.")
@@ -72,12 +76,17 @@ class LastingSpellFeatures:
         return held, notes
 
     def _lift(self: Encounter, t: Combatant, name: str) -> None:
-        """Take one condition or effect of a spell off its target."""
+        """Take one condition or effect of a spell off its target, unless another spell still holds it."""
+        if self._spell_holds(t.id, name) or (name == "invisible" and t.id in self.hide_totals):
+            return
         if name in EFFECT_WORDS:
             if name == SLOW and SLOW in t.effects:
                 t.ac += 2
                 t.save_bonuses["dex"] += 2
             t.effects.discard(name)
+        elif name == "unconscious":
+            if not t.down:              # felled in the meantime: that has nothing to do with the spell
+                remove_condition(t, name)
         elif name == "incapacitated":
             if not any(src in t.conditions for src, implied in IMPLIES.items() if name in implied):
                 remove_condition(t, name)
@@ -98,18 +107,6 @@ class LastingSpellFeatures:
         if conc.spell != "fear":
             return True
         return self.board is not None and not can_see(self, load_srd(), c.id, conc.caster_id)
-
-    def _shaken_awake(self: Encounter, c: Combatant) -> list[str]:
-        """Damage ends Hypnotic Pattern for whoever takes it."""
-        if HYPNOTIZED not in c.effects:
-            return []
-        for conc in self.concentration.values():
-            if conc.spell == "hypnotic-pattern":
-                for pair in [x for x in conc.effects if x[0] == c.id]:
-                    self._lift(c, pair[1])
-                    conc.effects.remove(pair)
-        c.effects.discard(HYPNOTIZED)
-        return [] if c.dead or c.hp == 0 else [f"{c.name} snaps out of the Hypnotic Pattern."]
 
     def fear_source(self: Encounter, c: Combatant) -> str | None:
         """Whose Fear spell this creature is running from."""
@@ -167,16 +164,20 @@ class LastingSpellFeatures:
         srd: Srd = load_srd()
         p = spell_profile(srd, SPIRITS)
         caster = self.combatants[caster_id]
-        dice = damage_dice(p, slot_level=conc.slot, character_level=caster.character.level)
+        dice = damage_dice(p, slot_level=conc.slot, character_level=casting_numbers(srd, caster, SPIRITS).level)
         save = combatant_save(foe, "wis", conc.dc, self.rng, dodging=self.turns[foe.id].dodging,
-                              rescue_die=self._held_die(foe.id), damage_type="radiant")
+                              rescue_die=self._held_die(foe.id), advantage_from=spell_save_edges(srd, foe, p)[0], damage_type="radiant")
         total = roll(parse(dice), self.rng).total
         report = apply_hit(foe, [(total // 2 if save.success else total, "radiant")], nonlethal=self.nonlethal)
-        shown = "automatic failure" if save.auto_fail else str(save.total)
+        shown = "automatic failure" if save.auto_fail else save.shown
         verb = "saves" if save.success else "fails"
         fate = f" {foe.name} is defeated." if report.died else ""
         notes = [(f"👻 Spirit Guardians: {foe.name} {verb} {shown} vs DC {conc.dc} and takes {report.taken} radiant "
                  f"damage.{fate}")]
+        if caster.character is None and foe.character is not None:
+            notes += [x for x in (self.teach("save"),) if x]
         if save.rescue:
             notes.append(self._rescue_note(foe, save.rescue))
+        if report.taken:
+            notes += self._shows_itself(caster_id)
         return notes + self.after_damage(foe.id, report)

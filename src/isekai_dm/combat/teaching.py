@@ -25,6 +25,8 @@ TIPS: dict[str, str] = {
     "magical-darkness": "Magical Darkness blocks darkvision too, and ordinary light like torches can't brighten it.",
     "fog": "Fog is heavily obscured: no one can see into it, darkvision or not, so creatures inside can hide.",
     "gift": "Gifts are this world's house rules, not standard D&D. Each has a drawback the engine applies for you.",
+    "save": "A saving throw: some attacks and spells don't roll to hit. You roll a d20 plus your bonus with the "
+            "ability it names, and resist if you reach the DC.",
     "range": "Class features reach only so far. Check the distance on the board before you spend your turn.",
 }
 

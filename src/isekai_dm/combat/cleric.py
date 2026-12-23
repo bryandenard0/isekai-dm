@@ -60,7 +60,7 @@ class ClericFeatures:
             amount //= 2
         report = apply_hit(target, [(amount, mode)], nonlethal=self.nonlethal)
         verb = "saves" if save.success else "fails"
-        shown = "automatic failure" if save.auto_fail else str(save.total)
+        shown = "automatic failure" if save.auto_fail else save.shown
         lines = [f"{head} {verb} {shown} vs DC {dc} and takes {report.taken} {mode} damage."]
         return "\n".join(lines + self.after_damage(target.id, report))
 
@@ -86,7 +86,7 @@ class ClericFeatures:
             sear = roll(DiceExpr(max(1, modifier(cleric.ability_scores["wis"])), 8), self.rng).total
         for t in targets:
             save = combatant_save(t, "wis", dc, self.rng, dodging=self.turns[t.id].dodging)
-            shown = "automatic failure" if save.auto_fail else str(save.total)
+            shown = "automatic failure" if save.auto_fail else save.shown
             if save.success:
                 notes.append(f"☀️ {t.name} saves {shown} vs DC {dc} and holds its ground.")
                 continue

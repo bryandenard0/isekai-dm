@@ -6,11 +6,12 @@ from collections import Counter
 from isekai_dm.combat.board import Square
 
 TERRAIN_CELLS = {"wall": "███", "rubble": " ▒ ", "water": " ≈ ", "darkness": " ▓ ", "fog": " ░ ", "stones": " ▒ ",
-                 "ice": " ◇ "}
+                 "ice": " ◇ ", "vines": " ♣ "}
 TERRAIN_KEY = {"wall": "███ wall", "rubble": "▒ rubble", "water": "≈ water", "darkness": "▓ darkness", "fog": "░ fog",
-               "stones": "▒ loose stones", "ice": "◇ ice"}
+               "stones": "▒ loose stones", "ice": "◇ ice", "vines": "♣ vines"}
 EMPTY, DEAD, HIDDEN, AREA = " · ", " ✝ ", " ? ", " * "
-ZONE_TERRAIN = {"fog": "fog", "magical-darkness": "darkness", "stones": "stones", "ice": "ice"}  # how a spell's zone draws
+ZONE_TERRAIN = {"fog": "fog", "magical-darkness": "darkness", "stones": "stones", "ice": "ice",
+                "vines": "vines"}  # how a spell's zone draws
 _LETTERS = "ABCDEFGHIJKL"
 
 
@@ -44,6 +45,16 @@ def _hidden_spots(enc, viewer: str | None) -> dict[str, Square | None]:
         side = enc.combatants[cid].side
         spots[cid] = known.get("enemy" if side == "party" else "party", {}).get(cid)
     return spots
+
+
+def state_words(c) -> str:
+    """' (asleep)', ' (Paralyzed)', ' (Restrained by vines)': what a spell or grip keeps a creature from doing."""
+    if "asleep" in c.effects:
+        return " (asleep)"
+    held = next((x for x in ("paralyzed", "stunned", "petrified", "incapacitated", "restrained") if x in c.conditions), None)
+    if held is None or c.down:
+        return ""
+    return f" ({held.title()}{' by vines' if held == 'restrained' and 'vines' in c.effects else ''})"
 
 
 def render_board_text(enc, names: dict[str, str], viewer: str | None = None, area=None) -> str:
@@ -93,7 +104,7 @@ def render_board_text(enc, names: dict[str, str], viewer: str | None = None, are
             lines.append(f"{labels[c.id]} {name} (dead)")
         else:
             hidden = " (hidden)" if c.id == viewer and c.id in getattr(enc, "hide_totals", {}) else ""
-            lines.append(f"{labels[c.id]} {name} {c.hp}/{c.max_hp} HP{hidden}")
+            lines.append(f"{labels[c.id]} {name} {c.hp}/{c.max_hp} HP{hidden}{state_words(c)}")
     for light in getattr(enc, "lights", ()):
         icon = "✨" if light.magical else "🔥"
         if light.carrier is not None:

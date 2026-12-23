@@ -73,7 +73,7 @@ class PassiveTricks:
             return [], False
         dc = gift_dc(layer.character)
         save = combatant_save(c, "dex", dc, self.rng, dodging=self.turns[c.id].dodging)
-        shown = "an automatic failure" if save.auto_fail else f"{save.total} against DC {dc}"
+        shown = "an automatic failure" if save.auto_fail else f"{save.shown} against DC {dc}"
         if save.success:
             return [f"❄️ {c.name} keeps their footing on the ice (Dexterity save: {shown})."], False
         fell, why = add_condition(c, "prone")

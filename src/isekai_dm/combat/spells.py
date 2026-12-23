@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from isekai_dm.combat.blessings import bless_reason, bless_roll
+from isekai_dm.combat.casting import casting_numbers, spell_save_edges
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
 from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE
@@ -11,7 +13,6 @@ from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
 from isekai_dm.rules.invocations import has_invocation
 from isekai_dm.rules.resolve import rescue_roll
-from isekai_dm.rules.spellcasting import spell_ability, spell_attack_bonus, spell_save_dc
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import SpellProfile, damage_dice, projectile_count
 
@@ -45,10 +46,12 @@ class SpellResult:
     dc: int | None = None
     again: bool = False  # a spell already up, called on again with no new slot
     free: bool = False   # a class feature paid for it, not a slot
+    innate: bool = False  # a monster's own spell: no slots at all
 
 
 DISCIPLE_OF_LIFE = "life-disciple-of-life"
 POTENT_CANTRIP = "evoker-potent-cantrip"
+DOES_NOT_SLEEP = "doesn't sleep, and succeeds automatically."
 POTENT_NOTE = "Potent Cantrip: half damage."
 
 
@@ -70,14 +73,11 @@ def _empower(dmg: RollResult, count: int, rng: Rng) -> tuple[RollResult, int]:
     return replace(dmg, rolls=tuple(rolls), kept=tuple(rolls), total=total), len(low)
 
 
-def _caster_mod(srd: Srd, caster: Combatant, spell: str) -> int:
-    return modifier(caster.character.ability_scores[spell_ability(srd, caster.character, spell)])
-
-
 def _damage_roll(srd: Srd, caster: Combatant, p: SpellProfile, slot: int, rng: Rng, *, critical: bool = False) -> RollResult:
-    expr = parse(damage_dice(p, slot_level=slot, character_level=caster.character.level))
+    n = casting_numbers(srd, caster, p.index)
+    expr = parse(damage_dice(p, slot_level=slot, character_level=n.level))
     if p.add_mod:
-        expr = DiceExpr(expr.count, expr.sides, expr.modifier + _caster_mod(srd, caster, p.index))
+        expr = DiceExpr(expr.count, expr.sides, expr.modifier + n.modifier)
     return roll(expr, rng, extra_dice=expr.count if critical else 0)
 
 
@@ -90,19 +90,20 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                   transmute: str | None = None, cover_bonus: dict[str, int] | None = None,
                   target_advantage: dict[str, tuple[str, ...]] | None = None,
                   target_disadvantage: dict[str, tuple[str, ...]] | None = None,
-                  save_bonus: dict[str, tuple[int, str]] | None = None, hexed: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  save_bonus: dict[str, tuple[int, str]] | None = None, hexed: str | None = None,
+                  rescue_dice: dict[str, str] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
-    ch = caster.character
+    ch, numbers = caster.character, casting_numbers(srd, caster, p.index)
     outcomes: list[TargetOutcome] = []
     notes: list[str] = []
     shared: RollResult | None = None
     dc: int | None = None
     damage_type = transmute or p.damage_type or ""
 
-    agonizing = modifier(ch.ability_scores["cha"]) if has_invocation(ch, "agonizing-blast", p.index) else 0
+    agonizing = modifier(ch.ability_scores["cha"]) if ch and has_invocation(ch, "agonizing-blast", p.index) else 0
     agonizing_note = (f"Agonizing Blast: +{agonizing} damage.",) if agonizing else ()
-    repelling = has_invocation(ch, "repelling-blast", p.index)
+    repelling = ch is not None and has_invocation(ch, "repelling-blast", p.index)
 
     def damage(critical: bool = False) -> RollResult:
         dmg = _damage_roll(srd, caster, p, slot, rng, critical=critical)
@@ -117,14 +118,16 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     potent = p.level == 0 and POTENT_CANTRIP in caster.features  # Evoker: half damage on a miss or a save
 
     if p.kind == "attack":
-        bonus = spell_attack_bonus(srd, ch, p.index) + d20_penalty(caster)
-        for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
+        base_bonus = numbers.attack_bonus + d20_penalty(caster)
+        for i in range(projectile_count(p, slot_level=slot, character_level=numbers.level)):
             target = targets[i % len(targets)]
             ctx = attack_context(caster, target, within_5ft=within_5ft, ranged=p.attack == "ranged",
                                  target_dodging=dodging.get(target.id, False),
                                  advantage_from=advantage_from + (target_advantage or {}).get(target.id, ()),
                                  disadvantage_from=disadvantage_from + (target_disadvantage or {}).get(target.id, ()))
             ac = target.ac + (cover_bonus or {}).get(target.id, 0)
+            blessed = bless_roll(caster, rng)
+            bonus = base_bonus + blessed
             d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
             hit = d20.natural == 20 or (d20.natural != 1 and d20.total + bonus >= ac)
             if not hit and seeking:  # Seeking Spell: reroll the first missed attack; the new roll stands
@@ -140,7 +143,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             target.effects.discard("staggered")  # Stunning Strike, resisted: only the next attack roll
             critical = hit and (d20.natural == 20 or ctx.auto_crit)
             report = None
-            reasons = ctx.reasons
+            reasons = ctx.reasons + bless_reason(blessed)
             if hit:
                 dmg = damage(critical)
                 parts = [(max(0, dmg.total), damage_type)]
@@ -159,7 +162,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             outcomes.append(TargetOutcome(target.id, hit, critical, None, report, 0, (), reasons, d20,
                                           bonus + rescue, ac, rescue))
     elif p.kind == "save":
-        dc = spell_save_dc(srd, ch, p.index) + dc_bonus
+        dc = numbers.dc + dc_bonus
         if p.dice:
             shared = damage()
         for target in targets:
@@ -168,9 +171,16 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                                   (f"Careful Spell: {target.name} succeeds automatically.",))
                 outcomes.append(TargetOutcome(target.id, None, False, save, None, 0, (), save.reasons))
                 continue
+            helps, sleepless = spell_save_edges(srd, target, p)
+            if sleepless:
+                save = SaveResult(target.id, p.save_ability, dc, None, 0, True, False,
+                                  (f"{target.name} {DOES_NOT_SLEEP}",))
+                outcomes.append(TargetOutcome(target.id, None, False, save, None, 0, (), save.reasons))
+                continue
             hard = ("Heightened Spell",) if target.id == heightened else ()
             extra, why = (save_bonus or {}).get(target.id, (0, ""))
             save = combatant_save(target, p.save_ability, dc, rng, dodging=dodging.get(target.id, False),
+                                  advantage_from=helps, rescue_die=(rescue_dice or {}).get(target.id),
                                   disadvantage_from=hard, bonus=extra, bonus_from=(why,) if why else (),
                                   damage_type=damage_type or None)
             report, added, target_notes = None, [], list(save.reasons)
@@ -206,7 +216,7 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
             outcomes.append(TargetOutcome(target.id, None, False, None, None, heal(target, shared.total + disciple),
                                           (), bonus))
     elif p.kind == "auto_damage":
-        for i in range(projectile_count(p, slot_level=slot, character_level=ch.level)):
+        for i in range(projectile_count(p, slot_level=slot, character_level=numbers.level)):
             target = targets[i % len(targets)]
             dmg = _damage_roll(srd, caster, p, slot, rng)
             report = apply_hit(target, [(max(0, dmg.total), damage_type)], nonlethal=nonlethal)

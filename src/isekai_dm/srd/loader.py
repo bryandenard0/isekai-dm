@@ -43,6 +43,7 @@ class _Table:
         self.kind = kind
         self.records = records
         self._by_key: dict[str, dict] = {}
+        self._hints: dict[str, str] = {}             # for names that aren't here: working out a hint is slow
         for r in records:
             self._by_key[r["index"]] = r
             self._by_key.setdefault(normalize(r["name"]), r)
@@ -51,10 +52,12 @@ class _Table:
         key = normalize(name)
         if key in self._by_key:
             return self._by_key[key]
-        indexes = [r["index"] for r in self.records]
-        close = difflib.get_close_matches(key, indexes, n=3, cutoff=0.5)
-        hint = f" Did you mean: {', '.join(close)}?" if close else ""
-        raise SrdLookupError(f"No {self.kind} named '{name.strip()}'.{hint}")
+        if key not in self._hints:
+            close = difflib.get_close_matches(key, [r["index"] for r in self.records], n=3, cutoff=0.5)
+            if len(self._hints) > 1000:              # names come from players too
+                self._hints.clear()
+            self._hints[key] = f" Did you mean: {', '.join(close)}?" if close else ""
+        raise SrdLookupError(f"No {self.kind} named '{name.strip()}'.{self._hints[key]}")
 
 
 class Srd:
