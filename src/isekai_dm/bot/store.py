@@ -371,6 +371,10 @@ class SqlStore:
                    "ON CONFLICT (server, party_key) DO UPDATE SET data = excluded.data",
                    (server, _key(party), json.dumps(data)))
 
+    def tournaments(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM tournaments WHERE server = ? ORDER BY party_key", (server,))
+        return [json.loads(r[0]) for r in rows]
+
     def load_tournament(self, server: str, party: str) -> dict | None:
         rows = self._exec("SELECT data FROM tournaments WHERE server = ? AND party_key = ?", (server, _key(party)))
         return json.loads(rows[0][0]) if rows else None

@@ -57,9 +57,10 @@ def _pick(options: Sequence, rng: Rng):
     return options[rng.randint(1, len(options)) - 1]
 
 
-def random_item(srd: Srd, kind: str, fighters: Sequence[Character], rng: Rng) -> Item:
-    """An item of this rarity that at least one fighter can use: every such entry of the catalogue is as likely."""
-    keys = list(CATALOGUE)
+def random_item(srd: Srd, kind: str, fighters: Sequence[Character], rng: Rng, among: Sequence[str] = ()) -> Item:
+    """An item of this rarity that at least one fighter can use: every such entry of the catalogue (or of `among`) is as
+    likely."""
+    keys = list(among or CATALOGUE)
     while True:                                     # an entry no one could use is put back for another draw
         key = _pick(keys, rng)
         made = _versions(srd, key, kind, fighters)

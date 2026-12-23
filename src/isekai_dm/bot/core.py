@@ -110,6 +110,7 @@ from isekai_dm.bot.parties import (
 )
 from isekai_dm.bot.picks import change_pick, options_text, pick_choices, picks_text
 from isekai_dm.bot.pregens import take_pregen
+from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.rests import rest_between_sessions
 from isekai_dm.bot.sessions import (
@@ -169,6 +170,7 @@ from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.gear import items_of
 from isekai_dm.rules.items import ItemError, item_name
+from isekai_dm.rules.words import counted
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
@@ -679,8 +681,13 @@ class BotCore:
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
         rested = rest_between_sessions(self.store, server, party["name"], self.rng)
+        owed = pay_owed(self.srd, self.store, server, party["members"], self.rng) if fight is None else []
+        if owed and party.get("thread"):
+            self.store.append_log(server, party["name"], self.clock(), "note", "bot", " ".join(owed))
         return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
-                                    "the DM opens the scene there."), *rested]))
+                                    "the DM opens the scene there."), *rested,
+                                   *([] if party.get("thread") else owed)])) + (
+            _replies("\n".join(owed), channel=party["thread"]) if owed and party.get("thread") else [])
 
     def _cmd_session_end(self, server, player):
         text = end_session(self.store, server, player, self.clock())
@@ -1143,9 +1150,14 @@ class BotCore:
         if t.done:
             hall = hall_entry(t)
             if hall:
-                record_fact(self.store, server, "event", hall[0], hall[1], "tournament", now)
+                won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
+                       for d in t.divisions if d.champion == 0 for p in d.players
+                       if self.store.character_of(server, p) is not None}
+                prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
+                record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
                 lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
-                note += f" {hall[1]} Celebrate the champion."
+                lines += [prize_line(who, what) for who, what in won.items()]
+                note += f" {hall[1]} {prizes} Celebrate the champion."
             for player in graduates(t):
                 name = self._name(server, player)
                 change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
