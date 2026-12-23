@@ -164,6 +164,8 @@ def test_counterspell_answers(wizard3):
     enc.combatants["caster"].save_bonuses = {**enc.combatants["caster"].save_bonuses, "con": 99}
     r = enc.monster_cast(SRD, "hold-person", targets=["Rin"])
     assert any("The spell holds." in n for n in r.notes) and r.outcomes
+    text = explain_spell(r, {c.id: c.name for c in enc.combatants.values()})
+    assert text.index("The spell holds.") < text.index("→ Rin: Wisdom save")       # the answer reads before the result
 
 
 @pytest.mark.parametrize("con", [-20, 99])

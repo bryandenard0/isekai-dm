@@ -20,6 +20,7 @@ VINES = "vines"                          # Restrained by Entangle
 GROVELING = "groveling"                  # Command: from the failed save to the end of the turn it costs
 HYPNOTIZED = "hypnotized"                # Hypnotic Pattern
 WEAPON = "spiritual-weapon"
+HOLDERS = ("hold-person", "sleep", "hypnotic-pattern")     # nothing but a hold: over once it holds no one
 WEAPON_REACH = 30                        # 5 ft from where it struck, 20 ft of flight, 5 ft to the next target
 _CANT = ("paralyzed", "petrified", "stunned", "incapacitated")
 

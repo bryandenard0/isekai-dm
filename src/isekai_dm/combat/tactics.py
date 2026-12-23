@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.attack import require_can_act
-from isekai_dm.combat.board import BoardError, Square, shortest_path, step_cost
+from isekai_dm.combat.board import BoardError, Square, cheapest_path, shortest_path, step_cost
 from isekai_dm.combat.casting_tactics import action_plans, choose_bonus_spell, fallback_plans
 from isekai_dm.combat.combatant import stat_block
 from isekai_dm.combat.grapple import one_handed
@@ -62,13 +62,8 @@ def _approach(enc, srd: Srd, me, goal_squares: list[Square]) -> list[str]:
     """Walk as far as this turn's movement allows toward the cheapest of `goal_squares`."""
     board = enc.board
     blocked = enc._enemy_squares(me)
-    best = None
-    for goal in goal_squares:
-        if board.terrain_at(goal) == "wall" or (board.occupant(goal) not in (None, me.id)):
-            continue
-        found = shortest_path(board, board.positions[me.id], goal, blocked=blocked, extra=enc._drag_cost(me))
-        if found and (best is None or found[0] < best[0]):
-            best = found
+    open_to = [g for g in goal_squares if board.terrain_at(g) != "wall" and board.occupant(g) in (None, me.id)]
+    best = cheapest_path(board, board.positions[me.id], open_to, blocked=blocked, extra=enc._drag_cost(me))
     if best is None:
         return []
     budget, stop = enc.turns[me.id].movement, None

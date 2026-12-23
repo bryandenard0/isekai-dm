@@ -89,7 +89,8 @@ def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     cost = "cantrip" if r.slot_level == 0 else "no slot" if r.free else f"level {r.slot_level} slot"
     lines = [f"✨ {caster} calls on {r.spell.name} again{'' if r.innate else ' (no new slot)'}." if r.again
              else f"✨ {caster} casts {r.spell.name}{'' if r.innate else f' ({cost})'}."]
-    area = [n for n in r.notes if _is_area_note(n)]  # where an area landed reads before who saved
+    # where an area landed, and who tried to stop the spell, read before who saved
+    area = [n for n in r.notes if _is_area_note(n) or " answers with Counterspell " in n]
     lines += area
     for o in r.outcomes:
         name = names.get(o.target_id, o.target_id)

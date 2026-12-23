@@ -87,11 +87,15 @@ def test_sleep_leaves_out_those_who_dont(kaito, lin3):
 
 def test_spirit_guardians_walks_in(kaito, mira):
     enc, priest, _ = foe_fight("Priest", [kaito, mira], at="H4", starts=("B4", "B5"))
+    assert choose_action_spell(enc, SRD, priest) is None                  # it holds this back until it is Bloodied
+    priest.hp = priest.max_hp // 2
+    spent(priest, spirit_guardians=1, Divine_Aid=0)                        # or it would heal itself first
     plan = choose_action_spell(enc, SRD, priest)
     assert plan.spell == "spirit-guardians" and plan.move == "E4"        # the nearest square 15 ft from both
     out = text(enc)
     assert enc.position("caster") == "E4" and "casts Spirit Guardians" in out
     enc, priest, _ = foe_fight("Priest", [kaito, mira], at="L4", starts=("A4", "A5"))
+    priest.hp = 1
     assert choose_action_spell(enc, SRD, priest) is None                  # too far to matter this turn
 
 
@@ -116,6 +120,24 @@ def test_it_keeps_what_it_concentrates_on(kaito, mira, monkeypatch):
     enc.turns["caster"].action = enc.turns["caster"].bonus_action = True
     out = text(enc)
     assert " attacks " in out and "Spiritual Weapon" not in out and enc.concentration["caster"].spell == "hold-person"
+
+
+def test_a_spell_that_holds_no_one_is_let_go(kaito, mira, monkeypatch):
+    """Everyone resisted Hold Person, or shook it off later: the caster is free for its next spell."""
+    saves(monkeypatch, True)
+    enc, _, _ = foe_fight("Cultist Fanatic", [kaito, mira], at="C4", starts=("B4", "B8"))
+    out = text(enc)
+    assert "casts Hold Person" in out and "concentrating on Hold Person" not in out
+    assert "casts Spiritual Weapon" in out                                  # the same turn, as a Bonus Action
+    saves(monkeypatch, False)
+    enc, _, _ = foe_fight("Cultist Fanatic", [kaito, mira], at="C4", starts=("B4", "B8"))
+    text(enc)
+    assert enc.concentration["caster"].effects
+    for held, cond in list(enc.concentration["caster"].effects):            # the later save works
+        enc.combatants[held].conditions.discard(cond)
+    enc.concentration["caster"].effects.clear()
+    enc.turns["caster"].action = enc.turns["caster"].bonus_action = True
+    assert "casts Spiritual Weapon" in text(enc)
 
 
 # --- rules 4 to 6 -------------------------------------------------------------------------------------------------------

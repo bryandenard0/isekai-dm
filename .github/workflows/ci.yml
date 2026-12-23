@@ -13,8 +13,16 @@ permissions:
 
 jobs:
   test:
-    name: pytest and ruff
+    # the balance tests play thousands of fights, so they get a runner of their own
+    name: pytest and ruff (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: rules and bot, tests: "tests --ignore-glob=*_balance.py"}
+          - {part: gifts and classes, tests: tests/test_gift_balance.py tests/test_class_balance.py}
+          - {part: casters, tests: tests/test_caster_balance.py}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -23,7 +31,7 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev,bot,ai]"
       - run: ruff check .
-      - run: pytest -q
+      - run: pytest -q ${{ matrix.tests }}
 
   terraform:
     name: terraform fmt and validate

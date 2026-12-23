@@ -28,7 +28,7 @@ from isekai_dm.combat.conditions import (
 )
 from isekai_dm.combat.druid import PHYSICAL, WildForm, beast_skill
 from isekai_dm.combat.hex import HEX, HEXED_CHECK, HexFeatures
-from isekai_dm.combat.holding import GROVELING, WEAPON, HoldingFeatures
+from isekai_dm.combat.holding import GROVELING, HOLDERS, WEAPON, HoldingFeatures
 from isekai_dm.combat.hound import HoundFeatures
 from isekai_dm.combat.hp import DamageReport, death_save
 from isekai_dm.combat.iaijutsu import FOCUS, doubled
@@ -1170,10 +1170,11 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             notes.append(self._rescue_note(caster, rescued))
         if caster.id in self.hide_totals and (p.kind == "attack" or "V" in srd.spell(p.index).get("components", [])):
             self._end_hiding(caster.id)  # an attack roll or a Verbal component gives you away
-        started = p.concentration and caster.conscious and not again
+        holds = [(o.target_id, c) for o in outcomes for c in o.conditions] + held
+        started = p.concentration and caster.conscious and not again and (p.index not in HOLDERS or bool(holds))
         if started:
             self.concentration[caster.id] = Concentration(
-                caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions] + held,
+                caster.id, p.index, p.name, holds,
                 p.save_ability, casting_numbers(srd, caster, p.index).dc if p.index == SPIRITS else dc, p.repeat_save, slot=slot,
                 extended=extended)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")

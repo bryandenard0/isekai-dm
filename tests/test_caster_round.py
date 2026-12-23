@@ -40,6 +40,8 @@ def caster_round(kaito, mira):
     f.plans["Mira"] = check_steps(f, "u2", [attack("Cultist Fanatic 1")])
     f.plans["Kaito"] = check_steps(f, "u1", [attack("Cultist Fanatic 1")])
     enc.combatants["cultist-fanatic-1"].ac = 1
+    enc.combatants["priest-1"].hp = 30                 # Bloodied, so it reaches for its best spell
+    enc.combatants["priest-1"].spell_uses = {"spirit-guardians": 1, "Divine Aid": 0}
     return resolve_round(f, SRD).lines
 
 

@@ -11,7 +11,7 @@ from isekai_dm.combat.blessings import BLESSED
 from isekai_dm.combat.board import BoardError, Square, shortest_path
 from isekai_dm.combat.casting import MonsterSpell, monster_spells, spell_save_edges, uses_left_today
 from isekai_dm.combat.combatant import Combatant
-from isekai_dm.combat.holding import DROWSY, GROVELING, WEAPON
+from isekai_dm.combat.holding import DROWSY, GROVELING, HOLDERS, WEAPON
 from isekai_dm.combat.lasting import SLOW, SPIRITS, SPIRITS_FEET
 from isekai_dm.combat.sight import can_see
 from isekai_dm.rules.spellcasting import SpellError
@@ -44,6 +44,8 @@ def _ready(enc, srd: Srd, me: Combatant, casting: str) -> dict[str, tuple[Monste
             continue
         p = spell_profile(srd, s.index)
         conc = enc.concentration.get(me.id)
+        if conc is not None and conc.spell in HOLDERS and not conc.effects:      # everyone shook it off
+            conc = None
         again = conc is not None and conc.spell == s.index == WEAPON
         if not again and (not uses_left_today(srd, me, s) or (p.concentration and conc is not None)):
             continue
@@ -116,7 +118,10 @@ def _area_plan(enc, srd: Srd, me: Combatant, p: SpellProfile) -> CastPlan | None
 
 
 def _spirits_plan(enc, srd: Srd, me: Combatant) -> CastPlan | None:
-    """Spirit Guardians goes where it goes: the square within this turn's movement with the most foes around it."""
+    """Spirit Guardians goes where it goes: the square within this turn's movement with the most foes around it. The
+    caster saves it for when it is Bloodied: opened with, it wins the fight by itself (test_caster_balance)."""
+    if not me.bloodied:
+        return None
     board, here = enc.board, enc.board.positions[me.id]
     foes = [board.positions[c.id] for c in _seen(enc, srd, me)]
     left, drag = enc.turns[me.id].movement, enc._drag_cost(me)

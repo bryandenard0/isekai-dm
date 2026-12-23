@@ -424,3 +424,24 @@ def test_hound_dry_run_is_reproducible(capsys):
         assert found >= 0, step
         at = found + len(step)
     assert "⛔" not in out and "has died" not in out
+
+
+def test_casters_dry_run(capsys):
+    assert main(["bot", "--dry-run", "casters"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "casters"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Two against the cellar ===", "Cultist Fanatic 1 casts Hold Person.", "Failure: Paralyzed.",
+             "Mira is Paralyzed and can't act", "to keep concentrating on Hold Person",
+             "concentration breaks: Hold Person ends", "🏁 The fight is over: the party wins.",
+             "=== The Priest's last word ===", "Sora and Mira are blessed", "Priest 1 casts Spirit Guardians.",
+             "👻 Spirit Guardians: Sora", "concentration breaks: Spirit Guardians ends", "=== The grove ===",
+             "Cultist Fanatic 1 casts Hold Person.", "↩️ Rin answers with Counterspell", "The spell comes to nothing.",
+             "Dryad 1 casts Entangle.", "Restrained", "Sora: /do escape", "The vines wither.",
+             "🏁 The fight is over: the party wins."]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    assert "⛔" not in out and "has died" not in out

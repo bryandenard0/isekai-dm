@@ -123,6 +123,15 @@ When combat breaks out, the DM describes the battlefield (SRD monsters, walls an
 - **Your own board:** **`/board`** sends you, privately, the board with the teaching overlays: the squares you can reach this round in blue, enemy reach striped red, your planned move as a dashed arrow with its distance, and whether you can hide where you stand. **`/board view:text`** is the text grid, for screen readers and slow connections.
 - **Tutorial fights don't kill the characters:** a character at 0 HP falls, wakes at 1 HP when the fight ends, and the DM writes what it cost them. Monsters die. Fights teach the initiative, attack and damage lessons.
 
+**Enemies cast spells too.** Priest Acolytes, Sprites, Dust Mephits, Dryads, Imps, Quasits, Cultist Fanatics, Druids and Priests use the spells in their stat blocks, by fixed rules in the engine; the AI never picks a spell.
+
+- **What it costs them:** a use for the day, and concentration. Hit the caster: a failed Constitution save ends what it's holding.
+- **When it's you:** the thread says who can't act and why. A round never waits for someone who is asleep or Paralyzed. **`/do escape`** breaks out of vines, and **`/do help <ally>`** wakes a sleeper next to you.
+- **Counterspell** works by itself, when a foe you can see within 60 feet casts a level 2 or higher spell. **`/ability name:Counterspell option:off`** switches it off.
+- **A Priest saves Spirit Guardians** until it has lost half its hit points.
+
+`isekai-dm bot --dry-run casters` shows a Hold Person broken by a hit, a Priest's last prayer, a Counterspell and a Dryad's vines, offline.
+
 A fight survives a bot restart and a session ending; it resumes at the next session. `isekai-dm bot --dry-run fight` shows a whole fight offline; add `--boards DIR` to save every board image it posts. The images need Pillow, which comes with the `bot` extra; without it, every post uses the text board.
 
 ### Using your class in a fight
@@ -135,7 +144,7 @@ Every class ability and Gift the rules engine knows works in Discord fights, up 
 - **With an attack or a spell:** Reckless Attack, Sacred Weapon and Metamagic change the attack or spell that follows them. **`/cast slot:2`** casts a spell with a bigger slot.
 - **Reactions fire by themselves,** because the round doesn't stop to ask. At most one answers each attack, in this order: a Gift that reacts, Deflect Attacks, Uncanny Dodge, then Cutting Words (it keeps one Bardic Inspiration back). Uncanny Metabolism fires when a fight starts with no Focus left. **`/ability name:Deflect Attacks option:off`** switches one off, and `on` brings it back.
 - **Extra Attack:** from level 5 one attack step swings twice (martial classes). If the first swing drops its target, the second goes to another foe in reach.
-- **Spells that last:** Spirit Guardians moves with its caster. Call Lightning and Vampiric Touch strike again each turn with no new slot: cast them again. *Counterspell* and *Revivify* say why they can't be used yet, and cost nothing.
+- **Spells that last:** Spirit Guardians moves with its caster. Call Lightning and Vampiric Touch strike again each turn with no new slot: cast them again. So does Spiritual Weapon. *Revivify* says why it can't be used yet, and costs nothing.
 - **Time to finish typing:** when a slash command completes everyone's plans, the round waits 15 seconds for more steps.
 - **Learning by doing:** using an ability passes its lesson. Once a round the bot may privately suggest one you haven't tried; **`/tips off`** stops that.
 
@@ -164,7 +173,7 @@ Characters level up by story, not experience points: up to level 3 in the tutori
 - **Awakenings:** a Gift grows at levels 3 and 5. The holder's Status Update shows its words before and after, and the DM hears about it so the story can show it.
 - **The Status Update:** each player gets a private message: new hit points and how they were worked out, each new feature in a sentence, the picks and why, the subclass at level 3, and any change to the proficiency bonus.
 - **The tournament:** once the whole party is level 3, the DM can open the tutorial's tournament, once per party. Members who are here vote **As a team** (one bracket; the party fights teams) or **Each of us alone** (a bracket each; one-on-one duels). A majority decides, and a tie goes to the team. A party of one goes straight to its bracket.
-- **The bracket:** 8 entrants and 3 rounds, with a challenger chosen to teach one thing each round: Armor Class (a Guard), range and cover (a Scout) and finding a hidden foe (a Spy). The engine plays every match on a 10×8 arena; matches that don't involve the party are settled by a seeded roll. **`/bracket`** shows it privately.
+- **The bracket:** 16 entrants and 4 rounds, with a challenger chosen to teach one thing each round: Armor Class (a Guard), range and cover (a Scout), saving throws (a Dryad) and finding a hidden foe (a Spy). The engine plays every match on a 10×8 arena; matches that don't involve the party are settled by a seeded roll. **`/bracket`** shows it privately. A tournament that opened with 8 entrants finishes with 8.
 - **Losing isn't dying:** everyone is knocked out, never killed. The rival who won goes into the world bible, and the DM writes what the loss cost (a nickname, a debt, the start of a rivalry).
 - **The end of the tutorial:** a champion's name goes into the world bible's Hall of Champions. When the tournament ends, everyone who entered has finished the tutorial (🎓).
 
