@@ -173,9 +173,9 @@ Characters level up by story, not experience points: up to level 3 in the tutori
 - **Story Gifts:** some Gifts work outside fights. The player says how they use it, the DM calls the `use_gift` tool, and the code checks it, spends the use and applies the price. The DM can refuse a use that would break the story, and a refused use isn't spent.
 - **Awakenings:** a Gift grows at levels 3 and 5. The holder's Status Update shows its words before and after, and the DM hears about it so the story can show it.
 - **The Status Update:** each player gets a private message: new hit points and how they were worked out, each new feature in a sentence, the picks and why, the subclass at level 3, and any change to the proficiency bonus.
-- **The tournament:** once the whole party is level 3, the DM can open the tutorial's tournament, once per party. Members who are here vote **As a team** (one bracket; the party fights teams) or **Each of us alone** (a bracket each; one-on-one duels). A majority decides, and a tie goes to the team. A party of one goes straight to its bracket.
-- **The bracket:** 16 entrants and 4 rounds, with a challenger chosen to teach one thing each round: Armor Class (a Guard), range and cover (a Scout), saving throws (a Dryad) and finding a hidden foe (a Spy). The engine plays every match on a 10×8 arena; matches that don't involve the party are settled by a seeded roll. **`/bracket`** shows it privately. A tournament that opened with 8 entrants finishes with 8.
-- **Losing isn't dying:** everyone is knocked out, never killed. The rival who won goes into the world bible, and the DM writes what the loss cost (a nickname, a debt, the start of a rivalry).
+- **The tournament:** once the whole party is level 3, the DM can open the tutorial's tournament, once per party. Members who are here vote **As a team** (one bracket; the party fights teams), **Each of us alone** (a bracket each; one-on-one duels) or **Against each other** (one bracket for everyone, where friends can meet, with a single champion). A majority decides; without one, it's the team. A party of one goes straight to its bracket.
+- **The bracket:** 16 entrants and 4 rounds, with a challenger chosen to teach one thing each round: Armor Class (a Guard), range and cover (a Scout), saving throws (a Dryad) and finding a hidden foe (a Spy). The engine plays every match on a 10×8 arena; matches that don't involve the party are settled by a seeded roll. Friends who meet fight a practice duel with secret plans; a draw is played again once, then a d20 each decides. **`/bracket`** shows it privately. A tournament that opened with 8 entrants finishes with 8.
+- **Losing isn't dying:** everyone is knocked out, never killed. Losing to a friend costs nothing. The rival who won goes into the world bible, and the DM writes what the loss cost (a nickname, a debt, the start of a rivalry).
 - **The end of the tutorial:** a champion's name goes into the world bible's Hall of Champions. When the tournament ends, everyone who entered has finished the tutorial (🎓).
 
 `isekai-dm bot --dry-run tournament` shows two milestones, the format vote and the tournament offline. `isekai-dm bot --dry-run levels` shows three graduates reaching levels 4 and 5, an awakening, a changed pick, a fight at level 5 and both rests.
@@ -213,6 +213,19 @@ Finishing the tutorial makes fights real. Characters still in the tutorial stay 
 - **Beginning again:** **`/reincarnate`** works at once. A player who has lost or retired a graduate starts their next character with tips off; **`/tips on`** brings them back.
 
 `isekai-dm bot --dry-run death` shows a newcomer falling safely, a friend saved by a Medicine check, and a death with its aftermath, offline.
+
+### Duels
+
+Players can fight each other, in a thread of the duel's own. No session or party is needed, and the bot runs the rounds.
+
+- **Friendly duels:** **`/duel challenge`** one to three others. Everyone has 10 minutes to press **Accept**. Rested copies of the characters fight, so nothing that happens touches the real ones (a house rule), and newcomers can join in. The last one standing wins, and `/status` counts duels won and lost.
+- **Secret plans:** plan with the usual commands, or in your own words with **`/plan`**. The thread only says that you have a plan. What you type in the thread is talk.
+- **Giving up:** **`/duel yield`**. Two rounds in a row without a plan count as giving up, and after 20 rounds it's a draw.
+- **Fights to the death** are for graduates (🎓), two at a time, and only with an admin's yes. **`/duel lethal`** sends the request and your reason to the admins; the other player is told at once and can add their side with **`/duel answer`**, or refuse with **`/duel withdraw`**. After approval both must press **Ready** within 10 minutes of each other. The approval lasts 7 days.
+- **At 0 HP the winner chooses:** **Spare** (the loser wakes with 1 HP) or **Finish**. With no answer in 5 minutes, the engine rolls the death saves. Damage of at least your maximum HP kills outright. You can yield until you fall.
+- **It's your real character:** wounds, spell slots and used items stay as the fight left them, and a death is final, as above. The winner gains nothing: no coins, no items.
+
+`isekai-dm bot --dry-run duels` shows a four-way duel, two fights to the death and a bracket where friends meet, offline.
 
 ## Hosting on AWS
 

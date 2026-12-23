@@ -109,7 +109,8 @@ def wrap_line(line: str) -> list[str]:
     return wrapper.wrap(line.strip()) or [""]
 
 
-def render_status(srd: Srd, ch: Character, *, fallen: bool = False, fighter: Combatant | None = None) -> str:
+def render_status(srd: Srd, ch: Character, *, fallen: bool = False, fighter: Combatant | None = None,
+                  duels: dict | None = None) -> str:
     """The status window, sized for a phone: a title (on two lines when it is long), a rule, and lines that never run past WIDTH. `fighter`: the
     character in the fight they are in, whose Armor Class, Speed and blade are the ones that count."""
     class_name = srd.cls(ch.class_index)["name"]
@@ -119,4 +120,6 @@ def render_status(srd: Srd, ch: Character, *, fallen: bool = False, fighter: Com
     out = ([title] if _width(title) <= WIDTH else [*wrap_line(name), *wrap_line(level)]) + ["═" * WIDTH]
     for line in status_lines(srd, ch, fighter=fighter):
         out += wrap_line(line)
+    if duels and (duels["won"] or duels["lost"]):
+        out += wrap_line(f"Duels: {duels['won']} won, {duels['lost']} lost")
     return "\n".join(out)

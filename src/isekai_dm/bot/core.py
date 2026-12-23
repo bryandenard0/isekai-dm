@@ -28,7 +28,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, inventory, shops
+from isekai_dm.bot import BotError, duels, inventory, shops
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -59,6 +59,7 @@ from isekai_dm.bot.fights import (
     attack_names,
     board_image,
     board_text,
+    can_plan,
     castable,
     check_steps,
     disengage_first,
@@ -66,6 +67,7 @@ from isekai_dm.bot.fights import (
     end_fight,
     everyone_planned,
     extend,
+    fight_of,
     fighter_line,
     fighter_of,
     fighting,
@@ -131,12 +133,17 @@ from isekai_dm.bot.tournament import (
     VOTE_TEXT,
     TournamentError,
     bracket_text,
+    champion_players,
+    entered_as,
+    entry_and_foe,
     graduates,
     hall_entry,
     load_tournament,
     make_divisions,
     match_over,
+    match_reason,
     match_spec,
+    next_match,
     round_name,
     rounds,
     save_tournament,
@@ -163,6 +170,7 @@ from isekai_dm.bot.void_text import arrival_text, chosen_text, screen, status_to
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import abilities_for, find_ability, fold
 from isekai_dm.combat.combatant import sync_to_character
+from isekai_dm.combat.encounter import DRAW
 from isekai_dm.combat.item_use import usable_items
 from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
 from isekai_dm.gifts import GiftError
@@ -177,6 +185,7 @@ from isekai_dm.rules.words import counted
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
+PLAN_LIMIT = 500   # characters of a /plan that are read
 
 SRD_ATTRIBUTION = (
     'This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, '
@@ -210,6 +219,7 @@ class Reply:
     ephemeral: bool = False      # only the player who asked sees it
     code: bool = False           # already fenced, if so
     thread: str | None = None    # create a party thread with this name, then call BotCore.thread_created
+    duel: str | None = None      # with thread: it's this duel's, so call BotCore.duel_thread_created instead
     channel: str | None = None   # post into this thread (unprompted posts: batch replies and pauses)
     admin: bool = False          # post into the admin channel instead
     dm: str | None = None        # send privately to this player
@@ -258,6 +268,7 @@ class Turn:
     void: str | None = None      # a White Void turn for this player: questions (lines) and the draft
     draft: bool = False
     plan: str | None = None      # a fight: read this player's message (lines) into a plan
+    private: bool = False        # with plan: it came from /plan, so the answer goes to the player alone
     fight_round: bool = False    # a fight: play out the round
 
 
@@ -353,13 +364,14 @@ class BotCore:
                            "with /character pregen.")
         fighter = self._in_the_fight(server, player)
         ch = self._as_it_stands(server, player, ch)
-        return _replies(render_status(self.srd, ch, fallen=ch.dead, fighter=fighter), ephemeral=True, code=True)
+        return _replies(render_status(self.srd, ch, fallen=ch.dead, fighter=fighter,
+                                      duels=load_profile(self.store, server, ch.name)["duels"]), ephemeral=True, code=True)
 
     def _as_it_stands(self, server: str, player: str, ch):
-        """The character with the HP and uses they have this moment, their hound's too: a fight saves them at its end."""
-        party = party_of(self.store, server, player)
-        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
-        if fight is None or player not in fight.fighters:
+        """The character with the HP and uses they have this moment, their hound's too: a fight saves them at its end.
+        A practice fight never does."""
+        fight = fight_of(self.store, server, player, self.clock())
+        if fight is None or fight.practice:
             return ch
         fighter = fight.enc.combatants[fight.fighters[player]]
         return replace(sync_to_character(fighter), hound=hound_after(fight.enc, fighter))
@@ -387,9 +399,7 @@ class BotCore:
     def _cmd_item_use(self, server, player, item: str, target: str | None = None, square: str | None = None,
                       amount: int | None = None):
         """In a fight, a step in the plan; outside one, now."""
-        party = party_of(self.store, server, player)
-        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
-        if fight is not None and player in fight.fighters:
+        if fight_of(self.store, server, player, self.clock()) is not None:
             return self._add_step(server, player, {"kind": "use", "item": item, "target": target, "square": square,
                                                    "amount": amount})
         done = inventory.use(self.srd, self.store, server, player, item, target, self.rng)
@@ -432,16 +442,17 @@ class BotCore:
         if ch.hound is None:
             hound_text(ch)                              # says who gets one
         party = party_of(self.store, server, player)
-        fighting = party is not None and self.store.load_fight(server, party["name"]) is not None
+        busy = fighting(self.store, server, player) or (
+            party is not None and self.store.load_fight(server, party["name"]) is not None)
         if action is None:
-            if fighting:
+            if busy:
                 raise BotError(HOUND_IN_A_FIGHT)
             new = checked_name(self.srd, self.store, server, player, name)
             self.store.update_character(server, player, lambda now: replace(now, hound={**now.hound, "name": new}))
             return [Reply(f"✅ Your hound answers to {new} now.", ephemeral=True)]
         if name is not None or action != "revive":
             raise BotError("One thing at a time: /hound name:<name>, or /hound action:revive.")
-        if fighting:
+        if busy:
             raise BotError(f"Not during a fight: it takes a minute to bring {ch.hound['name']} back.")
         after, said = bring_back(self.srd, ch)
         self.store.update_character(server, player, lambda now: merged(ch, after, now))
@@ -452,9 +463,8 @@ class BotCore:
 
     def _in_the_fight(self, server: str, player: str):
         """The player's combatant in the fight they are in, or None."""
-        party = party_of(self.store, server, player)
-        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
-        if fight is None or player not in fight.fighters:
+        fight = fight_of(self.store, server, player, self.clock())
+        if fight is None:
             return None
         return fight.enc.combatants[fight.fighters[player]]
 
@@ -862,6 +872,8 @@ class BotCore:
             return self._fight_press(server, player, custom_id)
         if custom_id.startswith("isekai:tourney:"):
             return self._tourney_press(server, player, custom_id)
+        if custom_id.startswith("isekai:duel:"):
+            return self._duel_press(server, player, custom_id)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
@@ -875,8 +887,11 @@ class BotCore:
                 raise BotError("That request no longer exists.")
             if request["status"] != "pending":
                 settled = outcome_text(request)
+                what = "request" if request["kind"] == "pvp" else "claim"
                 return [Reply(f"{request_text(request)}\n{settled}", edit=True),
-                        Reply(f"That claim was already settled: {settled[2:].strip()}", ephemeral=True)]
+                        Reply(f"That {what} was already settled: {settled[2:].strip()}", ephemeral=True)]
+            if request["kind"] == "pvp":
+                return self._decide_duel(server, player, request, action == "approve")
             dm = decide(self.store, self.srd, server, player, request, approve=(action == "approve"))
         except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
@@ -930,15 +945,28 @@ class BotCore:
         self._openings = []
         turns += self._plans
         self._plans = []
+        for server in servers:
+            out += self._tend_duels(server, now)
         for server in servers:                       # fight rounds whose plans are in, or whose time is up
+            deciding = {d["id"] for d in self.store.duels(server) if d["status"] != "on"}
             for doc in self.store.fights(server):
                 key = (server, doc["party"])
-                if key in self._rounds or active_session(self.store, server, doc["party"]) is None:
+                if doc.get("duel") and key not in self._rounds:       # never a fight without its duel: it couldn't end
+                    with self.store.locked():
+                        if self.store.load_duel(server, doc["duel"]) is None:
+                            log.warning("Cleared away a fight without its duel: %s on %s", doc["duel"], server)
+                            self.store.delete_fight(server, doc["party"])
+                            continue
+                if doc["party"] in deciding:         # the rounds are over: the winner chooses
+                    continue
+                if key in self._rounds or (not doc.get("duel") and active_session(self.store, server, doc["party"]) is None):
                     continue
                 fight = load_fight(self.store, server, doc["party"], now)
                 if fight is not None and round_due(fight, now):
                     self._rounds.add(key)
                     turns.append(Turn(server, doc["party"], fight.thread, fight_round=True))
+                elif fight is not None and fight.duel:         # its first prompt; no DM turn comes before it
+                    out += self._round_prompt(server, doc["party"], fight.thread)
         for server in servers:                       # questions waiting in a White Void
             for c in self.store.creations(server):
                 if not c.get("thread"):
@@ -985,7 +1013,7 @@ class BotCore:
         only logged."""
         record_message(self.store, server, party["name"], player, now)
         fight = load_fight(self.store, server, party["name"], now)
-        if fight is None or player not in fight.fighters or text.lstrip().startswith(TABLE_TALK):
+        if fight is None or fight.secret or player not in fight.fighters or text.lstrip().startswith(TABLE_TALK):
             self.store.append_log(server, party["name"], now, "chat", player, text)
             return []
         self.store.append_log(server, party["name"], now, "action", player, text)
@@ -996,6 +1024,7 @@ class BotCore:
         fight = load_fight(self.store, turn.server, turn.party, self.clock())
         if fight is None or turn.plan not in fight.fighters:
             return []
+        to = {"dm": turn.plan} if turn.private or fight.secret else {"channel": turn.thread}
         try:
             me = fighter_of(fight, turn.plan)
             ch = me.character
@@ -1010,21 +1039,35 @@ class BotCore:
                                      items=[item_name(self.srd, i) for i in usable_items(self.srd, ch)])
             result = self.dm.helper(turn.server, request, f"fight plan {turn.party}")
             if result is None:
-                return _replies(FIGHT_OFFLINE, channel=turn.thread)
+                return _replies(FIGHT_OFFLINE, **to)
             raw = (result.json() or {}).get("steps") or []
             about_gift = None if raw else gift_answer(self.srd, ch, turn.lines[0])
             if about_gift:
-                return _replies(about_gift, channel=turn.thread)
-            steps = check_steps(fight, turn.plan, raw)
-        except FightError as e:
-            return _replies(str(e), channel=turn.thread)
+                return _replies(about_gift, **to)
+            with self.store.locked():                # the model took seconds: this may be another round, or no fight
+                now = load_fight(self.store, turn.server, turn.party, self.clock())
+                self._still_planning(turn.server, now)
+                if (now.round, now.enc.round) != (fight.round, fight.enc.round) or turn.plan not in now.fighters:
+                    raise FightError("The round played before I had read your plan. Plan again for this one.")
+                fight = now
+                steps = check_steps(fight, turn.plan, raw)
+                first = me.name not in fight.plans
+                set_plan(self.store, turn.server, fight, turn.plan, steps)
+        except BotError as e:
+            return _replies(str(e), **to)
         except (DMClientError, ValueError):
-            return _replies(UNREADABLE, channel=turn.thread)
-        set_plan(self.store, turn.server, fight, turn.plan, steps)
-        if hidden(fight, turn.plan):                  # a hidden fighter's plan names squares: only they see it
-            return [Reply(f"📝 {me.name} has a plan.", channel=turn.thread),
+            return _replies(UNREADABLE, **to)
+        if "dm" in to or hidden(fight, turn.plan):    # a hidden fighter's plan names squares: only they see it
+            return [*self._has_a_plan(fight, me.name, first),
                     self._echo(turn.server, fight, turn.plan, steps, dm=turn.plan)]
         return [self._echo(turn.server, fight, turn.plan, steps, channel=turn.thread)]
+
+    def _still_planning(self, server: str, fight) -> None:
+        """Refuse a plan for a fight that is over, or for a duel whose rounds are."""
+        if fight is None:
+            raise BotError("That fight is over.")
+        if fight.duel and (self.store.load_duel(server, fight.duel) or {"status": "over"})["status"] != "on":
+            raise BotError("The rounds are over.")
 
     def _round_turn(self, turn: Turn) -> list[Reply]:
         """Play out the round: the engine's lines, the DM's narration, then the board and the next prompt. Hidden
@@ -1035,24 +1078,39 @@ class BotCore:
             return []
         fight.enc.auto_reactions = {n: list(load_profile(self.store, server, n)["reactions_off"])
                                     for n in fight.fighters.values()}        # switches flipped since last round
+        idle = [p for p, n in fight.fighters.items() if can_plan(fight, n) and n not in fight.plans]
+        planned = [p for p, n in fight.fighters.items() if n in fight.plans]
         result = resolve_round(fight, self.srd)
         now = self.clock()
         lines = result.lines
         if not any(tips_on(load_profile(self.store, server, n)) for n in fight.fighters.values()):
             lines = [line for line in lines if not line.startswith("💡")]
         save_fight(self.store, server, fight)
-        out_private = self._death_save_lessons(server, fight, result.dying)
+        out_private = [] if fight.duel else self._death_save_lessons(server, fight, result.dying)
         engine = "\n".join(lines)
-        self.store.append_log(server, party, now, "roll", "bot", engine)
+        if not fight.duel:
+            self.store.append_log(server, party, now, "roll", "bot", engine)
         out = _replies(engine, channel=turn.thread) if engine else []
-        fighters = [fighter_line(c) for c in fight.enc.combatants.values() if c.side == "party" and not c.left]
-        story = self.dm.narrate_round(server, party, fighters, lines)
+        fighters = [fighter_line(c) for c in fight.enc.combatants.values() if c.side != "enemy" and not c.left]
+        story = None if fight.practice else self.dm.narrate_round(server, party, fighters, lines)
         if story:
             out += _replies(story, channel=turn.thread)
         out += [self._board_reply(fight, name, dm=p) for p, name in result.private.items()]
         out += out_private
-        if result.over is not None:
-            return out + self._fight_over(server, fight, result.over)
+        if fight.duel:
+            duels.note_misses(self.store, server, fight.duel, planned, idle)
+            ended = self._duel_moves(server, fight, result.over)
+            out += ended
+            if (self.store.load_duel(server, fight.duel) or {"status": "over"})["status"] != "on":
+                return out
+        over = result.over
+        if fight.practice and over is None:                  # friends in the tournament
+            still = [n for p, n in fight.fighters.items() if fights_for(self.store, server, fight.fighters, party, p)]
+            over = duels.side_of(still[0]) if len(still) == 1 else None
+            if over is None and (not still or fight.enc.round > duels.MAX_ROUNDS):
+                over = DRAW
+        if over is not None and not fight.duel:
+            return out + self._fight_over(server, fight, over)
         next_round(self.store, server, fight, now)
         return out + self._round_prompt(server, party, turn.thread)
 
@@ -1071,6 +1129,8 @@ class BotCore:
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
+        if fight.practice:
+            return self._bout_over(server, fight, winner)
         now = self.clock()
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
         saved = last_revivify(fight, self.srd)
@@ -1083,19 +1143,7 @@ class BotCore:
                   for p, n in dead}
         notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
         learned = list(saved)
-        for name in fight.fighters.values():
-            if any(n == name for _, n in dead):
-                continue
-            keys = fight_lessons(True, name in fight.attacked, name in fight.hurt, name in fight.saved)
-            change_profile(self.store, server, name,
-                           lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
-            labels = [label for k, label in CORE if k in keys]
-            known = load_profile(self.store, server, name)["learned"]
-            new = [x for x in features_used(self.srd, fight.enc.combatants[name].character, fight.used.get(name, []))
-                   if x.key not in known]
-            change_profile(self.store, server, name, lambda p, new=new: p["learned"].extend(x.key for x in new))
-            labels += [x.label for x in new]
-            learned.append(f"📚 {name} learned: {', '.join(labels)}.")
+        learned += self._lessons(server, fight, [n for n in fight.fighters.values() if all(n != x for _, x in dead)])
         for player in fight.fighters:
             ch = self.store.character_of(server, player)
             fallen = fallen_line(ch) if ch else None
@@ -1123,6 +1171,22 @@ class BotCore:
         self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
         return _replies("\n".join([end, *learned]), channel=fight.thread) + treasure + notes
 
+    def _lessons(self, server: str, fight, names: list[str]) -> list[str]:
+        """What this fight taught these fighters, kept with their story, and the lines that say so."""
+        learned = []
+        for name in names:
+            keys = fight_lessons(True, name in fight.attacked, name in fight.hurt, name in fight.saved)
+            change_profile(self.store, server, name,
+                           lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
+            labels = [label for k, label in CORE if k in keys]
+            known = load_profile(self.store, server, name)["learned"]
+            new = [x for x in features_used(self.srd, fight.enc.combatants[name].character, fight.used.get(name, []))
+                   if x.key not in known]
+            change_profile(self.store, server, name, lambda p, new=new: p["learned"].extend(x.key for x in new))
+            labels += [x.label for x in new]
+            learned.append(f"📚 {name} learned: {', '.join(labels)}.")
+        return learned
+
     def _death_note(self, server: str, names: list[str], rested: dict[str, str] | None = None) -> str:
         """The aftermath's request for a death: who died, their story threads, and the rule that it stands."""
         who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
@@ -1138,13 +1202,13 @@ class BotCore:
                 "honoring what they were reaching for. Don't undo it: the death is final.")
 
     def _match_over(self, server: str, fight, won: bool, now: float) -> tuple[list[str], str]:
-        """A tournament match's result: the bracket moves on, a loser gains a rival, and at the end the Hall of
-        Champions and graduation. Returns the posted lines and the note for the DM's aftermath."""
+        """A tournament match against a challenger: the bracket moves on, a loser gains a rival, and at the end the Hall
+        of Champions and graduation. Returns the posted lines and the note for the DM's aftermath."""
         t = load_tournament(self.store, server, fight.party)
         d = t.divisions[t.current]
-        rnd, them = t.round, d.seats[d.opponent(t.round)]
+        me, them = (d.seats[s] for s in entry_and_foe(t))
+        note = f"{round_name(t.round, rounds(d))} of {t.name}: {me} {'beat' if won else 'lost to'} {them}."
         lines = match_over(t, won)
-        note = f"{round_name(rnd, rounds(d))} of {t.name}: {d.entry} {'beat' if won else 'lost to'} {them}."
         if not won:
             fighters = ", ".join(fight.fighters.values())
             record_fact(self.store, server, "person", them,
@@ -1154,24 +1218,97 @@ class BotCore:
                      "a debt, or how the rivalry starts.")
         else:
             note += " Narrate the win briefly; the next match follows."
-        if t.done:
-            hall = hall_entry(t)
-            if hall:
-                won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
-                       for d in t.divisions if d.champion == 0 for p in d.players
-                       if self.store.character_of(server, p) is not None and not fighting(self.store, server, p)}
-                prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
-                record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
-                lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
-                lines += [prize_line(who, what) for who, what in won.items()]
-                note += f" {hall[1]} {prizes} Celebrate the champion."
-            for player in graduates(t):
-                name = self._name(server, player)
-                change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
-                lines.append(f"🎓 {name} has finished the tutorial.")
-            note += " The tournament is over, and with it the tutorial: they live in this world now."
+        more, ending = self._tournament_over(server, t, now)
         save_tournament(self.store, server, t)
-        return lines, note
+        return lines + more, note + ending
+
+    def _entrant(self, server: str, t, player: str):
+        """The character this player entered with. None if they have gone since: a new one didn't enter, and stays safe."""
+        ch = self.store.character_of(server, player)
+        return ch if ch is not None and ch.level >= 3 and entered_as(t, player) in (None, ch.name) else None
+
+    def _tournament_over(self, server: str, t, now: float) -> tuple[list[str], str]:
+        """Once the last match is played: the champions' prizes and their place in the Hall, and graduation."""
+        lines, note = [], ""
+        if not t.done:
+            return lines, note
+        hall = hall_entry(t)
+        if hall:
+            won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
+                   for p in champion_players(t)
+                   if self._entrant(server, t, p) is not None and not fighting(self.store, server, p)}
+            prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
+            record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
+            lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
+            lines += [prize_line(who, what) for who, what in won.items()]
+            note += f" {hall[1]} {prizes} Celebrate the champion."
+        for player, _entered in graduates(t):
+            ch = self._entrant(server, t, player)
+            if ch is None:
+                continue
+            name = ch.name
+            change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
+            lines.append(f"🎓 {name} has finished the tutorial.")
+        return lines, note + " The tournament is over, and with it the tutorial: they live in this world now."
+
+    def _bout_over(self, server: str, fight, side: str) -> list[Reply]:
+        """Two friends' match is decided. A draw is played again once; after a second, the higher d20 wins."""
+        now, names = self.clock(), list(fight.fighters.values())
+        end_fight(self.store, server, fight)
+        t = load_tournament(self.store, server, fight.party)
+        winner, lines = duels.winner_of(fight, side), []
+        if winner is None and t.draws == 0:
+            t.draws = 1
+            save_tournament(self.store, server, t)
+            out = _replies(f"🤝 A draw: {duels.names_text(names)} fight it again.", channel=fight.thread)
+            out += self._tournament_step(server, fight.party, fight.thread)
+            return out + self._round_prompt(server, fight.party, fight.thread)
+        while winner is None:
+            rolls = [self.rng.randint(1, 20) for _ in names]
+            lines.append(f"🎲 Another draw, so the dice decide: {names[0]} rolls {rolls[0]}, {names[1]} rolls {rolls[1]}.")
+            winner = None if rolls[0] == rolls[1] else names[rolls.index(max(rolls))]
+        lines += self._friends_result(server, t, winner, now)
+        lines += self._lessons(server, fight, [n for p, n in fight.fighters.items() if self._name(server, p) == n])
+        return _replies("\n".join(lines), channel=fight.thread)
+
+    def _friends_result(self, server: str, t, winner: str, now: float) -> list[str]:
+        """One of the party beat another: the bracket moves on, and nobody gains a rival. Queues the DM's aftermath."""
+        d = t.divisions[t.current]
+        [loser] = [d.seats[s] for s in next_match(t).seats if d.seats[s] != winner]
+        note = (f"{round_name(t.round, rounds(d))} of {t.name}: {winner} beat {loser}. It was a friend's win between party "
+                "members, with nobody hurt. Narrate it warmly and briefly; they stay friends.")
+        lines = match_over(t, winner=d.seats.index(winner))
+        more, ending = self._tournament_over(server, t, now)
+        save_tournament(self.store, server, t)
+        self._aftermath(server, t.party, note + ending, now)
+        return lines + more
+
+    def _aftermath(self, server: str, party: str, note: str, now: float) -> None:
+        self.store.append_log(server, party, now, "note", "bot", note)
+        thread = (self.store.load_party(server, party) or {}).get("thread") or ""
+        self._plans.append(Turn(server, party, thread, (f"({note})",), since=now))
+
+    def _forfeits(self, server: str, t) -> list[str]:
+        """Matches of characters who are gone (retired, or out of the party): whoever they'd have met goes on. Without this,
+        everyone else would wait for them for ever."""
+        lines, now = [], self.clock()
+        while t.fmt != "team" and not t.done:
+            d, m = t.divisions[t.current], next_match(t)
+            here = dict(self._members(server, t.party)).items()
+            names = {p: d.seats[s] for s, ps in d.entrants().items() if s in m.seats for p in ps}
+            gone = [n for p, n in names.items() if (p, n) not in here]
+            if not gone:
+                break
+            lines.append(f"🚪 {duels.names_text(gone)} {'is' if len(gone) == 1 else 'are'} gone, and forfeit"
+                         f"{'s' if len(gone) == 1 else ''} the match.")
+            left = next((s for s in m.seats if d.seats[s] not in gone), m.seats[0])
+            lines += match_over(t, winner=left)
+            more, ending = self._tournament_over(server, t, now)
+            lines += more
+            save_tournament(self.store, server, t)
+            if ending:
+                self._aftermath(server, t.party, f"{t.name} has ended.{ending}", now)
+        return lines
 
     def _fight_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target_server, _, rest = custom_id.removeprefix("isekai:fight:").partition(":")
@@ -1205,11 +1342,269 @@ class BotCore:
         if action == "anyway":
             return [Reply(f"{echo(fight, self.srd, player, steps)}\n👍 {name} moves anyway.", edit=True)]
         try:
-            steps = check_steps(fight, player, disengage_first(steps))
-        except FightError as e:
+            with self.store.locked():
+                fight = self._fight_to_plan(server, player)
+                steps = check_steps(fight, player, disengage_first(steps))
+                set_plan(self.store, server, fight, player, steps)
+        except BotError as e:
             return [Reply(str(e), ephemeral=True)]
-        set_plan(self.store, server, fight, player, steps)
         return [Reply(echo(fight, self.srd, player, steps), edit=True)]
+
+    # --- duels ----------------------------------------------------------------------------------------
+    def _cmd_duel_challenge(self, server, me, /, player: str, player2: str | None = None, player3: str | None = None):
+        others = [p for p in (player, player2, player3) if p]
+        duel = duels.challenge(self.store, server, me, others, self.clock())
+        return [Reply(duels.challenge_text(self.srd, self.store, server, duel), buttons=self._answer_buttons(server, duel))]
+
+    def _cmd_duel_lethal(self, server, me, /, player: str, reason: str):
+        request = duels.ask_lethal(self.srd, self.store, server, me, player, reason, self.clock())
+        return [Reply(f"☠️ Your request is with the admins, and {request['target_name']}'s player has been told. Take it "
+                      "back with /duel withdraw.", ephemeral=True),
+                Reply(request_text(request), admin=True, buttons=claim_buttons(server, request["id"])),
+                Reply(duels.told_text(request), dm=player)]
+
+    def _cmd_duel_answer(self, server, player, text: str):
+        request = duels.answer_request(self.store, server, player, text)
+        out = [Reply("✅ The admins can read your answer.", ephemeral=True)]
+        if request["message"]:
+            out.append(Reply(request_text(request), admin=True, message_id=request["message"],
+                             buttons=claim_buttons(server, request["id"])))
+        return out
+
+    def _cmd_duel_withdraw(self, server, player):
+        duel = duels.duel_of(self.store, server, player)
+        if duel is not None and duel["status"] == "on":
+            raise BotError("It's already begun. /duel yield ends it as a loss.")
+        return self._cmd_duel_yield(server, player)
+
+    def _decide_duel(self, server: str, admin: str, request: dict, yes: bool) -> list[Reply]:
+        """Approve or Deny on a fight to the death. Approving opens its thread, where both must press Ready."""
+        with self.store.locked():
+            request = self.store.load_request(server, request["id"])
+            duel = self.store.load_duel(server, request["duel"])
+            if request["status"] != "pending" or duel is None:         # settled a moment ago
+                return [Reply("That request was already settled.", ephemeral=True)]
+            why = duels.unfit(self.store, server, duel)
+            if why:
+                request, told = self._close_duel(server, duel, "closed", why=why)
+            elif not yes:
+                request, told = self._close_duel(server, duel, "denied", by=admin, why="The admins said no.")
+            else:
+                duel = duels.approve(self.store, server, admin, request, self.clock())
+                title = f"☠️ {duels.names_text(list(duel['players'].values()))}"[:100]
+                return [Reply(f"{request_text(request)}\n{outcome_text(request)}", edit=True, thread=title, duel=duel["id"])]
+        return [Reply(f"{request_text(request)}\n{outcome_text(request)}", edit=True), *told]
+
+    def _close_duel(self, server: str, duel: dict, status: str, *, by: str = "", why: str) -> tuple[dict, list[Reply]]:
+        """A fight to the death that won't happen: both players hear why, but not the one who did it."""
+        request = duels.close_lethal(self.store, server, duel, status, by, why)
+        text = f"☠️ The fight to the death between {duels.names_text(list(duel['players'].values()))} is off. {why}"
+        told = [Reply(text, dm=p) for p in duel["players"] if p != by]
+        if duel["thread"]:
+            told.append(Reply(text, channel=duel["thread"], archive=True))
+        return request, told
+
+    def _ready_press(self, server: str, player: str, duel_id: str) -> list[Reply]:
+        now = self.clock()
+        with self.store.locked():
+            duel, result = duels.press_ready(self.store, server, duel_id, player, now)
+            if result == "over":
+                return [Reply("That fight is over, or already on.", edit=True)]
+            if result == "unfit":
+                why = duels.unfit(self.store, server, duel)
+                return [Reply(f"☠️ It can't happen: {why}", edit=True),
+                        *self._close_duel(server, duel, "closed", why=why)[1]]
+            if result == "waiting":
+                return [Reply(duels.ready_text(duel, now), edit=True, buttons=self._ready_button(server, duel))]
+            return [Reply(f"☠️ {duels.names_text(list(duel['players'].values()))} are both ready.", edit=True),
+                    *self._begin_duel(server, duel)]
+
+    def _choice_press(self, server: str, player: str, duel_id: str, choice: str) -> list[Reply]:
+        with self.store.locked():
+            duel = self.store.load_duel(server, duel_id)
+            if duel is None:
+                return [Reply("That fight is over.", edit=True)]
+            if duel["status"] != "choice":
+                raise BotError("There's nothing to decide yet.")
+            if duel["players"].get(player) != duel["winner"]:
+                raise BotError(f"Only {duel['winner']} decides.")
+            return [Reply(f"☠️ {duel['winner']} has decided.", edit=True), *self._settle_duel(server, duel, choice)]
+
+    def _settle_duel(self, server: str, duel: dict, choice: str | None) -> list[Reply]:
+        """The winner's choice, or None when nobody chose in time. Call it under the store's lock."""
+        fight = load_fight(self.store, server, duel["id"], self.clock())
+        if fight is None:
+            self.store.delete_duel(server, duel["id"])
+            return [Reply("⚔️ The duel is called off: I lost track of the fight.", channel=duel["thread"], archive=True)]
+        return self._finish_duel(server, fight, duel["winner"], duels.settle(fight, duel["winner"], choice))
+
+    def _finish_duel(self, server: str, fight, winner: str | None, lines: list[str]) -> list[Reply]:
+        """The result, the characters saved, what was learned, and the dead laid to rest."""
+        now, names = self.clock(), dict(fight.fighters)
+        why = (self.store.load_duel(server, fight.duel) or {}).get("reason", "")
+        dead = {p: n for p, n in names.items() if not fight.practice and fight.enc.combatants[n].dead}
+        lines = [*lines, *duels.finish_duel(self.store, server, fight, winner)]
+        lines += self._lessons(server, fight, [n for p, n in names.items() if p not in dead and self._name(server, p) == n])
+        notes = []
+        for p, name in dead.items():
+            killer = next(n for n in names.values() if n != name)
+            reason = f"killed by {killer} in a fight to the death. Why they fought: {why}"
+            label = fall(self.store, server, p, name, reason, fight.enc.combatants[name].died_round, now)
+            notes.append(Reply(FALLEN_NOTE.format(name=name, label=label), dm=p))
+        posts = _replies("\n".join(lines), channel=fight.thread)
+        return [*posts[:-1], replace(posts[-1], archive=True), *notes]
+
+    def _ready_button(self, server: str, duel: dict) -> tuple[Button, ...]:
+        return (Button("Ready", f"isekai:duel:{server}:{duel['id']}:ready", "danger"),)
+
+    def _answer_buttons(self, server: str, duel: dict) -> tuple[Button, ...]:
+        key = f"isekai:duel:{server}:{duel['id']}"
+        return Button("Accept", f"{key}:accept", "success"), Button("Decline", f"{key}:decline", "danger")
+
+    def _cmd_duel_yield(self, server, player):
+        duel = duels.give_up(self.store, server, player)
+        if duel["lethal"] and duel["status"] != "on":
+            name = duel["players"][player]
+            request, told = self._close_duel(server, duel, "withdrawn", by=player, why=f"{name} withdrew.")
+            out = [Reply("☠️ It's off. The other player has been told.", ephemeral=True), *told]
+            if request["message"]:
+                out.append(Reply(f"{request_text(request)}\n{outcome_text(request)}", admin=True,
+                                 message_id=request["message"]))
+            return out
+        if duel["status"] == "on":
+            return [Reply("🏳️ You yield. The duel's thread will say so in a moment.", ephemeral=True)]
+        return [Reply("The challenge is off.", ephemeral=True)]
+
+    def _duel_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        target, duel_id, what = (custom_id.removeprefix("isekai:duel:").split(":") + ["", ""])[:3]
+        if target != server or what not in ("accept", "decline", "ready", "spare", "finish"):
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        try:
+            if what == "ready":
+                return self._ready_press(server, player, duel_id)
+            if what in ("spare", "finish"):
+                return self._choice_press(server, player, duel_id, what)
+            duel, result = duels.answer(self.store, server, duel_id, player, what == "accept", self.clock())
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+        if result == "over":
+            return [Reply(duels.OVER, edit=True)]
+        if result == "declined":
+            return [Reply(f"⚔️ {duel['players'][player]} declines the duel.", edit=True)]
+        text = duels.challenge_text(self.srd, self.store, server, duel)
+        if result == "accepted":
+            return [Reply(text, edit=True, buttons=self._answer_buttons(server, duel))]
+        title = f"⚔️ {duels.names_text(list(duel['players'].values()))}"[:100]
+        return [Reply(text, edit=True, thread=title, duel=duel_id)]
+
+    def duel_thread_created(self, server: str, duel_id: str, thread_id: str) -> list[Reply]:
+        """The duel's thread is there. A friendly duel begins; a fight to the death waits for both to press Ready."""
+        with self.store.locked():
+            duel = self.store.load_duel(server, duel_id)
+            if duel is not None and duel["status"] == "approved" and not duel["thread"]:
+                duel["thread"] = thread_id
+                self.store.save_duel(server, duel)
+                call = " ".join(f"<@{p}>" for p in duel["players"])
+                return [Reply(call, channel=thread_id), Reply(duels.ready_text(duel, self.clock()), channel=thread_id,
+                                                              buttons=self._ready_button(server, duel))]
+            if duel is None or duel["status"] != "waiting":
+                return []
+            duel.update(status="on", thread=thread_id, at=self.clock())
+            self.store.save_duel(server, duel)
+            return self._begin_duel(server, duel)
+
+    def _begin_duel(self, server: str, duel: dict) -> list[Reply]:
+        """The opening posts; the board follows on the next tick. Call it under the store's lock."""
+        try:
+            fight = duels.start_duel(self.srd, self.store, server, duel, self.rng, self.clock())
+        except FightError as e:
+            log.warning("A duel on %s couldn't start: %s", server, e)
+            self.store.delete_duel(server, duel["id"])
+            return [Reply("⚔️ The duel is called off: it couldn't start.", channel=duel["thread"])]
+        call = " ".join(f"<@{p}>" for p in duel["players"])
+        return _replies(f"{call}\n{opening_text(fight)}", channel=duel["thread"])
+
+    def duel_abandoned(self, server: str, duel_id: str) -> list[Reply]:
+        """Its thread couldn't be made."""
+        duel, told = self.store.load_duel(server, duel_id), []
+        if duel is not None and duel["lethal"]:
+            told = self._close_duel(server, duel, "closed", why="Its thread couldn't be opened.")[1]
+        self.store.delete_duel(server, duel_id)
+        return [Reply(f"⚔️ The duel is called off: I couldn't open a thread in #{self.settings.adventures_channel}. Ask an "
+                      "admin to check that the channel is there and I can make threads in it."), *told]
+
+    def _tend_duels(self, server: str, now: float) -> list[Reply]:
+        """Challenges that lapse, and duels that end between rounds: a yield, a retirement, a party's fight."""
+        out: list[Reply] = []
+        for duel in self.store.duels(server):
+            if (server, duel["id"]) in self._rounds:         # the worker is playing its round
+                continue
+            why = "Its time ran out." if duels.lapsed(duel, now) else None
+            if duel["lethal"] and duel["status"] in ("asked", "approved"):
+                why = why or duels.unfit(self.store, server, duel)
+                out += self._close_duel(server, duel, "closed", why=why)[1] if why else []
+            elif why:
+                self.store.delete_duel(server, duel["id"])
+            if duel["status"] == "choice" and now - duel["at"] >= duels.CHOICE_LASTS:
+                with self.store.locked():
+                    duel = self.store.load_duel(server, duel["id"])
+                    if duel is not None and duel["status"] == "choice":
+                        out += self._settle_duel(server, duel, None)
+                continue
+            if duel["status"] != "on":
+                continue
+            fight = load_fight(self.store, server, duel["id"], now)
+            if fight is None:
+                self.store.delete_duel(server, duel["id"])
+                out.append(Reply("⚔️ The duel is called off: I lost track of the fight.", channel=duel["thread"], archive=True))
+                continue
+            out += self._duel_moves(server, fight, None)
+        return out
+
+    def _duel_moves(self, server: str, fight, over: str | None) -> list[Reply]:
+        """Between two rounds: who gives up, and whether the duel is decided. `over` is the side that won the round just
+        played. The duel is gone afterwards if it ended."""
+        with self.store.locked():
+            why = duels.called_off(self.store, server, fight) if fight.practice else None
+            if why:
+                duels.drop_duel(self.store, server, fight)
+                return [Reply(f"⚔️ {why}", channel=fight.thread, archive=True)]
+            duel = self.store.load_duel(server, fight.duel)
+            if duel is None or duel["status"] != "on":
+                return []
+            lines: list[str] = []
+            if over is None:
+                going = duels.leavers(self.store, server, duel, fight)
+                lines += going.values()
+                if len(going) == len(fight.fighters):        # everyone at once: nobody has lost
+                    over = DRAW
+                elif going and not fight.practice:           # the real characters: nobody leaves the board for dead
+                    over = duels.side_of(next(n for p, n in fight.fighters.items() if p not in going))
+                else:
+                    for p in going:
+                        name = fight.fighters[p]
+                        if self._name(server, p) == name:
+                            lines += self._lessons(server, fight, [name])
+                        duels.let_go(self.store, server, duel, fight, p)
+                    if going:
+                        save_fight(self.store, server, fight)
+                    over = fight.enc.is_over() or (DRAW if fight.enc.round > duels.MAX_ROUNDS else None)
+            if over is None:
+                return _replies("\n".join(lines), channel=fight.thread) if lines else []
+            winner = duels.winner_of(fight, over)
+            dying = [n for n in fight.fighters.values() if fight.enc.dying(fight.enc.combatants[n])]
+            if dying and winner:
+                now = self.clock()
+                duels.offer_choice(self.store, server, fight, winner, now)
+                save_fight(self.store, server, fight)
+                key = f"isekai:duel:{server}:{fight.duel}"
+                return [Reply("\n".join([*lines, (f"☠️ {dying[0]} is down and dying. {winner} (<@{fight.player_of(winner)}>), what do you do? Without an "
+                                         f"answer <t:{int(now) + duels.CHOICE_LASTS}:R>, the dice decide.")]),
+                              channel=fight.thread, buttons=(Button(f"Spare {dying[0]}"[:80], f"{key}:spare", "success"),
+                                                             Button(f"Finish {dying[0]}"[:80], f"{key}:finish", "danger")))]
+            if dying:                                        # both fell at once
+                lines += duels.settle_dying(fight)
+            return self._finish_duel(server, fight, winner, lines)
 
     # --- the tournament -------------------------------------------------------------------------------
     def _members(self, server: str, party: str) -> list[tuple[str, str]]:
@@ -1238,13 +1633,27 @@ class BotCore:
         session = active_session(self.store, server, party)
         if session is None:
             return out
-        d = t.divisions[t.current]
-        here_now = [p for p in d.players if p in session["players"]]
+        gone = self._forfeits(server, t)
+        out += _replies("\n".join(gone), channel=thread) if gone else []
+        if t.done:
+            return out
+        d, m = t.divisions[t.current], next_match(t)
+        here_now = [p for p in m.players if p in session["players"]]
+        friends = {p: d.seats[s] for s in m.seats for p in d.entrants().get(s, ())} if t.fmt == "rivals" else {}
+        if len(friends) == 2 and len(here_now) < 2:
+            away = duels.names_text([n for p, n in friends.items() if p not in here_now])
+            return out + [Reply(f"⏸️ {duels.names_text(list(friends.values()))}'s match waits until {away} "
+                                f"{'is' if len(here_now) else 'are'} here.", channel=thread)]
         if not here_now:
-            return out + [Reply(f"⏸️ {d.entry}'s match waits until they're here.", channel=thread)]
+            return out + [Reply(f"⏸️ {d.seats[entry_and_foe(t)[0]]}'s match waits until they're here.", channel=thread)]
         try:
-            fight = start_fight(self.srd, self.store, server, party, match_spec(t), self.rng, self.clock(),
-                                players=set(here_now), kind="tournament")
+            if len(friends) == 2:
+                fight = duels.start_bout(self.srd, self.store, server, party, thread, friends,
+                                         match_reason(t, *friends.values()), self.rng, self.clock(), practice=True,
+                                         kind="tournament")
+            else:
+                fight = start_fight(self.srd, self.store, server, party, match_spec(t), self.rng, self.clock(),
+                                    players=set(here_now), kind="tournament")
         except FightError as e:
             log.warning("A tournament match on %s couldn't start: %s", server, e)
             return out
@@ -1307,20 +1716,47 @@ class BotCore:
         return Reply("" if image else board_text(fight, viewer), image=image, **kw)
 
     def _my_fight(self, server: str, player: str):
-        party = party_of(self.store, server, player)
-        fight = load_fight(self.store, server, party["name"], self.clock()) if party else None
-        if fight is None or player not in fight.fighters:
+        fight = fight_of(self.store, server, player, self.clock())
+        if fight is None:
             raise BotError("You're not in a fight.")
         return fight
 
-    def _add_step(self, server, player, step: dict) -> list[Reply]:
+    def _fight_to_plan(self, server: str, player: str):
+        """The player's fight, if it takes plans now: one given while a round plays out would be lost with it."""
         fight = self._my_fight(server, player)
+        self._still_planning(server, fight)
+        if (server, fight.party) in self._rounds:
+            raise BotError("The round is playing out. Plan again when the next one is posted.")
+        return fight
+
+    def _add_step(self, server, player, step: dict) -> list[Reply]:
         ready_at = self.clock() + self.command_grace if self.command_grace else 0.0
-        steps = add_step(self.store, server, fight, player, step, ready_at)
-        if hidden(fight, player):
-            return [Reply(f"📝 {fight.fighters[player]} has a plan.", channel=fight.thread),
+        with self.store.locked():
+            fight = self._fight_to_plan(server, player)
+            name = fight.fighters[player]
+            first = name not in fight.plans
+            steps = add_step(self.store, server, fight, player, step, ready_at)
+        if fight.secret or hidden(fight, player):
+            return [*self._has_a_plan(fight, name, first),
                     self._echo(server, fight, player, steps, ephemeral=True)]
         return [self._echo(server, fight, player, steps, channel=fight.thread)]
+
+    def _has_a_plan(self, fight, name: str, first: bool) -> list[Reply]:
+        """All the thread hears of a private plan. Between duelists it is said once a round: a second time would tell
+        that the plan changed."""
+        return [Reply(f"📝 {name} has a plan.", channel=fight.thread)] if first or not fight.secret else []
+
+    def _cmd_plan(self, server, player, text: str):
+        """A plan in the player's own words, which nobody else sees."""
+        fight = self._fight_to_plan(server, player)
+        fighter_of(fight, player)
+        words = " ".join(text.split())
+        if not words:
+            raise BotError("What do you do? Say it in your own words, like: I move to C4 and attack the goblin.")
+        if getattr(self.dm.client, "offline", False):
+            raise BotError(FIGHT_OFFLINE)
+        self._plans.append(Turn(server, fight.party, fight.thread, (words[:PLAN_LIMIT],), plan=player, private=True))
+        return [Reply("📝 Reading your plan… the answer comes as a direct message.", ephemeral=True)]
 
     def _echo(self, server: str, fight, player: str, steps: list[dict], **kw) -> Reply:
         """The plan's echo; with the opportunity-attack warning it carries Move anyway and Disengage first."""

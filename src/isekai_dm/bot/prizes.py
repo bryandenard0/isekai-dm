@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from isekai_dm.bot.fights import fighting
 from isekai_dm.bot.profiles import change_profile, load_profile
-from isekai_dm.bot.tournament import Tournament
+from isekai_dm.bot.tournament import Tournament, champion_players, champions
 from isekai_dm.rules import gear
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.items import CATALOGUE, Item, item_name
@@ -50,10 +50,9 @@ def owed_prize(store, server: str, player: str) -> str | None:
     if any(load_profile(store, server, c.name).get("graduated") for c in store.fallen_of(server, player)):
         return None
     for t in map(Tournament.from_doc, store.tournaments(server)):
-        for d in t.divisions:
-            mine = player in d.players and (t.fmt == "team" or d.entry == ch.name)
-            if t.done and mine and d.champion == 0 and t.name not in profile["prizes"]:
-                return t.name
+        mine = player in champion_players(t) and (t.fmt == "team" or ch.name in champions(t))
+        if t.done and mine and t.name not in profile["prizes"]:
+            return t.name
     return None
 
 

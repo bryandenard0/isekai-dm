@@ -36,6 +36,7 @@ from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge
 from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.shops import open_shop
+from isekai_dm.bot.store import DUEL_MARK
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
 from isekai_dm.gifts.use import NEXT_CHECK
 from isekai_dm.rules.character import merged
@@ -378,7 +379,8 @@ class DM:
         if result.stop_reason == "refusal" or not result.text.strip():
             return None
         text = trim_to_sentence(result.text) if result.stop_reason == "max_tokens" else result.text.strip()
-        self.store.append_log(server, party_name, now, "dm", "bot", text)
+        if not party_name.startswith(DUEL_MARK):         # a duel has no party log
+            self.store.append_log(server, party_name, now, "dm", "bot", text)
         return text
 
     def helper(self, server: str, request, note: str) -> DMResult | None:

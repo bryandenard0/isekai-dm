@@ -14,6 +14,7 @@ from isekai_dm.bot.discord_app import (
     ClaimButton,
     CoreButton,
     IsekaiBot,
+    apply_replies,
     has_admin_role,
     make_intents,
     post_replies,
@@ -144,10 +145,10 @@ def test_the_command_tree(core):
     bot = IsekaiBot(core, Settings())
     assert _names(bot.tree.get_commands()) == {
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
-        "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
+        "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
-        "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "attack", "cast", "do",
+        "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
         "board", "bracket", "admin setup", "ability", "hound", "inventory", "item wear", "item remove",
         "item attune", "item use", "item give", "item pay", "shop", "buy", "sell"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
@@ -467,3 +468,81 @@ def test_closed_dms_and_a_failed_turn_dont_stop_the_rest(core, caplog):
                              get_channel=lambda cid: t9, get_user=lambda uid: Closed())
     asyncio.run(tick_once(client, ["7"]))
     assert t9.sent == ["Round 2"] and "boom" in caplog.text
+
+
+# --- Plan 14: duels -------------------------------------------------------------------------------------------
+
+def _accepted(core, channels, i=None):
+    for uid, name in ((1, "Kaito"), (2, "Mira")):
+        asyncio.run(run_command(core, interaction(user=uid), "pregen", name=name))
+    asyncio.run(run_command(core, interaction(user=1), "duel_challenge", player="2"))
+    client = FakeClient(core, channels)
+    i = interaction(user=2, channels=channels, client=client, message=FakeMessage(1, "x", None))
+    asyncio.run(apply_replies(core, i, core.button("7", "2", "isekai:duel:7:⚔1:accept")))
+    return i, client
+
+
+def test_accepting_a_duel_opens_its_thread(core):
+    adventures = FakeChannel(5)
+    thread = FakeChannel(1000)
+    _accepted(core, [adventures, thread])
+    assert adventures.threads == [("⚔️ Kaito and Mira", discord.ChannelType.public_thread)]
+    assert core.store.load_fight("7", "⚔1")["thread"] == "1000"
+    assert "<@1>" in str(thread.sent[0])
+
+
+def test_a_duel_without_the_channel_is_called_off(core):
+    i, _ = _accepted(core, [FakeChannel(4, "general")])
+    assert "called off" in i.sent[-1][1] and core.store.duels("7") == []
+
+
+def test_a_duel_whose_thread_fails_is_called_off(core):
+    class Locked(FakeChannel):
+        async def create_thread(self, **kw):
+            raise discord.Forbidden(SimpleNamespace(status=403, reason="no"), "no")
+    i, _ = _accepted(core, [Locked(5)])
+    assert "called off" in i.sent[-1][1] and core.store.duels("7") == []
+
+
+def test_duel_buttons_are_routed():
+    template = CoreButton.__discord_ui_compiled_template__
+    assert template.fullmatch("isekai:duel:7:⚔1:accept")
+
+
+def _asked(core, channels):
+    for uid, name in ((1, "Kaito"), (2, "Mira")):
+        asyncio.run(run_command(core, interaction(user=uid), "pregen", name=name))
+        core.store.update_profile("7", name, lambda p: p.update(graduated=True), default={})
+    i = interaction(user=1, channels=channels)
+    asyncio.run(run_command(core, i, "duel_lethal", player="2", reason="honor"))
+    return i
+
+
+def test_a_fight_to_the_death_needs_the_admin_channel(core):
+    i = _asked(core, [FakeChannel(4, "general")])
+    assert "#" in i.sent[0][1] and i.sent[0][2] and core.store.duels("7") == []
+
+
+def test_the_targets_answer_keeps_the_buttons(core):
+    admins = FakeChannel(9, Settings().admin_channel)
+    _asked(core, [admins])
+    request = core.store.load_request("7", "pvp-1")
+    assert request["message"]
+    i = interaction(user=2, channels=[admins])
+    asyncio.run(run_command(core, i, "duel_answer", text="so be it"))
+    message = asyncio.run(admins.fetch_message(int(request["message"])))
+    assert "so be it" in message.content and message.view is not None
+
+
+def test_a_notice_that_fails_doesnt_stop_the_turns(caplog):
+    from isekai_dm.bot.discord_app import tick_once
+    t9 = FakeChannel(9)
+
+    async def fetch(cid):
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "gone")
+    notices = [Reply("🏁 a duel's result", channel="5"), Reply("🌙 paused", channel="9")]
+    client = SimpleNamespace(core=SimpleNamespace(due=lambda ids: (["good"], notices),
+                                                  run=lambda turn: [Reply("Round 2", channel="9")]),
+                             get_channel=lambda cid: {9: t9}.get(cid), fetch_channel=fetch)
+    asyncio.run(tick_once(client, ["7"]))
+    assert t9.sent == ["🌙 paused", "Round 2"] and "gone" in caplog.text

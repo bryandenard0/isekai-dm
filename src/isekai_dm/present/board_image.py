@@ -31,6 +31,7 @@ GOLD = (212, 175, 55)
 RED = (196, 48, 48)
 PARTY_FILL = (250, 240, 215)
 ENEMY_FILL = (245, 220, 215)
+DUEL_COLORS = ((GOLD, PARTY_FILL), (RED, ENEMY_FILL), ((24, 40, 110), (214, 222, 246)), ((60, 170, 160), (218, 244, 240)))
 GREY = (150, 150, 150)
 GREY_FILL = (205, 205, 205)
 GLOW = (255, 222, 90, 150)
@@ -51,6 +52,14 @@ TERRAIN_KEY = {"wall": "wall", "rubble": "rubble (costs double)", "water": "wate
 
 def _font(size: int = 14):
     return ImageFont.load_default(size=size)
+
+
+def side_color(enc, side: str) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """(ring, fill) for a side: gold for the party, red for its enemies, and a color each for duelists."""
+    sides = [*dict.fromkeys(c.side for c in enc.combatants.values())]
+    if "party" in sides or "enemy" in sides:
+        return DUEL_COLORS[0 if side == "party" else 1]
+    return DUEL_COLORS[sides.index(side) % len(DUEL_COLORS)]
 
 
 def cell_box(sq: Square) -> tuple[int, int, int, int]:
@@ -180,8 +189,7 @@ def _draw_tokens(img: Image.Image, enc, viewer, waiting) -> bool:
         x, y = token_center(board.positions[cid])
         box = (x - RADIUS, y - RADIUS, x + RADIUS, y + RADIUS)
         down = c.dead or not c.conscious
-        ring = GREY if down else (GOLD if c.side == "party" else RED)
-        fill = GREY_FILL if down else (PARTY_FILL if c.side == "party" else ENEMY_FILL)
+        ring, fill = (GREY, GREY_FILL) if down else side_color(enc, c.side)
         draw.ellipse(box, fill=fill)
         if cid == viewer and cid in getattr(enc, "hide_totals", {}):
             _dashed_ring(draw, box, ring, RING)

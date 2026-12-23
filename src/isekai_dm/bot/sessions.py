@@ -51,6 +51,11 @@ def start_session(store, server: str, player: str, now: float) -> dict:
         raise BotError("Only the leader can start a session.")
     if active_session(store, server, party["name"]) is not None:
         raise BotError(f"A session is already running for {party['name']}.")
+    from isekai_dm.bot.fights import to_the_death
+    busy = [p for p in party["members"] if to_the_death(store, server, p)]
+    if busy:
+        raise BotError(f"{_names(store, server, busy)} {'is' if len(busy) == 1 else 'are'} in a fight to the death. The "
+                       "session can start once it's over.")
     party = here(store, server, player, now)
     present, n = _present(party, now), len(party["members"])
     need = quorum_needed(n)

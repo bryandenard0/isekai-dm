@@ -145,7 +145,11 @@ async def tick_once(client, server_ids: list[str]) -> None:
     """One timer tick: post pause notices, then run each due DM turn in a worker thread (a model call takes seconds
     and must not block Discord's event loop) and post its replies."""
     turns, notices = client.core.due(server_ids)
-    await post_replies(client, notices)
+    for notice in notices:
+        try:
+            await post_replies(client, [notice])
+        except Exception:  # a deleted thread must not drop the turns: their fights would wait for ever
+            log.exception("A notice couldn't be posted in %s", notice.channel)
     for turn in turns:
         try:
             await post_replies(client, await asyncio.to_thread(client.core.run, turn))
@@ -165,7 +169,7 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
         return
     if r.message_id:
         message = await channel.fetch_message(int(r.message_id))
-        await message.edit(content=r.text, view=None)
+        await message.edit(content=r.text, view=make_view(r.buttons))
         return
     message = await channel.send(r.text, view=make_view(r.buttons))
     if r.buttons:
@@ -205,31 +209,49 @@ async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> Non
     if not answer and not interaction.response.is_done():   # everything went elsewhere: still answer Discord
         answer = [Reply(POSTED, ephemeral=True)]
     await send_replies(interaction, answer)
+    for r in replies:
+        if r.thread:
+            await open_thread(core, interaction, r)
+        if r.private_thread:
+            await open_void_thread(core, interaction, r, core.settings)
+
+
+async def open_thread(core: BotCore, interaction, r: Reply) -> None:
+    """A public thread under the adventures channel, for a party or a duel. A duel begins in it at once."""
+    server, settings = str(interaction.guild_id), core.settings
+    channel = discord.utils.get(interaction.guild.text_channels, name=settings.adventures_channel)
+    if channel is None and not r.duel:
+        await interaction.followup.send(
+            f"I couldn't find a #{settings.adventures_channel} channel, so {r.thread} has no thread yet. "
+            "Ask an admin to create it.", ephemeral=True)
+        return
+    thread = None
+    if channel is not None:
+        try:
+            thread = await channel.create_thread(name=r.thread, type=discord.ChannelType.public_thread,
+                                                 auto_archive_duration=10080)
+        except discord.HTTPException as e:
+            if not r.duel:
+                raise
+            log.warning("Couldn't open a duel's thread: %s", e)
+    if not r.duel:
+        core.thread_created(server, r.thread, str(thread.id))
+    elif thread is None:
+        await send_replies(interaction, core.duel_abandoned(server, r.duel))
+    else:
+        await post_replies(interaction.client, core.duel_thread_created(server, r.duel, str(thread.id)))
 
 
 async def run_command(core: BotCore, interaction, command: str, settings: Settings | None = None, **args) -> None:
     settings = settings or core.settings
     server, player = str(interaction.guild_id), str(interaction.user.id)
-    if command == "sibling" and admin_channel(interaction.guild, settings) is None:
+    if command in ("sibling", "duel_lethal") and admin_channel(interaction.guild, settings) is None:
         await interaction.response.send_message(
-            f"The goddess can't reach the admins: ask the server owner to create #{settings.admin_channel}.",
+            f"{'The goddess' if command == 'sibling' else 'This'} can't reach the admins: ask the server owner to create #{settings.admin_channel}.",
             ephemeral=True)
         return
     replies = core.command(server, player, command, is_admin=has_admin_role(interaction.user, settings), **args)
     await apply_replies(core, interaction, replies)
-    for r in replies:
-        if r.thread:
-            channel = discord.utils.get(interaction.guild.text_channels, name=settings.adventures_channel)
-            if channel is None:
-                await interaction.followup.send(
-                    f"I couldn't find a #{settings.adventures_channel} channel, so {r.thread} has no thread yet. "
-                    "Ask an admin to create it.", ephemeral=True)
-                continue
-            thread = await channel.create_thread(name=r.thread, type=discord.ChannelType.public_thread,
-                                                 auto_archive_duration=10080)
-            core.thread_created(server, r.thread, str(thread.id))
-        if r.private_thread:
-            await open_void_thread(core, interaction, r, settings)
 
 
 async def open_void_thread(core: BotCore, interaction, r: Reply, settings: Settings) -> None:
@@ -279,7 +301,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel):(?P<rest>.+)"):
     """White Void choices, the retire confirmation and Need more time. Routed by custom id, so presses work after a
     restart."""
 
@@ -370,6 +392,33 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def session_end(interaction: discord.Interaction) -> None:
         await run(interaction, "session_end")
 
+    duel = app_commands.Group(name="duel", description="Fight another player")
+
+    @duel.command(name="challenge", description="A friendly duel for practice: nothing real is at stake")
+    @app_commands.describe(player2="A third duelist: everyone for themselves", player3="A fourth duelist")
+    async def duel_challenge(interaction: discord.Interaction, player: discord.Member,
+                             player2: discord.Member | None = None, player3: discord.Member | None = None) -> None:
+        await run(interaction, "duel_challenge", player=str(player.id), player2=str(player2.id) if player2 else None,
+                  player3=str(player3.id) if player3 else None)
+
+    @duel.command(name="lethal", description="Ask the admins for a fight to the death (graduates only)")
+    @app_commands.describe(reason="Why: the admins and the other player will read it")
+    async def duel_lethal(interaction: discord.Interaction, player: discord.Member,
+                          reason: app_commands.Range[str, 1, 200]) -> None:
+        await run(interaction, "duel_lethal", player=str(player.id), reason=reason)
+
+    @duel.command(name="answer", description="Tell the admins what you think of a fight to the death you were asked for")
+    async def duel_answer(interaction: discord.Interaction, text: app_commands.Range[str, 1, 200]) -> None:
+        await run(interaction, "duel_answer", text=text)
+
+    @duel.command(name="withdraw", description="Take back or refuse a duel that hasn't begun")
+    async def duel_withdraw(interaction: discord.Interaction) -> None:
+        await run(interaction, "duel_withdraw")
+
+    @duel.command(name="yield", description="Give up your duel, or take back a challenge")
+    async def duel_yield(interaction: discord.Interaction) -> None:
+        await run(interaction, "duel_yield")
+
     @app_commands.command(name="here", description="Say you're here, so a session can start")
     async def here(interaction: discord.Interaction) -> None:
         await run(interaction, "here")
@@ -390,6 +439,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     @app_commands.command(name="move", description="In a fight: add a move to your plan this round")
     async def move(interaction: discord.Interaction, square: str) -> None:
         await run(interaction, "move", square=square)
+
+    @app_commands.command(name="plan", description="In a fight: say your turn in your own words (only you see it)")
+    async def plan(interaction: discord.Interaction, text: app_commands.Range[str, 1, 500]) -> None:
+        await run(interaction, "plan", text=text)
 
     @app_commands.command(name="attack", description="In a fight: add an attack to your plan this round")
     async def attack(interaction: discord.Interaction, target: str, weapon: str | None = None) -> None:
@@ -576,8 +629,8 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
-                tips, lessons, reincarnate, admin, move, attack, cast, ability, do, board, bracket):
+    for cmd in (character, party, session, duel, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
+                tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket):
         tree.add_command(cmd)
     return tree
 

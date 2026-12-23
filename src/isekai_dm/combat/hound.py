@@ -30,10 +30,10 @@ BITES = {"one-bite": 1, "two-bites": 2}          # One-Two Punch: how many of th
 FAR = 10_000                          # feet: any path at all
 
 
-def from_hound(srd: Srd, ch: Character, *, protected: bool) -> Combatant:
+def from_hound(srd: Srd, ch: Character, *, protected: bool, side: str = "party") -> Combatant:
     """The hound as it enters a fight. Its Constitution bonus, AC, bite and HP come from its owner."""
     con, pb = modifier(ch.ability_scores["con"]), proficiency_bonus(ch.level)
-    c = from_monster(srd, HOUND, combatant_id=f"{ch.name}'s hound", side="party")
+    c = from_monster(srd, HOUND, combatant_id=f"{ch.name}'s hound", side=side)
     bonuses = {a: (CON if a == "con" else modifier(c.ability_scores[a])) + pb for a in ABILITIES}
     record = srd.monster(HOUND)["actions"][0]
     bite = {**record, "attack_bonus": con + pb, "damage": [{**record["damage"][0], "damage_dice": f"2d4{2 + con:+d}"}]}
@@ -87,6 +87,17 @@ class HoundFeatures:
             yield self.combatants[cid]
         finally:
             self.current = before
+
+    def leave(self: Encounter, cid: str) -> None:
+        """A creature gives up and walks off the board, its hound with it. What it held or concentrated on ends."""
+        c = self.combatants[cid]
+        self.end_concentration(cid)
+        c.dead = c.left = True
+        self._end_hiding(cid)
+        if self.board is not None:
+            self.board.positions.pop(cid, None)
+        self._grapple_lapses()
+        self._hounds_leave()
 
     def _hounds_leave(self: Encounter) -> None:
         """A hound whose owner has died runs off, alive."""

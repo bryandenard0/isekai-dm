@@ -19,6 +19,7 @@ from isekai_dm.bot.tournament import (
     make_divisions,
     match_over,
     match_spec,
+    next_match,
     round_name,
     rounds,
     save_tournament,
@@ -106,7 +107,7 @@ def test_wins_meet_the_roster_in_order():
     met = []
     for _ in range(4):
         d = t.divisions[0]
-        met.append(d.seats[d.opponent(t.round)])
+        met.append(d.seats[next_match(t).seats[1]])
         match_over(t, True)
     assert [ROSTER.index(next(c for c in ROSTER if m in c.names)) for m in met] == [0, 1, 2, 3]
     assert t.done and champions(t) == ["Lanterns"]

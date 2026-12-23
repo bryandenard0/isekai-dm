@@ -343,6 +343,9 @@ def retire(store, server: str, player: str, name: str, now: float) -> str:
     if ch is None or ch.name != name:
         raise BotError(PASSED)
     from isekai_dm.bot.death import leave_the_world
+    from isekai_dm.bot.fights import to_the_death
+    if to_the_death(store, server, player):
+        raise BotError(f"{name} is in a fight to the death. End it first: /duel yield.")
     label = leave_the_world(store, server, player, name, now, f"🕯️ {name} retired from adventuring.", why="retired")
     change_profile(store, server, label, lambda p: p.update(retired=True))
     return f"🕯️ {name} has retired. Use /reincarnate when you're ready."
