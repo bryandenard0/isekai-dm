@@ -175,3 +175,13 @@ def test_two_champions_of_two_brackets_are_both_paid(core):  # noqa: F811
         lines, _, _ = _end_match(core)
     assert len(prizes(core.store, "u1")) == len(prizes(core.store, "u2")) == 1
     assert sum(line.startswith("🎁") for line in lines) == 2
+
+
+def test_a_champion_in_another_fight_is_paid_later(old):
+    """That fight saves the character as it knows them, so a prize given now would be lost when it ends."""
+    from isekai_dm.bot.prizes import pay_owed
+    past(old.store)
+    bot_fight(old.store, SPEC)
+    assert pay_owed(SRD, old.store, "g", ["u1"], random.Random(1)) == [] and owed_prize(old.store, "g", "u1") == CUP
+    old.store.delete_fight("g", "Lanterns")
+    assert pay_owed(SRD, old.store, "g", ["u1"], random.Random(1)) and len(prizes(old.store, "u1")) == 1

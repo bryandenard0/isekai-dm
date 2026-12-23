@@ -78,6 +78,7 @@ def remove(srd: Srd, ch: Character, item_id: str) -> tuple[Character, Item]:
     """Take an item out of the pack. Leaving its owner ends attunement."""
     item = find(srd, ch, item_id)
     left = [i for i in items_of(srd, ch) if i.id != item_id]
+    _check_hands(srd, ch, item)
     return with_items(srd, ch, left), replace(item, worn=False, attuned=False)
 
 
@@ -85,6 +86,15 @@ def remove(srd: Srd, ch: Character, item_id: str) -> tuple[Character, Item]:
 def _two_handed(srd: Srd, item: Item) -> bool:
     record = srd.equipment(resolve_weapon(srd, item.base or item.key).rules_index)
     return any(p["index"] == "two-handed" for p in record.get("properties", []))
+
+
+def _check_hands(srd: Srd, ch: Character, going: Item) -> None:
+    """Refuse to put away the last weapon that leaves a hand free for the Shield, if a two-handed one stays ready."""
+    if not (ch.shield and going.worn and kind_of(srd, going) == "weapon") or _two_handed(srd, going):
+        return
+    rest = [i for i in items_of(srd, ch) if i.worn and i.id != going.id and kind_of(srd, i) == "weapon"]
+    if rest and all(_two_handed(srd, i) for i in rest):
+        raise ItemError(f"{_names(srd, rest)} needs two hands, and a Shield takes one. Take the Shield off first.")
 
 
 def wear(srd: Srd, ch: Character, item_id: str) -> Character:
@@ -116,6 +126,7 @@ def take_off(srd: Srd, ch: Character, item_id: str) -> Character:
     item = find(srd, ch, item_id)
     if not item.worn:
         raise ItemError(f"{ch.name} isn't using the {item_name(srd, item)}.")
+    _check_hands(srd, ch, item)
     return swap(srd, ch, replace(item, worn=False))
 
 

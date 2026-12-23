@@ -70,6 +70,9 @@ def join(store, server: str, player: str, name: str) -> dict:
     current = party_of(store, server, player)
     if current is not None:
         raise BotError(f"You're already in {current['name']}. Leave it first with /party leave.")
+    fight = store.load_fight(server, party["name"])
+    if fight is not None and fight["fighters"].get(player) == store.character_of(server, player).name:
+        raise BotError(f"{party['name']} is still in the fight you left. Join again when it's over.")
     party["invites"].remove(player)
     party["members"].append(player)
     store.save_party(server, party)

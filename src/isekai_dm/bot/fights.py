@@ -140,6 +140,37 @@ def load_fight(store, server: str, party: str, now: float = 0.0) -> Fight | None
         return None
 
 
+def fights_for(store, server: str, fighters: dict[str, str], party_name: str, player: str) -> bool:
+    """Whether this fight still has a say over the player's character: not once they have left the party or retired."""
+    party, ch = store.load_party(server, party_name), store.character_of(server, player)
+    return (party is not None and player in party["members"] and ch is not None
+            and fighters.get(player) == ch.name)
+
+
+def fighting(store, server: str, player: str) -> bool:
+    """In a fight that will save their character, as it knows them, when it ends."""
+    return any(fights_for(store, server, doc["fighters"], doc["party"], player) for doc in store.fights(server))
+
+
+def step_out(store, server: str, player: str, party_name: str, now: float) -> None:
+    """The player is leaving the party in the middle of its fight: their character is saved as it stands. Call it under
+    the store's lock, just before they leave; from then on the fight has no say over them. Raises FightError."""
+    fight = load_fight(store, server, party_name, now)
+    if fight is None or not fights_for(store, server, fight.fighters, party_name, player):
+        return
+    c = fight.enc.combatants[fight.fighters[player]]
+    if c.dead or fight.enc.dying(c):
+        raise FightError(f"{c.name} is {'dead' if c.dead else 'dying'}. Stay until the fight is over.")
+    store.save_character(server, player, _as_the_fight_leaves(fight, c))
+
+
+def _as_the_fight_leaves(fight: Fight, c: Combatant) -> Character:
+    """HP and everything used; anyone knocked out wakes at 1 HP. The dead stay dead: the core records it
+    (bot/death.py)."""
+    ch = replace(sync_to_character(c), hound=hound_after(fight.enc, c))
+    return ch if c.dead or c.in_fight else replace(ch, current_hp=max(1, ch.current_hp))
+
+
 def _cr(value) -> float:
     return float(value)
 
@@ -332,15 +363,12 @@ def end_fight(store, server: str, fight: Fight,
 def _end_fight(store, server: str, fight: Fight, spoils) -> list[str]:
     knocked, after = [], {}
     for player, name in fight.fighters.items():
-        now = store.character_of(server, player)
-        if now is None or now.name != name:              # retired in the middle of it
+        if not fights_for(store, server, fight.fighters, fight.party, player):
             continue
         c = fight.enc.combatants[name]
-        ch = replace(sync_to_character(c), hound=hound_after(fight.enc, c))
-        if not c.dead and not c.in_fight:                # the dead stay dead: the core records it (bot/death.py)
+        if not c.dead and not c.in_fight:
             knocked.append(name)
-            ch = replace(ch, current_hp=max(1, ch.current_hp))
-        after[name] = ch
+        after[name] = _as_the_fight_leaves(fight, c)
     if spoils is not None:
         after = spoils(after)
     for name, ch in after.items():

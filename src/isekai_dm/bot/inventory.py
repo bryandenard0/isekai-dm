@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from isekai_dm.bot import BotError
+from isekai_dm.bot.fights import fighting
 from isekai_dm.bot.parties import party_of
 from isekai_dm.combat.abilities import fold
 from isekai_dm.combat.item_use import HEALING, scroll_check
@@ -77,14 +78,9 @@ def own_character(store, server: str, player: str) -> Character:
 def quiet_party(store, server: str, player: str) -> dict | None:
     """The player's party, which isn't fighting. Call it under the store's lock."""
     party = party_of(store, server, player)
-    if _fighting(store, server, player) or (party and store.load_fight(server, party["name"]) is not None):
+    if fighting(store, server, player) or (party and store.load_fight(server, party["name"]) is not None):
         raise BotError(FIGHTING)
     return party
-
-
-def _fighting(store, server: str, player: str) -> bool:
-    """In a fight, even one of a party they have left since: it saves their character as it was when it ends."""
-    return any(player in doc["fighters"] for doc in store.fights(server))
 
 
 def _ally(store, server: str, player: str, party: dict | None, name: str) -> str:
@@ -101,7 +97,7 @@ def _other(store, server: str, player: str, party: dict | None, name: str) -> st
     who = _ally(store, server, player, party, name)
     if who == player:
         raise BotError("That's yourself.")
-    if _fighting(store, server, who):
+    if fighting(store, server, who):
         raise BotError(f"{store.character_of(server, who).name} is still in a fight. Wait until it's over.")
     return who
 

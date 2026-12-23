@@ -68,6 +68,8 @@ from isekai_dm.bot.fights import (
     extend,
     fighter_line,
     fighter_of,
+    fighting,
+    fights_for,
     hidden,
     hound_after,
     last_revivify,
@@ -81,6 +83,7 @@ from isekai_dm.bot.fights import (
     save_fight,
     set_plan,
     start_fight,
+    step_out,
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
@@ -652,7 +655,11 @@ class BotCore:
         return _replies(f"🏮 {self._name(server, player)} joins {party['name']}.")
 
     def _cmd_party_leave(self, server, player):
-        _party, note = leave(self.store, server, player)
+        with self.store.locked():
+            party = party_of(self.store, server, player)
+            if party is not None:
+                step_out(self.store, server, player, party["name"], self.clock())
+            _party, note = leave(self.store, server, player)
         return _replies(note)
 
     def _cmd_party_roster(self, server, player):
@@ -1071,7 +1078,7 @@ class BotCore:
         knocked = end_fight(self.store, server, fight, spoils_of(self.srd, fight, winner, told))
         [(found, found_note)] = told
         dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead
-                and (ch := self.store.character_of(server, p)) is not None and ch.name == n]
+                and fights_for(self.store, server, fight.fighters, fight.party, p)]
         rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
                   for p, n in dead}
         notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
@@ -1152,7 +1159,7 @@ class BotCore:
             if hall:
                 won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
                        for d in t.divisions if d.champion == 0 for p in d.players
-                       if self.store.character_of(server, p) is not None}
+                       if self.store.character_of(server, p) is not None and not fighting(self.store, server, p)}
                 prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
                 record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
                 lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")

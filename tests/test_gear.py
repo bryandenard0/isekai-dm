@@ -383,3 +383,16 @@ def test_a_wild_shape_keeps_its_ring(srd, mira):
 
 def test_monsters_have_no_gear(srd):
     assert from_monster(srd, "Goblin Warrior", combatant_id="g").character is None
+
+
+def test_a_shield_doesnt_stay_beside_a_two_handed_weapon(srd, mira):
+    """Not by putting away the one-handed weapon either."""
+    ch = wearing(srd, mira, "greatsword")                          # ready beside the Katana
+    [katana], [shield] = ids(srd, ch, "katana"), ids(srd, ch, "shield")
+    for away in (gear.take_off, gear.remove):
+        with pytest.raises(ItemError, match="two hands"):
+            away(srd, ch, katana)
+    assert not gear.take_off(srd, gear.take_off(srd, ch, shield), katana).shield
+    bow = replace(mira, weapons=("Longbow",))                      # an old sheet can still use its pack
+    ch, potion = give(srd, bow, "potion-of-healing")
+    assert gear.remove(srd, ch, potion)[0].shield

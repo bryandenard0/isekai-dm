@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from dataclasses import replace
 
+from isekai_dm.bot.fights import fighting
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.bot.tournament import Tournament
 from isekai_dm.rules import gear
@@ -57,11 +58,12 @@ def owed_prize(store, server: str, player: str) -> str | None:
 
 
 def pay_owed(srd: Srd, store, server: str, players: list[str], rng: random.Random) -> list[str]:
-    """Every prize these players are still owed, one line each, after a line for the tournament."""
+    """Every prize these players are still owed, one line each, after a line for the tournament. Anyone in a
+    fight waits: it would save their character without the prize."""
     won_by: dict[str, list[str]] = {}
     for p in players:
         with store.locked():
-            won = owed_prize(store, server, p)
+            won = None if fighting(store, server, p) else owed_prize(store, server, p)
             if won:
                 prize = award(srd, store, server, p, won, rng)
                 won_by.setdefault(won, []).append(prize_line(store.character_of(server, p).name, prize))

@@ -210,21 +210,60 @@ def test_attuning_at_a_rest(core):
     assert "Attuned (2 of 3)" in say(core, "u1", "inventory")[0].text
 
 
-def test_leaving_the_party_mid_fight_doesnt_open_the_pack(core):
-    """The fight saves its fighters when it ends, so a trade made meanwhile would come undone and copy the item."""
-    give(core, "u2", "potion-of-healing")
-    core.store.update_character("g", "u2", lambda ch: replace(ch, current_hp=1))
+def _in_the_fight(core, player, **changes):
+    """Change the fighter's combatant in the stored fight."""
+    from isekai_dm.bot.fights import load_fight, save_fight
+    fight = load_fight(core.store, "g", "Lanterns")
+    c = fight.enc.combatants[fight.fighters[player]]
+    for k, v in changes.items():
+        setattr(c, k, v)
+    save_fight(core.store, "g", fight)
+    return fight
+
+
+def test_leaving_the_party_mid_fight(core):
+    """They step out with what they have left, and the fight they left never touches their character again."""
+    from isekai_dm.bot.fights import load_fight
+    give(core, "u2", "potion-of-healing", "cloak-of-protection")
     bot_fight(core.store, SPEC)
+    ch = core.store.character_of("g", "u2")
+    drank, _ = gear.remove(SRD, ch, next(i.id for i in gear.items_of(SRD, ch) if i.key == "potion-of-healing"))
+    _in_the_fight(core, "u2", hp=3, character=drank)
     say(core, "u2", "party_leave")
+    assert core.store.character_of("g", "u2").current_hp == 3 and "potion-of-healing" not in keys(core, "u2")
     say(core, "u2", "party_create", name="Strays")
     say(core, "u2", "party_invite", invitee="u9")
     say(core, "u9", "party_join", name="Strays")
-    [r] = say(core, "u2", "item_give", item="potion of healing", to="Goro")
-    assert "fight" in r.text
-    [r] = say(core, "u9", "item_pay", amount="1", to="Mira")
-    assert "fight" in r.text
-    [r] = say(core, "u2", "item_use", item="potion of healing")
-    assert "fight" in r.text and "potion-of-healing" in keys(core, "u2")
+    say(core, "u2", "item_give", item="cloak of protection", to="Goro")
+    core.store.update_character("g", "u2", lambda ch: replace(ch, copper=700))
+    _in_the_fight(core, "u2", dead=True, hp=0)
+    core._fight_over("g", load_fight(core.store, "g", "Lanterns"), "party")
+    after = core.store.character_of("g", "u2")
+    assert (after.current_hp, after.copper, after.dead, after.name) == (3, 700, False, "Mira")
+    assert "cloak-of-protection" not in keys(core, "u2") and "cloak-of-protection" in keys(core, "u9")
+
+
+def test_the_dying_cant_leave(core):
+    from isekai_dm.bot.profiles import change_profile
+    change_profile(core.store, "g", "Mira", lambda p: p.update(graduated=True))
+    bot_fight(core.store, SPEC)
+    _in_the_fight(core, "u2", hp=0)
+    [r] = say(core, "u2", "party_leave")
+    assert "dying" in r.text and "u2" in core.store.load_party("g", "Lanterns")["members"]
+    _in_the_fight(core, "u2", dead=True)
+    [r] = say(core, "u2", "party_leave")
+    assert "u2" in core.store.load_party("g", "Lanterns")["members"]
+
+
+def test_no_way_back_into_the_same_fight(core):
+    bot_fight(core.store, SPEC)
+    say(core, "u2", "party_leave")
+    say(core, "u1", "party_invite", invitee="u2")
+    [r] = say(core, "u2", "party_join", name="Lanterns")
+    assert "over" in r.text and "u2" not in core.store.load_party("g", "Lanterns")["members"]
+    core.store.delete_fight("g", "Lanterns")
+    say(core, "u2", "party_join", name="Lanterns")
+    assert "u2" in core.store.load_party("g", "Lanterns")["members"]
 
 
 def test_a_disbanded_partys_fight_is_over(core):
