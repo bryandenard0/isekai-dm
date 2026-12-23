@@ -7,7 +7,7 @@ from dataclasses import replace
 from isekai_dm.bot.fights import Fight
 from isekai_dm.rules import gear
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.items import coins, item_name
+from isekai_dm.rules.items import Item, coins, item_name
 from isekai_dm.rules.treasure import Treasure, roll_treasure, share
 from isekai_dm.srd import Srd
 
@@ -44,12 +44,16 @@ def spoils(srd: Srd, fight: Fight, winner: str,
     return new, [HEAD, *lines] if lines else [], _note(srd, before, new) if lines else ""
 
 
+def _gained(srd: Srd, was: Character, now: Character) -> list[Item]:
+    """What the pack holds now that it didn't: new things go at its end."""
+    return gear.items_of(srd, now)[len(gear.items_of(srd, was)):]
+
+
 def _note(srd: Srd, before: dict[str, Character], new: dict[str, Character]) -> str:
     """Who has what now, for the DM."""
     got = []
     for name, was in before.items():
-        had = len(gear.items_of(srd, was))
-        things = [item_name(srd, i) for i in gear.items_of(srd, new[name])[had:]]
+        things = [item_name(srd, i) for i in _gained(srd, was, new[name])]
         money = new[name].copper - was.copper
         bits = ([coins(money)] if money else []) + things
         if bits:
@@ -59,9 +63,12 @@ def _note(srd: Srd, before: dict[str, Character], new: dict[str, Character]) -> 
 
 
 def spoils_of(srd: Srd, fight: Fight, winner: str, told: list) -> Callable[[dict[str, Character]], dict[str, Character]]:
-    """`spoils` in the shape end_fight takes: it adds (lines, note) to `told`."""
+    """`spoils` in the shape end_fight takes: it adds (lines, note, the magic items
+    found) to `told`."""
     def add(characters: dict[str, Character]) -> dict[str, Character]:
         new, lines, note = spoils(srd, fight, winner, characters)
-        told.append((lines, note))
+        magic = [i for name, ch in characters.items() if not fight.enc.combatants[name].dead
+                 for i in _gained(srd, ch, new[name]) if i.magic] if lines else []
+        told.append((lines, note, magic))
         return new
     return add

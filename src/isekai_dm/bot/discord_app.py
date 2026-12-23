@@ -518,6 +518,11 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def item_attune(interaction: discord.Interaction, item: str) -> None:
         await run(interaction, "item_attune", item=item)
 
+    @item_group.command(name="look", description="Look at something you carry: what it does and what it's worth (only you)")
+    @app_commands.autocomplete(item=item_names)
+    async def item_look(interaction: discord.Interaction, item: str) -> None:
+        await run(interaction, "item_look", item=item)
+
     @item_group.command(name="use", description="Use a potion, scroll or wand: in a fight it joins your plan")
     @app_commands.describe(target="Who it's for; leave it out for yourself", square="In a fight: where a scroll's area goes",
                            amount="A wand's charges, 1 to 3")

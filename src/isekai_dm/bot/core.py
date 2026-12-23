@@ -181,13 +181,13 @@ from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
 from isekai_dm.combat.senpai import SENPAI
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
-from isekai_dm.present.house_art import house, senpai_key
-from isekai_dm.present.inventory import inventory_text
+from isekai_dm.present.house_art import house, item_key, senpai_key
+from isekai_dm.present.inventory import inventory_text, look_text
 from isekai_dm.present.status import render_status
 from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.gear import items_of
-from isekai_dm.rules.items import ItemError, item_name
+from isekai_dm.rules.items import Item, ItemError, item_name
 from isekai_dm.rules.words import counted
 from isekai_dm.srd import Srd
 
@@ -323,6 +323,7 @@ class BotCore:
         self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
         self._openings: list[Turn] = []                  # sessions started since the last tick
+        self._prizes: list[Item] = []                    # just won, waiting for the post that names them
         self._plans: list[Turn] = []                     # fighters' messages waiting to be read into plans
         self._rounds: set[tuple[str, str]] = set()       # fights whose round is queued or running
         self.painter = painter or make_painter(settings)
@@ -410,6 +411,11 @@ class BotCore:
     def _cmd_inventory(self, server, player):
         ch = self._as_it_stands(server, player, self._own_character(server, player))
         return _replies(inventory_text(self.srd, ch), ephemeral=True)
+
+    def _cmd_item_look(self, server, player, item: str):
+        ch = self._as_it_stands(server, player, self._own_character(server, player))
+        thing = inventory.find_item(self.srd, ch, item)
+        return self._with_items([Reply(look_text(self.srd, ch, thing), ephemeral=True)], [thing])
 
     def _cmd_item_wear(self, server, player, item: str):
         return [Reply(inventory.wear(self.srd, self.store, server, player, item), ephemeral=True)]
@@ -893,7 +899,7 @@ class BotCore:
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
         rested = rest_between_sessions(self.store, server, party["name"], self.rng)
-        owed = pay_owed(self.srd, self.store, server, party["members"], self.rng) if fight is None else []
+        owed = pay_owed(self.srd, self.store, server, party["members"], self.rng, self._prizes) if fight is None else []
         news = look_after(self.store, server, party["name"], self.senpai)
         owed = news + owed
         if owed and party.get("thread"):
@@ -903,6 +909,7 @@ class BotCore:
                                    *([] if party.get("thread") else owed)]))
         if owed and party.get("thread"):
             out += _replies("\n".join(owed), channel=party["thread"])
+        out = self._with_prizes(out)
         return self._with_face(out, self.store.load_party(server, party["name"])) if news else out
 
     def _cmd_session_end(self, server, player):
@@ -1345,9 +1352,9 @@ class BotCore:
         now = self.clock()
         end = FIGHT_WON if winner == "party" else FIGHT_LOST
         saved = last_revivify(fight, self.srd)
-        told: list[tuple[list[str], str]] = []
+        told: list[tuple[list[str], str, list]] = []
         knocked = end_fight(self.store, server, fight, spoils_of(self.srd, fight, winner, told))
-        [(found, found_note)] = told
+        [(found, found_note, magic)] = told
         dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead
                 and fights_for(self.store, server, fight.fighters, fight.party, p)]
         rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
@@ -1363,7 +1370,7 @@ class BotCore:
             lines, note = self._match_over(server, fight, winner == "party", now)
             self.store.append_log(server, fight.party, now, "note", "bot", note)
             self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))
-            return _replies("\n".join([*lines, *learned]), channel=fight.thread)
+            return self._with_prizes(_replies("\n".join([*lines, *learned]), channel=fight.thread))
         result = "won" if winner == "party" else "fell"
         note = " ".join([f"The fight is over: the party {result}.", *saved])
         if knocked:
@@ -1373,7 +1380,7 @@ class BotCore:
             note += " " + self._death_note(server, [n for _, n in dead], rested)
         if found_note:
             note += " " + found_note
-        treasure = _replies("\n".join(found), channel=fight.thread) if found else []
+        treasure = self._with_items(_replies("\n".join(found), channel=fight.thread), magic) if found else []
         if dead and self.store.load_party(server, fight.party) is None:     # the last ones out: no one to narrate to
             epitaph = f"🕯️ No one of {fight.party} is left. Their names are in the world's history."
             return _replies("\n".join([end, *learned]), channel=fight.thread) + [
@@ -1445,7 +1452,7 @@ class BotCore:
             return lines, note
         hall = hall_entry(t)
         if hall:
-            won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
+            won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng, self._prizes)
                    for p in champion_players(t)
                    if self._entrant(server, t, p) is not None and not fighting(self.store, server, p)}
             prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
@@ -1482,7 +1489,7 @@ class BotCore:
             winner = None if rolls[0] == rolls[1] else names[rolls.index(max(rolls))]
         lines += self._friends_result(server, t, winner, now)
         lines += self._lessons(server, fight, [n for p, n in fight.fighters.items() if self._name(server, p) == n])
-        return _replies("\n".join(lines), channel=fight.thread)
+        return self._with_prizes(_replies("\n".join(lines), channel=fight.thread))
 
     def _friends_result(self, server: str, t, winner: str, now: float) -> list[str]:
         """One of the party beat another: the bracket moves on, and nobody gains a rival. Queues the DM's aftermath."""
@@ -1842,12 +1849,12 @@ class BotCore:
         if not t.revealed:
             t.revealed = True
             save_tournament(self.store, server, t)
-            out += _replies(bracket_text(t), channel=thread)
+            out += self._bracket(t, channel=thread)
         session = active_session(self.store, server, party)
         if session is None:
             return out
         gone = self._forfeits(server, t)
-        out += _replies("\n".join(gone), channel=thread) if gone else []
+        out += self._with_prizes(_replies("\n".join(gone), channel=thread)) if gone else []
         if t.done:
             return out
         d, m = t.divisions[t.current], next_match(t)
@@ -2051,7 +2058,31 @@ class BotCore:
         t = load_tournament(self.store, server, party["name"]) if party else None
         if t is None:
             raise BotError("Your party has no tournament yet: it opens at level 3.")
-        return _replies(bracket_text(t), ephemeral=True)
+        return self._bracket(t, ephemeral=True)
+
+    def _bracket(self, t, **kw) -> list[Reply]:
+        """The bracket in words, and in pictures once the arena is painted: one for each member who fights alone."""
+        out = _replies(bracket_text(t), **kw)
+        if house("arena") is None:
+            return out
+        from isekai_dm.present.bracket_image import bracket_image
+        pictures = [png for n in range(len(t.divisions)) if (png := bracket_image(t, n))]
+        if pictures:
+            out[-1] = replace(out[-1], image=pictures[0], image_name="bracket.png")
+        return out + [Reply("", image=png, image_name="bracket.png", **kw) for png in pictures[1:]]
+
+    def _with_items(self, replies: list[Reply], items: list[Item]) -> list[Reply]:
+        """The same posts, with a strip of these things under the last, if any has a picture."""
+        if not replies or not any(house(item_key(i)) for i in items):
+            return replies
+        from isekai_dm.present.item_image import item_strip
+        return [*replies[:-1], replace(replies[-1], image=item_strip(self.srd, items), image_name="treasure.png")]
+
+    def _with_prizes(self, replies: list[Reply]) -> list[Reply]:
+        """The same posts, with the prizes just won under the last one that names a prize."""
+        given, self._prizes = self._prizes, []
+        at = max((n for n, r in enumerate(replies) if "🎁" in r.text), default=None)
+        return replies if at is None else [*self._with_items(replies[:at + 1], given), *replies[at + 1:]]
 
     def _cmd_senpai(self, server, player, swap: bool = False):
         """Who looks after the party, or (its leader, once) someone else."""
