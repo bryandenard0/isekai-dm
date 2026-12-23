@@ -42,3 +42,6 @@ loaded, checked against the Core Traits tables of SRD 5.2.1, and `tests/test_err
 - Hide Armor is Medium armor, not Light.
 - Potions of Healing and Potion of Heroism get back the text the conversion scrambled (checked against the official
   SRD 5.2.1 PDF).
+- Fifteen prices from the Weapons, Adventuring Gear and Tools tables: Alchemist's Fire, Basket, Bedroll, Blanket,
+  Caltrops, Chest, Component Pouch, Dart, Hand Crossbow, Javelin, Longbow, Parchment, Poisoner's Kit, Spear and
+  Traveler's Clothes.

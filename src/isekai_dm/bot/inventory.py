@@ -142,7 +142,8 @@ def attune(srd: Srd, store, server: str, player: str, text: str) -> str:
     name = item_name(srd, item)
     if item.attuned:
         return f"🕯️ At the next rest, {ch.name} will let go of the {name}."
-    return f"🕯️ At the next rest, {ch.name} will attune to the {name}. One change a rest."
+    wear = " It works while it's worn or in hand: use /item wear." if item.magic.slot and not item.worn else ""
+    return f"🕯️ At the next rest, {ch.name} will attune to the {name}. One change a rest.{wear}"
 
 
 def give(srd: Srd, store, server: str, player: str, text: str, to: str) -> Done:

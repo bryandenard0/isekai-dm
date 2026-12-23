@@ -21,7 +21,8 @@ jobs:
       matrix:
         include:
           - {part: rules and bot, tests: "tests --ignore-glob=*_balance.py"}
-          - {part: gifts and classes, tests: tests/test_gift_balance.py tests/test_class_balance.py}
+          - part: gifts, classes and treasure
+            tests: tests/test_gift_balance.py tests/test_class_balance.py tests/test_treasure_balance.py
           - {part: casters, tests: tests/test_caster_balance.py}
     steps:
       - uses: actions/checkout@v5

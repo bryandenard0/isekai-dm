@@ -21,6 +21,8 @@ def _notes(srd: Srd, ch: Character, item: Item, *, short: bool) -> str:
         bits.append("a prize: it can't be sold")
     if m is not None and m.attune and not item.attuned:
         bits.append("attunes at the next rest" if ch.focus == item.id else "needs attunement to work")
+    if m is not None and m.slot and not item.worn:
+        bits.append("not in use: /item wear")
     said = f" ({'; '.join(bits)})" if bits else ""
     line = f": {m.line}" if m is not None and m.line and not short and m.key != SCROLL else ""
     return said + line

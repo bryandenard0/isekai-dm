@@ -57,13 +57,13 @@ def owed_prize(store, server: str, player: str) -> str | None:
 
 
 def pay_owed(srd: Srd, store, server: str, players: list[str], rng: random.Random) -> list[str]:
-    """Every prize these players are still owed, one line each."""
-    lines = []
+    """Every prize these players are still owed, one line each, after a line for the tournament."""
+    won_by: dict[str, list[str]] = {}
     for p in players:
         with store.locked():
             won = owed_prize(store, server, p)
             if won:
                 prize = award(srd, store, server, p, won, rng)
-                lines.append(f"🏆 A messenger from {won} finds the champion. "
-                             + prize_line(store.character_of(server, p).name, prize))
-    return lines
+                won_by.setdefault(won, []).append(prize_line(store.character_of(server, p).name, prize))
+    return [line for won, prizes in won_by.items() for line in
+            (f"🏆 A messenger from {won} is here, with what a champion is owed.", *prizes)]

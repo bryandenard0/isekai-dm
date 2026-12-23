@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 
 from isekai_dm.rules.character import Character
-from isekai_dm.rules.reskins import resolve_weapon
-from isekai_dm.srd import Srd, load_srd
+from isekai_dm.rules.reskins import RESKINS, resolve_weapon
+from isekai_dm.srd import Srd, load_srd, normalize
 
 GP = 100                                                     # money is counted in copper pieces
 UNITS = {"cp": 1, "sp": 10, "ep": 50, "gp": GP, "pp": 10 * GP}
@@ -141,11 +141,15 @@ def scroll_spells(srd: Srd) -> list[str]:
     return [srd.spell(s)["index"] for s in SCROLL_SPELLS]
 
 
+def _is_weapon(srd: Srd, key: str) -> bool:
+    """Asked of every item in a pack, so it never goes through resolve_weapon's search for a near miss."""
+    return normalize(key) in RESKINS or "weapons" in categories(srd.equipment(key))
+
+
 def _base_name(srd: Srd, base: str) -> str:
-    try:
+    if _is_weapon(srd, base):
         return resolve_weapon(srd, base).display_name.split(" (")[0]
-    except KeyError:
-        return srd.equipment(base)["name"]
+    return srd.equipment(base)["name"]
 
 
 def item_name(srd: Srd, item: Item) -> str:
@@ -248,11 +252,9 @@ def kind_of(srd: Srd, item: Item) -> str | None:
         return item.magic.slot
     if item.key == SHIELD:
         return "shield"
-    try:
-        resolve_weapon(srd, item.key)
+    if _is_weapon(srd, item.key):
         return "weapon"
-    except KeyError:
-        return "armor" if "armor" in categories(srd.equipment(item.key)) else None
+    return "armor" if "armor" in categories(srd.equipment(item.key)) else None
 
 
 def usable_by(srd: Srd, ch: Character, item: Item) -> bool:

@@ -185,6 +185,22 @@ Characters level up by story, not experience points: up to level 3 in the tutori
 - **Between sessions:** everyone takes a Long Rest when a session starts, unless a fight is still on: hit points, spell slots and abilities come back.
 - **During a session:** ask the DM for a breather. The DM calls a Short Rest (at most two a session) or a Long Rest (at most one) when the party is safe. On a Short Rest the bot spends Hit Dice for whoever is hurt and restores what a Short Rest restores.
 
+### Treasure, gear and shops
+
+Finding treasure is a house rule, always labeled: SRD 5.2.1 has the items and their worth, but no tables for finding them. The engine rolls everything; the DM only describes it.
+
+- **After a won fight** the party splits coins worth more the harder the fight was, and may find items. Everyone who can use an item rolls a d20 for it, and the highest takes it. Enemies that ran off keep their purses, and tournament matches give nothing. Fights where nobody has finished the tutorial give coins and Common items only.
+- **What you carry:** **`/inventory`** shows your gold, what's in use, what's attuned and what's in the pack. **`/item wear`** and **`/item remove`** put things on and take them off.
+- **Attunement:** some magic needs it, three items at most. **`/item attune`** picks an item for your next rest, or lets one go.
+- **Sharing:** **`/item give <item> <ally>`** and **`/item pay <amount> <ally>`** (`25 gp`, `3 sp`).
+- **Potions, wands and scrolls:** **`/item use`**, with a target or a square if it needs one. In a fight it joins your plan, or just write it: "I give Mira my healing potion". A scroll works if its spell is on your class's list. Outside a fight, healing works at once.
+- **Shops:** ask the DM to find one. **`/shop`** shows what it sells, **`/buy`** and **`/sell`** trade. A village has simple gear, a town all of it and a few scrolls, a city also diamonds and a few magic items. Prices are the SRD's, so a discount is story only. Shops pay half, and full price for gems.
+- **Bringing a friend back:** *Revivify* uses up a 300 gp Diamond, or a Spell Scroll of Revivify. If the fight is won with a dead friend on the ground, whoever can cast it does.
+- **Champions** win a Rare item that lasts and that their class can use. It can be given away, never sold. Champions from before there were prizes get theirs when their next session starts.
+- **Trading and changing gear wait** until a fight is over.
+
+`isekai-dm bot --dry-run treasure` shows a fight's treasure, an attunement, a potion, a scroll, a shop, a Revivify and a champion's prize, offline.
+
 ### Death, for graduates
 
 Finishing the tutorial makes fights real. Characters still in the tutorial stay safe wherever they are, so a mixed party is safe for its newcomers.

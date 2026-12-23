@@ -113,7 +113,7 @@ Built: [the plan](plans/2027-01-07-monster-spells.md). `isekai-dm bot --dry-run 
 
 ### Plan 13: Treasure and magic items
 
-Written: [the plan](plans/2027-01-08-treasure-and-magic-items.md).
+Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot --dry-run treasure` shows it.
 
 - **Treasure after a fight:** coins and items scaled by the monsters' challenge ratings, from the SRD's magic items. Rolled by code; the DM only describes it.
 - **Inventory and attunement:** three attuned items at most, and attuning takes a short rest. `/inventory`, plus giving an item to another character.

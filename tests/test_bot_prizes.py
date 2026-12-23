@@ -87,7 +87,8 @@ def test_every_class_has_a_prize():
 def test_a_past_champion_is_paid(old):
     past(old.store)
     replies = old.command("g", "u1", "session_start")
-    assert any(r.channel == "t1" and "Kaito" in r.text and "Mira" in r.text and CUP in r.text for r in replies)
+    [r] = [r for r in replies if "🏆" in r.text]
+    assert r.channel == "t1" and "Kaito" in r.text and "Mira" in r.text and r.text.count(CUP) == 1
     assert len(prizes(old.store, "u1")) == len(prizes(old.store, "u2")) == 1
     assert any(e.kind == "note" and "prize" in e.text for e in old.store.read_log("g", "Lanterns"))
     old.command("g", "u1", "session_end")

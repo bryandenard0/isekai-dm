@@ -235,3 +235,20 @@ def test_a_disbanded_partys_fight_is_over(core):
     give(core, "u1", "boots-of-elvenkind")
     [r] = say(core, "u1", "item_wear", item="boots")
     assert r.text.startswith("✅")
+
+
+def test_it_says_when_magic_isnt_worn(core):
+    """Attuned but still in the pack, a cloak does nothing: the player is told."""
+    give(core, "u1", "cloak-of-protection", "stone-of-good-luck", "eyes-of-the-eagle")
+    [r] = say(core, "u1", "item_attune", item="cloak of protection")
+    assert "/item wear" in r.text
+    text = say(core, "u1", "inventory")[0].text
+    line = {n: next(x for x in text.split("\n") if x.startswith(f"• **{n}")) for n in
+            ("Cloak of Protection", "Stone of Good Luck", "Eyes of the Eagle")}
+    assert "not in use" in line["Cloak of Protection"] and "not in use" in line["Eyes of the Eagle"]
+    assert "not in use" not in line["Stone of Good Luck"]
+    say(core, "u1", "item_wear", item="cloak of protection")
+    text = say(core, "u1", "inventory")[0].text
+    assert "not in use" not in next(x for x in text.split("\n") if x.startswith("• **Cloak of Protection"))
+    [r] = say(core, "u1", "item_attune", item="cloak of protection")
+    assert "/item wear" not in r.text
