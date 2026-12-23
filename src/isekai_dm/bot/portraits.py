@@ -19,6 +19,7 @@ from isekai_dm.bot.profiles import change_profile, load_profile
 
 DAY = 86_400
 REROLL_DAYS = 30
+UNUSED_DAYS, WARN_DAYS = 90, 7
 LOOK_WORDS, LOOK_LETTERS = 80, 600
 NO_LOOK = "Tell the artist how you look first: /portrait describe, in under 80 words."
 OFFER = ("🎨 Shall the artist paint you? Your description goes to OpenAI, which makes the picture. If you're under 18, "
@@ -183,6 +184,64 @@ def clear_dropped(store, gallery: Gallery, server: str, name: str) -> None:
 def portrait_of(store, gallery: Gallery, server: str, name: str) -> bytes | None:
     portrait = load_profile(store, server, name)["portrait"]
     return gallery.load(server, portrait["kept"]) if portrait else None
+
+
+# --- how long they're kept -----------------------------------------------------------------------------
+def _goes_at(portrait: dict, now: float) -> float:
+    """When an unused portrait may go: after 90 days, and never less than 7 after the admins were told."""
+    told = now if portrait["warned"] is None else portrait["warned"]
+    return max(portrait["used"] + UNUSED_DAYS * DAY, told + WARN_DAYS * DAY)
+
+
+def _unused(profile: dict, now: float) -> bool:
+    p = profile.get("portrait")
+    return bool(p and not p["forever"] and not profile.get("painting")
+                and now - p["used"] >= (UNUSED_DAYS - WARN_DAYS) * DAY)
+
+
+def needs_tending(store, server: str, now: float) -> bool:
+    return any(p.get("portrait") and (p["portrait"]["drop"] or _unused(p, now)) for _, p in store.profiles(server))
+
+
+def tend(store, gallery: Gallery, server: str, now: float) -> list[tuple[str, str, float]]:
+    """The daily look: finish deletions, and let go of what's been unused for 90 days. Returns whom to warn about, as
+    (name, picture, when it goes); `warned` says a warning was posted, and only then do the 7 days start."""
+    warn = []
+    for key, profile in store.profiles(server):
+        portrait = profile.get("portrait")
+        if portrait and portrait["drop"]:
+            clear_dropped(store, gallery, server, key)
+        if not _unused(profile, now):
+            continue
+        name, goes = store.display_name(server, key), _goes_at(portrait, now)
+        if portrait["warned"] is None:
+            warn.append((name, portrait["kept"], goes))
+        elif now >= goes:
+            try:
+                forget(store, gallery, server, key)
+                log.info("A portrait unused for %d days was deleted.", UNUSED_DAYS)
+            except GalleryError as e:
+                log.warning("%s It's tried again tomorrow.", e)
+    return warn
+
+
+def warned(store, server: str, picture_id: str, now: float) -> None:
+    name = holder(store, server, picture_id)
+    if name:
+        change_profile(store, server, name, lambda p: p["portrait"].update(warned=now))
+
+
+def forget(store, gallery: Gallery, server: str, name: str) -> None:
+    """Delete a character's portrait: the files first, then the record, so nothing is lost sight of."""
+    portrait = load_profile(store, server, name)["portrait"]
+    for picture_id in [*portrait["drop"], portrait["new"], portrait["kept"]]:
+        if picture_id:
+            gallery.delete(server, picture_id)
+    change_profile(store, server, name, lambda p: p.update(portrait=None))
+
+
+def keep_forever(store, server: str, name: str) -> None:
+    change_profile(store, server, name, lambda p: p["portrait"].update(forever=True))
 
 
 def touch(store, server: str, name: str, now: float) -> None:

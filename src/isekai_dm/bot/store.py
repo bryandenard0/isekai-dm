@@ -201,6 +201,11 @@ class SqlStore:
                           (server, _key(name)))
         return (rows[0][0], Character.from_dict(json.loads(rows[0][1]))) if rows else None
 
+    def display_name(self, server: str, key: str) -> str:
+        """A character's name as it's written, from the key of its profile. The fallen's too."""
+        rows = self._exec("SELECT data FROM characters WHERE server = ? AND name_key = ?", (server, _key(key)))
+        return Character.from_dict(json.loads(rows[0][0])).name if rows else key.title()
+
     def fallen_named(self, server: str, name: str) -> tuple[str, Character] | None:
         """A character who has left the story, by its resting name ("Kaito (fallen)"), or by its old name."""
         for key in (_key(name), _key(f"{name} (fallen)"), _key(f"{name} (retired)")):

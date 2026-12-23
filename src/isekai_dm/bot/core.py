@@ -90,7 +90,7 @@ from isekai_dm.bot.fights import (
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
-from isekai_dm.bot.gallery import Gallery, open_gallery
+from isekai_dm.bot.gallery import Gallery, GalleryError, open_gallery
 from isekai_dm.bot.hound import IN_A_FIGHT as HOUND_IN_A_FIGHT
 from isekai_dm.bot.hound import bring_back, checked_name, fallen_line, hound_text
 from isekai_dm.bot.lessons import (
@@ -230,6 +230,8 @@ class Reply:
     dm: str | None = None        # send privately to this player
     buttons: tuple[Button, ...] = ()
     edit: bool = False           # replace the message whose button was pressed (and drop its buttons)
+    server: str | None = None    # with admin, when no command is being answered: whose admin channel
+    warned: str | None = None    # with admin: once posted, call BotCore.portrait_warned with this
     message_id: str | None = None  # with admin: edit this admin-channel message instead of posting
     private_thread: str | None = None  # create a private thread with this name for `for_player`, then call
     for_player: str | None = None      # BotCore.void_thread_created
@@ -276,6 +278,7 @@ class Turn:
     plan: str | None = None      # a fight: read this player's message (lines) into a plan
     private: bool = False        # with plan: it came from /plan, so the answer goes to the player alone
     fight_round: bool = False    # a fight: play out the round
+    portraits: bool = False      # the daily look at the server's portraits (it may delete files, so not in due)
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -323,6 +326,7 @@ class BotCore:
         self.painter = painter or make_painter(settings)
         self.gallery = gallery or open_gallery(settings.art_url)
         self._painting: set[str] = set()                 # portraits asked for and not finished
+        self._tended: dict[str, float] = {}              # when each server's portraits were last looked at
         self._tidied: set[str] = set()                   # servers whose lost paintings were given back since the start
         self.heartbeat = Heartbeat(settings.heartbeat_file) if settings.heartbeat_file else None
         self._last_beat_log: float | None = None
@@ -668,14 +672,16 @@ class BotCore:
         portraits.touch(self.store, server, name, self.clock())
         return [Reply(f"🎨 **{name}**", channel=party["thread"], image=enlarge(png), image_name="portrait.png")]
 
-    def _art_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+    def _art_press(self, server: str, player: str, custom_id: str, is_admin: bool) -> list[Reply]:
         try:
             _prefix, _kind, target, action, owner, what = custom_id.split(":", 5)
         except ValueError:
             return [Reply("That button isn't one of mine.", ephemeral=True)]
-        if target != server or owner != player:
+        if target != server or (owner != player and action != "forever"):
             return [Reply("That isn't your choice to make.", ephemeral=True)]
         try:
+            if action == "forever":
+                return self._forever_press(server, what, is_admin)
             if action in ("new", "old"):
                 name = portraits.choose(self.store, self.gallery, server, player, what, action == "new")
                 return [Reply(f"✔️ You kept the {action} one.", edit=True), self._portrait_reply(server, player, name)]
@@ -715,6 +721,43 @@ class BotCore:
             return [Reply(f"🎨 **{job.name}**. See it again, share it or try another with /portrait.",
                           image=enlarge(png), image_name="portrait.png", **where)]
         return [self._portrait_reply(job.server, job.player, portraits.holder(self.store, job.server, job.id))]
+
+    def _tend_portraits(self, server: str) -> list[Reply]:
+        return [Reply(f"🎨 Nobody has used {name}'s portrait for a long while. It's deleted <t:{int(goes)}:D> unless "
+                      "it's used before then.", admin=True, server=server, warned=picture,
+                      buttons=(Button("Keep forever", f"isekai:art:{server}:forever:admin:{picture}", "success"),))
+                for name, picture, goes in portraits.tend(self.store, self.gallery, server, self.clock())]
+
+    def portrait_warned(self, server: str, picture_id: str) -> None:
+        """The adapter posted a warning in the admin channel: its 7 days start now."""
+        portraits.warned(self.store, server, picture_id, self.clock())
+
+    def _forever_press(self, server: str, picture_id: str, is_admin: bool) -> list[Reply]:
+        require_admin(is_admin, self.settings)
+        with self.store.locked():
+            key = portraits.holder(self.store, server, picture_id)
+            if key is None:
+                raise BotError("That portrait is already gone.")
+            portraits.keep_forever(self.store, server, key)
+        return [Reply(f"🎨 {self.store.display_name(server, key)}'s portrait is kept forever.", edit=True)]
+
+    def _portrait_named(self, server: str, name: str) -> str:
+        if not load_profile(self.store, server, name)["portrait"]:
+            raise BotError(f"There is no portrait of {name}.")
+        return self.store.display_name(server, name)
+
+    def _cmd_admin_portrait_keep(self, server, player, name: str):
+        name = self._portrait_named(server, name)
+        portraits.keep_forever(self.store, server, name)
+        return [Reply(f"🎨 {name}'s portrait is kept forever.", ephemeral=True)]
+
+    def _cmd_admin_portrait_delete(self, server, player, name: str):
+        name = self._portrait_named(server, name)
+        try:
+            portraits.forget(self.store, self.gallery, server, name)
+        except GalleryError as e:
+            raise BotError(f"{e} Try again in a while.") from None
+        return [Reply(f"🎨 {name}'s portrait is deleted. Their next one is free.", ephemeral=True)]
 
     # --- retiring ---------------------------------------------------------------------------------
     def _cmd_retire(self, server, player):
@@ -831,7 +874,10 @@ class BotCore:
     def _cmd_session_start(self, server, player):
         session = start_session(self.store, server, player, self.clock())
         party = party_of(self.store, server, player)
-        names = ", ".join(member_names(self.store, server, {"members": session["players"]}))
+        present = member_names(self.store, server, {"members": session["players"]})
+        names = ", ".join(present)
+        for name in present:
+            portraits.touch(self.store, server, name, self.clock())
         if party.get("thread"):
             self._openings.append(Turn(server, party["name"], party["thread"], opening=True))
         fight = load_fight(self.store, server, party["name"], self.clock())
@@ -1020,7 +1066,7 @@ class BotCore:
         if custom_id.startswith("isekai:duel:"):
             return self._duel_press(server, player, custom_id)
         if custom_id.startswith("isekai:art:"):
-            return self._art_press(server, player, custom_id)
+            return self._art_press(server, player, custom_id, is_admin)
         try:
             _prefix, action, target_server, request_id = custom_id.split(":", 3)
         except ValueError:
@@ -1087,6 +1133,11 @@ class BotCore:
             self._tidied.add(server)
             portraits.forget_unfinished(self.store, server, self._painting)
         turns: list[Turn] = []
+        for server in servers:
+            if now - self._tended.get(server, float("-inf")) >= portraits.DAY:
+                self._tended[server] = now
+                if portraits.needs_tending(self.store, server, now):
+                    turns.append(Turn(server, "", "", portraits=True))
         for server in servers:                       # wrap-ups first, so a new session's recap can use them
             for job in self.store.wrapups(server):
                 party = self.store.load_party(server, job["party"]) or {}
@@ -1133,6 +1184,8 @@ class BotCore:
 
     def run(self, turn: Turn) -> list[Reply]:
         """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
+        if turn.portraits:
+            return self._tend_portraits(turn.server)
         if turn.void:
             return self._void_turn(turn)
         if turn.plan:
@@ -1844,6 +1897,7 @@ class BotCore:
         if fight is None or fight.announced:
             return []
         fight.announced = True
+        self._faces_used(server, fight)
         hints = self._ability_hints(server, fight)
         save_fight(self.store, server, fight)
         more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
@@ -1865,6 +1919,10 @@ class BotCore:
                 fight.hinted.setdefault(name, []).append(hint[0])
                 out.append(Reply(hint[1], dm=player))
         return out
+
+    def _faces_used(self, server: str, fight) -> None:
+        for name in fight.fighters.values():
+            portraits.touch(self.store, server, name, self.clock())
 
     def _board_reply(self, fight, viewer: str, *, overlay=None, glow: bool = False, **kw) -> Reply:
         """A viewer's own board: the image, or the text board without Pillow."""
@@ -1995,6 +2053,7 @@ class BotCore:
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""
         fight = self._my_fight(server, player)
         name = fight.fighters[player]
+        self._faces_used(server, fight)
         if view == "text":
             return [Reply(board_text(fight, name), ephemeral=True)]
         overlay = None

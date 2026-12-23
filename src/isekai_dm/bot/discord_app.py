@@ -135,6 +135,9 @@ async def post_replies(client, replies: list[Reply]) -> None:
         if r.dm:
             await send_dm(client, r.dm, r)
             continue
+        if r.admin:
+            await post_admin(client.core, client.get_guild(int(r.server)), r)
+            continue
         channel = client.get_channel(int(r.channel))
         if channel is None:
             channel = await client.fetch_channel(int(r.channel))
@@ -175,7 +178,9 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
         await message.edit(content=r.text, view=make_view(r.buttons))
         return
     message = await channel.send(r.text, view=make_view(r.buttons))
-    if r.buttons:
+    if r.warned:
+        core.portrait_warned(str(guild.id), r.warned)
+    elif r.buttons:
         core.request_posted(str(guild.id), r.buttons[0].custom_id.split(":")[3], str(message.id))
 
 
@@ -335,7 +340,8 @@ class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
 
     async def callback(self, interaction) -> None:
         core: BotCore = interaction.client.core
-        replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id)
+        replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id,
+                              is_admin=has_admin_role(interaction.user, core.settings))
         await apply_replies(core, interaction, replies)
 
 
@@ -634,6 +640,16 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     @app_commands.command(name="lessons", description="What a character has learned so far (yours, or anyone's)")
     async def lessons(interaction: discord.Interaction, name: str | None = None) -> None:
         await run(interaction, "lessons", name=name)
+
+    faces = app_commands.Group(name="portrait", description="Keep or delete a character's portrait", parent=admin)
+
+    @faces.command(name="keep", description="Keep a character's portrait forever, used or not")
+    async def portrait_keep(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_portrait_keep", name=name)
+
+    @faces.command(name="delete", description="Delete a character's portrait")
+    async def portrait_delete(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_portrait_delete", name=name)
 
     lore = app_commands.Group(name="lore", description="The world bible: what play has established", parent=admin)
     kinds = [app_commands.Choice(name=k, value=k) for k in KINDS]

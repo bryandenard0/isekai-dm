@@ -146,7 +146,7 @@ def test_the_command_tree(core):
     assert _names(bot.tree.get_commands()) == {
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
         "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
-        "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
+        "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
         "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
         "board", "bracket", "senpai", "portrait", "admin setup", "ability", "hound", "inventory", "item wear", "item remove",
@@ -645,3 +645,29 @@ def test_the_painting_happens_even_if_the_answer_fails(srd, tmp_path):
             await coro
     asyncio.run(main())
     assert core.command("7", "1", "portrait")[0].image       # and the player isn't stuck with "already painting"
+
+
+def test_the_warning_reaches_the_admins(srd, tmp_path):
+    from isekai_dm.ai.painter import FakePainter
+    from isekai_dm.bot.discord_app import tick_once
+    from isekai_dm.bot.portraits import DAY
+    core = _artist(srd, tmp_path, FakePainter())
+    job = core.button("7", "1", core.command("7", "1", "portrait")[0].buttons[0].custom_id)[0].job
+    core.paint(job)
+    record = lambda: core.store.load_profile("7", "Kaito")["portrait"]
+    core.clock = lambda: 83 * DAY
+    client = FakeClient(core)
+    client.get_guild = lambda gid: SimpleNamespace(id=gid, text_channels=[])
+    asyncio.run(tick_once(client, ["7"]))
+    assert record()["warned"] is None                      # no admin channel: nobody was told
+    desk = FakeChannel(6, "isekai-admin")
+    client.get_guild = lambda gid: SimpleNamespace(id=gid, text_channels=[desk])
+    core.clock = lambda: 84 * DAY
+    asyncio.run(tick_once(client, ["7"]))
+    assert "Kaito" in desk.sent[0] and record()["warned"] == 84 * DAY
+    [button] = desk.views[0].children
+    boss = interaction(user=3, roles=["isekai-admin"], client=client)
+    press = CoreButton.__new__(CoreButton)
+    press.item = SimpleNamespace(custom_id=button.custom_id)
+    asyncio.run(CoreButton.callback(press, boss))
+    assert record()["forever"] and boss.sent[0][0] == "edit"
