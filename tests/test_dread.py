@@ -255,3 +255,17 @@ def test_a_fight_saved_without_dread_hands_loads(srd, dread):
     enc, _, _ = fight(srd, dread(), [])
     del enc.__dict__["dread_hands"]
     assert pickle.loads(pickle.dumps(enc)).dread_hands == {}
+
+
+@pytest.mark.parametrize("off", [[], ["revenging-strike"]])
+def test_out_of_reach_the_other_answer_isnt_held_back(srd, dread, off):
+    """A long reach leaves no one to punch, so Bloodied But Unbowed doesn't wait for a punch that can't come."""
+    layout = {"size": [8, 8], "terrain": {}, "party_start": ["A4"], "light": "bright", "positions": {"ogre-1": "C4"}}
+    enc, me, _ = board_fight(srd, dread(), [], layout, monsters=[("bugbear-warrior", "ogre-1")])
+    enc.dread_hands[me.id], enc.auto_reactions = 10, {me.id: off}
+    enc.end_turn()
+    enc.start_turn()
+    me.hp, enc.rng = 11, FixedRng([15, 3, 3, 3, 3])
+    long = next(a["name"] for a in srd.monster("bugbear-warrior")["actions"] if "10 ft" in a["desc"])
+    attack_with_reactions(enc, srd, me.id, long)
+    assert 0 < me.hp < 11 and [k for _, k in enc.reacted] == ["bloodied-but-unbowed"]

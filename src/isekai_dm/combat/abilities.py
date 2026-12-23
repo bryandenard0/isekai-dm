@@ -59,6 +59,12 @@ def fold(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
 
 
+def same_name(text: str, name: str) -> bool:
+    """Whether the text is this name, in any alphabet, whatever its capitals and punctuation."""
+    text = str(text)
+    return text.strip().casefold() == name.casefold() or (fold(text) != "" and fold(text) == fold(name))
+
+
 # --- what the entries run -----------------------------------------------------------------------------
 def _near(enc, me, c, feet: int) -> bool:
     return enc.board is None or (c.id in enc.board.positions and enc.board.distance_between(me.id, c.id) <= feet)
@@ -348,6 +354,8 @@ ABILITY_NAMES = {a.key: a.name for a in _CLASS} | {k: m.name for k, m in METAMAG
     k: name for k, (name, _) in _INVOKED.items()} | {"gift": "Gift", "off-hand-attack": "Off-hand Attack", "cleave": "Cleave",
     "punch-and-grab": "Punch and Grab", "move-hex": "Move Hex"}
 
+ABILITY_OPTIONS = {*GRABS, "grapple-prone", *BITES} | {o for a in _CLASS for o in a.options}
+
 
 def _trick_ability(g: UniqueGift, level: int) -> Ability | None:
     """A unique Gift that is used, not one that answers by itself or works only in the story."""
@@ -433,8 +441,6 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
     mine, want = abilities_for(srd, ch), fold(text)
     if want == fold("my gift"):
         want = text = "gift"
-    if ch.hound and want == fold(ch.hound["name"]):
-        want = text = "hound"
     for a in mine:
         if want in (fold(a.key), fold(a.name)):
             return a
@@ -449,6 +455,8 @@ def find_ability(srd: Srd, ch: Character, text: str) -> Ability:
                 raise ActionError(not_in_a_fight(g))
             raise ActionError(f"{g.name} is always on: {power_text(g, ch.level)}")
         raise ActionError(f"{g.name} fires by itself ({TRIGGERS[g.trigger].text[0].lower()}{TRIGGERS[g.trigger].text[1:]}).")
+    if ch.hound and same_name(text, ch.hound["name"]):                 # last: a real ability's name comes first
+        return next(a for a in mine if a.key == "hound")
     part = [a for a in mine if len(want) > 2 and want in fold(a.name)]
     if len(part) == 1:
         return part[0]

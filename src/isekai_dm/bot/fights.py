@@ -24,6 +24,7 @@ from isekai_dm.combat.abilities import (
     hide_lines,
     metamagic_of,
     run_ability,
+    same_name,
 )
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
@@ -412,7 +413,9 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
 
 def _names_the_hound(enc: Encounter, me: Combatant, weapon: str | None) -> bool:
     dog = next((c for c in enc.combatants.values() if c.owner == me.id), None)
-    return bool(weapon and dog) and fold(weapon) in (fold(dog.name), fold(me.character.hound["name"]), "hound", "houndsbite")
+    if not weapon or dog is None or fold(weapon) in {fold(w) for w in me.character.weapons} | {"unarmedstrike"}:
+        return False                                   # a real weapon's name comes first
+    return any(same_name(weapon, n) for n in (dog.name, me.character.hound["name"], "hound", "hound's bite"))
 
 
 def attack_names(fight: Fight, me: Combatant, before: list[dict]) -> list[str]:

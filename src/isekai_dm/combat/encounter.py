@@ -584,7 +584,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             attacker.character = spend(srd, attacker.character, "moxie")
         sacred_note = self._start_sacred_weapon(srd, attacker, weapon_or_action) if sacred_weapon else None
         dread_note = self.raise_dread_hand(srd) if dread_hand else None
-        self.avenger = target.id if revenge and not ranged else None
+        self.avenger = (target.id if revenge and not ranged and self._punch_back_at(srd, target, attacker) is not None
+                        else None)                     # no punch can reach: Bloodied But Unbowed needn't wait for it
         result = self._resolve_attack(srd, attacker, target, weapon_or_action, within_5ft=within_5ft,
                                       ranged=ranged, two_handed=two_handed, ally_adjacent=ally_adjacent,
                                       attack_action=not reaction, damage_hook=hook, attack_hook=attack_hook,

@@ -11,7 +11,7 @@ from test_bot_picks import change, me
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.fights import FightError, check_steps, save_fight, start_fight
-from isekai_dm.bot.hound import DEFAULT_NAMES
+from isekai_dm.bot.hound import DEFAULT_NAMES, fallen_line
 from isekai_dm.bot.levelups import apply_level_up, milestone, suggested_choices
 from isekai_dm.bot.parties import create_party, invite, join
 from isekai_dm.bot.picks import options_text
@@ -297,3 +297,39 @@ def test_a_new_dog_after_a_long_rest_is_told(owner):
     core = table(replace(owner, hound={**owner.hound, "hp": 0, "fallen": True}))
     lines = party_rest(SRD, core.store, "g", "Lanterns", "long", random.Random(1))
     assert any("Biscuit" in x for x in lines) and not dog_of(core)["fallen"]
+
+
+# --- from the review ---------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["Club", "club", "Dagger", "Unarmed Strike", "Haymaker", "Brace Up", "Cross Counter",
+                                  "Gift", "Bite", "Hound's Bite", "Push", "Two-Bites", "Rage", "Hex"])
+def test_a_hound_cant_be_named_after_something_a_plan_says(owner, name):
+    core = table(owner)
+    [r] = hound(core, name=name)
+    assert r.ephemeral and dog_of(core)["name"] == "Biscuit" and "✅" not in r.text
+
+
+def strike(weapon):
+    return {"kind": "attack", "target": "Goblin Warrior 1", "weapon": weapon}
+
+
+@pytest.mark.parametrize(("name", "step", "kind", "ability_key"), [
+    ("Club", strike("Club"), "attack", None), ("Unarmed Strike", strike("unarmed strike"), "attack", None),
+    ("Brace Up", ability("Brace Up"), "ability", "brace-up")])
+def test_weapons_and_abilities_win_over_a_hounds_name(owner, name, step, kind, ability_key):
+    f = now_fight(table(replace(owner, hound={**owner.hound, "name": name}), fight=True))
+    [s] = check_steps(f, "u1", [step])
+    assert s["kind"] == kind and s.get("name") == ability_key
+
+
+def test_a_name_in_another_alphabet_matches_only_itself(owner):
+    f = now_fight(table(replace(owner, hound={**owner.hound, "name": "Шарик"}), fight=True))
+    [s] = check_steps(f, "u1", [strike("шарик")])
+    assert s["name"] == "hounds-bite"
+    with pytest.raises(FightError):
+        check_steps(f, "u1", [ability("???", target="Goblin Warrior 1")])
+
+
+def test_no_way_back_is_offered_once_its_too_late(owner):
+    ch = replace(owner, hound={**owner.hound, "hp": 0, "fallen": True})
+    assert "action:revive" in fallen_line(ch)
+    assert fallen_line(replace(ch, hound={**ch.hound, "gone": True})) is None

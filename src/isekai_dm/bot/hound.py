@@ -4,6 +4,8 @@ from __future__ import annotations
 from isekai_dm.bot import BotError
 from isekai_dm.bot.parties import party_of
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.abilities import ABILITY_NAMES, ABILITY_OPTIONS, same_name
+from isekai_dm.combat.reactions import REACTIONS
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.hound import DEFAULT_NAME, REVIVE_COST, hound_ac, hound_max_hp, revive
 from isekai_dm.srd import Srd, SrdLookupError
@@ -11,7 +13,7 @@ from isekai_dm.srd import Srd, SrdLookupError
 DEFAULT_NAMES = (DEFAULT_NAME, "Rusty", "Pepper", "Bruno", "Maple")
 LONGEST = 20
 NAME_RULE = f"A hound's name is 1 to {LONGEST} letters, with spaces, hyphens or apostrophes between them."
-RESERVED = ("me", "myself", "self", "hound")            # words a plan already uses for someone else
+RESERVED = ("me", "myself", "self", "hound", "bite", "gift")      # words a plan already uses for something else
 IN_A_FIGHT = "Not during a fight: rename your hound once it's over."
 ORDERS = ("**In a fight** it follows you and Dodges until you give it an order:\n"
           "• /ability name:Hound uses your Bonus Action. Options: bite, grapple, push, dash, disengage, help.\n"
@@ -29,7 +31,15 @@ def _taken(srd: Srd, store, server: str, player: str) -> set[str]:
             out.add(ch.name)
             if ch.hound and member != player:
                 out.add(ch.hound["name"])
-    return {n.casefold() for n in out} | set(RESERVED)
+    return {n.casefold() for n in out}
+
+
+def _means_something(srd: Srd, name: str) -> bool:
+    """Whether a plan already uses this word: a weapon or other gear, a spell, an ability, one of their options, or a
+    reaction."""
+    words = {*RESERVED, *ABILITY_NAMES.values(), *ABILITY_OPTIONS, *(r.name for r in REACTIONS),
+             *(r["name"] for r in srd.equipment_records()), *(r["name"] for r in srd.spells()), "Unarmed Strike"}
+    return any(same_name(name, w) for w in words)
 
 
 def free_name(srd: Srd, store, server: str, player: str) -> str:
@@ -45,6 +55,8 @@ def checked_name(srd: Srd, store, server: str, player: str, text: str) -> str:
     if not (1 <= len(name) <= LONGEST and name[0].isalpha() and name[-1].isalpha()
             and all(c.isalpha() or c in " -'" for c in name)):
         raise BotError(NAME_RULE)
+    if _means_something(srd, name):
+        raise BotError(f"{name} already means something in a fight, so your hound wouldn't know who you meant. Pick another.")
     try:
         srd.monster(name)
         known = True                                   # a companion's own record, or a monster's
@@ -93,7 +105,7 @@ def bring_back(srd: Srd, ch: Character) -> tuple[Character, str]:
 
 def fallen_line(ch: Character) -> str | None:
     """After a fight: how to bring back the hound that fell in it."""
-    if ch.dead or not ch.hound or not ch.hound["fallen"]:
+    if ch.dead or not ch.hound or not ch.hound["fallen"] or ch.hound.get("gone"):
         return None
     return (f"🐕 {ch.hound['name']} has fallen. {ch.name} can bring them back with /hound action:revive "
             f"({REVIVE_COST} Moxie Points), until the party's next rest.")
