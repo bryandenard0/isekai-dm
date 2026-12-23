@@ -30,6 +30,7 @@ class Senpai:
     monster: str            # the SRD stat block they fight with
     personality: str
     voice: str
+    look: str = ""          # for the artist; optional
 
     @property
     def title(self) -> str:
@@ -67,7 +68,7 @@ def _senpai(path: Path, srd: Srd, name: str, body: str) -> Senpai:
             raise SenpaiError(f"{path}: {name or 'someone without a name'} needs a '- {key}:' line.")
     if len(name) > NAME_MAX:
         raise SenpaiError(f"{path}: {name} is too long a name; the most is {NAME_MAX} characters.")
-    s = Senpai(name, *(found[k.casefold()] for k in FIELDS))
+    s = Senpai(name, *(found[k.casefold()] for k in FIELDS), look=found.get("look", ""))
     try:
         m = srd.monster(s.monster)
     except SrdLookupError as e:

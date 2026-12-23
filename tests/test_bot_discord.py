@@ -146,11 +146,11 @@ def test_the_command_tree(core):
     assert _names(bot.tree.get_commands()) == {
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
         "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
-        "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
+        "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
         "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
-        "board", "bracket", "senpai", "admin setup", "ability", "hound", "inventory", "item wear", "item remove",
-        "item attune", "item use", "item give", "item pay", "shop", "buy", "sell"}
+        "board", "bracket", "senpai", "portrait", "admin setup", "ability", "hound", "inventory", "item wear", "item remove",
+        "item attune", "item look", "item use", "item give", "item pay", "shop", "buy", "sell"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
     assert [c.value for c in do.parameters[0].choices] == ["dodge", "dash", "disengage", "hide", "search", "help",
                                                          "grapple", "shove", "knock down", "escape", "let go"]
@@ -546,3 +546,128 @@ def test_a_notice_that_fails_doesnt_stop_the_turns(caplog):
                              get_channel=lambda cid: {9: t9}.get(cid), fetch_channel=fetch)
     asyncio.run(tick_once(client, ["7"]))
     assert t9.sent == ["🌙 paused", "Round 2"] and "gone" in caplog.text
+
+
+# --- Plan 16: portraits ------------------------------------------------------------------------------
+
+def _artist(srd, tmp_path, painter):
+    from isekai_dm.bot.gallery import open_gallery
+    from isekai_dm.bot.portraits import set_look
+    core = BotCore(SqliteStore(), srd, Settings(), clock=lambda: 0.0, rng=random.Random(1), painter=painter,
+                   gallery=open_gallery(str(tmp_path)))
+    for player, name in (("1", "Kaito"), ("2", "Mira")):
+        core.command("7", player, "pregen", name=name)
+        set_look(core.store, "7", name, "Tall, with a scar.")
+    return core
+
+
+async def _press_paint(core, user, **kw):
+    [offer] = core.command("7", str(user), "portrait")
+    i = interaction(user=user, client=FakeClient(core), **kw)
+    item = SimpleNamespace(custom_id=offer.buttons[0].custom_id)
+    assert re.fullmatch(CoreButton.__discord_ui_compiled_template__, item.custom_id)
+    button = CoreButton.__new__(CoreButton)
+    button.item = item
+    return i, CoreButton.callback(button, i)
+
+
+class Slow:
+    def __init__(self):
+        import threading
+
+        from isekai_dm.ai.painter import FakePainter
+        self.fake, self.go, self.now, self.most = FakePainter(), threading.Event(), 0, 0
+
+    def paint(self, prompt, who=""):
+        self.now += 1
+        self.most = max(self.most, self.now)
+        assert self.go.wait(5)
+        self.now -= 1
+        return self.fake.paint(prompt, who)
+
+
+def test_the_story_goes_on(srd, tmp_path):
+    from isekai_dm.ai.client import text_result
+    from isekai_dm.bot.discord_app import tick_once
+    painter = Slow()
+    core = _artist(srd, tmp_path, painter)
+    core.dm.client = SimpleNamespace(respond=lambda request: text_result("The fog lifts."))
+    core.command("7", "1", "party_create", name="Lanterns")
+    core.thread_created("7", "Lanterns", "9")
+    core.command("7", "1", "session_start")
+    t9 = FakeChannel(9)
+
+    async def main():
+        presses = [await _press_paint(core, u) for u in (1, 2)]
+        tasks = [asyncio.create_task(coro) for _, coro in presses]
+        while not painter.now:
+            await asyncio.sleep(0.01)
+        await asyncio.wait_for(tick_once(SimpleNamespace(core=core, get_channel={9: t9}.get), ["7"]), 5)
+        assert t9.sent == ["The fog lifts."] and not any(t.done() for t in tasks)
+        assert all("at work" in i.sent[0][1] for i, _ in presses)
+        painter.go.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), 10)
+        return [i for i, _ in presses]
+
+    for i in asyncio.run(main()):
+        kind, _text, private = i.sent[-1]
+        assert kind == "followup" and private
+    assert painter.most == 1
+
+
+def test_the_answer_is_late(srd, tmp_path):
+    from isekai_dm.ai.painter import FakePainter
+    core = _artist(srd, tmp_path, FakePainter())
+
+    async def main():
+        i, coro = await _press_paint(core, 1)
+
+        async def gone(*a, **kw):
+            raise discord.NotFound(SimpleNamespace(status=404, reason="Unknown Webhook"), "expired")
+        i.followup.send = gone
+        await coro
+    asyncio.run(main())
+    [r] = core.command("7", "1", "portrait")
+    assert r.image and r.buttons[0].label == "Reroll (2 left)"
+
+
+def test_the_painting_happens_even_if_the_answer_fails(srd, tmp_path):
+    from isekai_dm.ai.painter import FakePainter
+    core = _artist(srd, tmp_path, FakePainter())
+
+    async def main():
+        i, coro = await _press_paint(core, 1)
+
+        async def broken(*a, **kw):
+            raise discord.HTTPException(SimpleNamespace(status=500, reason="x"), "x")
+        i.response.edit_message = broken
+        with pytest.raises(discord.HTTPException):
+            await coro
+    asyncio.run(main())
+    assert core.command("7", "1", "portrait")[0].image       # and the player isn't stuck with "already painting"
+
+
+def test_the_warning_reaches_the_admins(srd, tmp_path):
+    from isekai_dm.ai.painter import FakePainter
+    from isekai_dm.bot.discord_app import tick_once
+    from isekai_dm.bot.portraits import DAY
+    core = _artist(srd, tmp_path, FakePainter())
+    job = core.button("7", "1", core.command("7", "1", "portrait")[0].buttons[0].custom_id)[0].job
+    core.paint(job)
+    record = lambda: core.store.load_profile("7", "Kaito")["portrait"]
+    core.clock = lambda: 83 * DAY
+    client = FakeClient(core)
+    client.get_guild = lambda gid: SimpleNamespace(id=gid, text_channels=[])
+    asyncio.run(tick_once(client, ["7"]))
+    assert record()["warned"] is None                      # no admin channel: nobody was told
+    desk = FakeChannel(6, "isekai-admin")
+    client.get_guild = lambda gid: SimpleNamespace(id=gid, text_channels=[desk])
+    core.clock = lambda: 84 * DAY
+    asyncio.run(tick_once(client, ["7"]))
+    assert "Kaito" in desk.sent[0] and record()["warned"] == 84 * DAY
+    [button] = desk.views[0].children
+    boss = interaction(user=3, roles=["isekai-admin"], client=client)
+    press = CoreButton.__new__(CoreButton)
+    press.item = SimpleNamespace(custom_id=button.custom_id)
+    asyncio.run(CoreButton.callback(press, boss))
+    assert record()["forever"] and boss.sent[0][0] == "edit"

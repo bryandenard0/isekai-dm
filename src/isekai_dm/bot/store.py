@@ -44,12 +44,14 @@ CREATE TABLE IF NOT EXISTS duels (
     server TEXT NOT NULL, duel_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, duel_id));
 CREATE TABLE IF NOT EXISTS creations (
     server TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, player));
+CREATE TABLE IF NOT EXISTS players (
+    server TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, player));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
 DUEL_MARK = "⚔"                    # starts a duel's id, and so never a party's name
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
-          "journals", "wrapups", "profiles", "creations", "fights", "tournaments", "duels")
+          "journals", "wrapups", "profiles", "creations", "fights", "tournaments", "duels", "players")
 
 
 @dataclass(frozen=True)
@@ -198,6 +200,11 @@ class SqlStore:
         rows = self._exec("SELECT player, data FROM characters WHERE server = ? AND name_key = ? AND alive = 1",
                           (server, _key(name)))
         return (rows[0][0], Character.from_dict(json.loads(rows[0][1]))) if rows else None
+
+    def display_name(self, server: str, key: str) -> str:
+        """A character's name as it's written, from the key of its profile. The fallen's too."""
+        rows = self._exec("SELECT data FROM characters WHERE server = ? AND name_key = ?", (server, _key(key)))
+        return Character.from_dict(json.loads(rows[0][0])).name if rows else key.title()
 
     def fallen_named(self, server: str, name: str) -> tuple[str, Character] | None:
         """A character who has left the story, by its resting name ("Kaito (fallen)"), or by its old name."""
@@ -350,6 +357,32 @@ class SqlStore:
             change(profile)
             self.save_profile(server, name, profile)
             return profile
+
+    def profiles(self, server: str) -> list[tuple[str, dict]]:
+        """Every profile, the fallen's too, with the key load_profile takes."""
+        rows = self._exec("SELECT name_key, data FROM profiles WHERE server = ? ORDER BY name_key", (server,))
+        return [(k, json.loads(d)) for k, d in rows]
+
+    # --- players: what belongs to the person, not the character (Plan 16) -------------------
+    def load_player(self, server: str, player: str) -> dict:
+        """`agreed`: to being painted. `rerolls`: of the first two, how many are left. `rerolled`: when they last did.
+        `painting`: the picture under way, and what to give back if it fails."""
+        rows = self._exec("SELECT data FROM players WHERE server = ? AND player = ?", (server, player))
+        return {"agreed": False, "rerolls": 2, "rerolled": None, "painting": None,
+                **(json.loads(rows[0][0]) if rows else {})}
+
+    def update_player(self, server: str, player: str, change: Callable[[dict], None]) -> dict:
+        """Load, change and save a player's record as one step."""
+        with self._lock:
+            record = self.load_player(server, player)
+            change(record)
+            self._exec("INSERT INTO players (server, player, data) VALUES (?, ?, ?) "
+                       "ON CONFLICT (server, player) DO UPDATE SET data = excluded.data",
+                       (server, player, json.dumps(record)))
+            return record
+
+    def players(self, server: str) -> list[str]:
+        return [r[0] for r in self._exec("SELECT player FROM players WHERE server = ? ORDER BY player", (server,))]
 
     # --- fights (Plan 8a) -------------------------------------------------------------------
     def save_fight(self, server: str, party: str, data: dict) -> None:

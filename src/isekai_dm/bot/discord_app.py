@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 import discord
 from discord import app_commands
@@ -15,6 +16,8 @@ from isekai_dm.bot.core import BotCore, Reply
 
 log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
+# One painting at a time, in a thread of its own: friends waiting for portraits never take the threads DM turns need.
+ARTIST = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artist")
 POSTED = "✅ Posted in the thread."
 DO_ACTIONS = ("dodge", "dash", "disengage", "hide", "search", "help", "grapple", "shove", "knock down", "escape", "let go")
 
@@ -132,6 +135,9 @@ async def post_replies(client, replies: list[Reply]) -> None:
         if r.dm:
             await send_dm(client, r.dm, r)
             continue
+        if r.admin:
+            await post_admin(client.core, client.get_guild(int(r.server)), r)
+            continue
         channel = client.get_channel(int(r.channel))
         if channel is None:
             channel = await client.fetch_channel(int(r.channel))
@@ -172,7 +178,9 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
         await message.edit(content=r.text, view=make_view(r.buttons))
         return
     message = await channel.send(r.text, view=make_view(r.buttons))
-    if r.buttons:
+    if r.warned:
+        core.portrait_warned(str(guild.id), r.warned)
+    elif r.buttons:
         core.request_posted(str(guild.id), r.buttons[0].custom_id.split(":")[3], str(message.id))
 
 
@@ -189,6 +197,24 @@ async def send_dm(client, player: str, reply: Reply | str) -> None:
 
 
 async def apply_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
+    """Send the replies, then make any painting they ask for. It's made even if sending failed: it's been counted."""
+    try:
+        await route_replies(core, interaction, replies)
+    finally:
+        for r in replies:
+            if r.job:
+                await run_job(core, interaction, r.job)
+
+
+async def run_job(core: BotCore, interaction, job) -> None:
+    replies = await asyncio.get_running_loop().run_in_executor(ARTIST, core.paint, job)
+    try:
+        await route_replies(core, interaction, replies)
+    except discord.HTTPException as e:       # after 15 minutes Discord takes no more answers; /portrait shows it
+        log.warning("A portrait couldn't be shown: %s", e)
+
+
+async def route_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
     """Route each Reply: a DM, the admin channel, an edit of the pressed message, a party thread, or the answer."""
     answer = []
     for r in replies:
@@ -301,8 +327,8 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel):(?P<rest>.+)"):
-    """White Void choices, the retire confirmation and Need more time. Routed by custom id, so presses work after a
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art):(?P<rest>.+)"):
+    """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 
     def __init__(self, item: discord.ui.Button) -> None:
@@ -314,7 +340,8 @@ class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
 
     async def callback(self, interaction) -> None:
         core: BotCore = interaction.client.core
-        replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id)
+        replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id,
+                              is_admin=has_admin_role(interaction.user, core.settings))
         await apply_replies(core, interaction, replies)
 
 
@@ -491,6 +518,11 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def item_attune(interaction: discord.Interaction, item: str) -> None:
         await run(interaction, "item_attune", item=item)
 
+    @item_group.command(name="look", description="Look at something you carry: what it does and what it's worth (only you)")
+    @app_commands.autocomplete(item=item_names)
+    async def item_look(interaction: discord.Interaction, item: str) -> None:
+        await run(interaction, "item_look", item=item)
+
     @item_group.command(name="use", description="Use a potion, scroll or wand: in a fight it joins your plan")
     @app_commands.describe(target="Who it's for; leave it out for yourself", square="In a fight: where a scroll's area goes",
                            amount="A wand's charges, 1 to 3")
@@ -558,6 +590,11 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def senpai(interaction: discord.Interaction, swap: bool = False) -> None:
         await run(interaction, "senpai", swap=swap)
 
+    @app_commands.command(name="portrait", description="Your character's portrait: see it, be painted, or reroll")
+    @app_commands.describe(describe="How you look, in under 80 words", share="Show it to your party")
+    async def portrait(interaction: discord.Interaction, describe: str | None = None, share: bool = False) -> None:
+        await run(interaction, "portrait", describe=describe, share=share)
+
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:
         await run(interaction, "credits")
@@ -609,6 +646,16 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lessons(interaction: discord.Interaction, name: str | None = None) -> None:
         await run(interaction, "lessons", name=name)
 
+    faces = app_commands.Group(name="portrait", description="Keep or delete a character's portrait", parent=admin)
+
+    @faces.command(name="keep", description="Keep a character's portrait forever, used or not")
+    async def portrait_keep(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_portrait_keep", name=name)
+
+    @faces.command(name="delete", description="Delete a character's portrait")
+    async def portrait_delete(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_portrait_delete", name=name)
+
     lore = app_commands.Group(name="lore", description="The world bible: what play has established", parent=admin)
     kinds = [app_commands.Choice(name=k, value=k) for k in KINDS]
 
@@ -636,7 +683,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
 
     for cmd in (character, party, session, duel, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
-                senpai):
+                senpai, portrait):
         tree.add_command(cmd)
     return tree
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.gear import MAX_ATTUNED, items_of
-from isekai_dm.rules.items import SCROLL, Item, coins, item_name, value
+from isekai_dm.rules.items import SCROLL, Item, coins, item_name, rarity, value
 from isekai_dm.srd import Srd
 
 EMPTY = ("Your pack is empty. Fights you win give treasure, shops sell gear, and your party can give you things with "
@@ -26,6 +26,16 @@ def _notes(srd: Srd, ch: Character, item: Item, *, short: bool) -> str:
     said = f" ({'; '.join(bits)})" if bits else ""
     line = f": {m.line}" if m is not None and m.line and not short and m.key != SCROLL else ""
     return said + line
+
+
+def look_text(srd: Srd, ch: Character, item: Item) -> str:
+    """One thing up close: its rarity, what it does, and what it's worth."""
+    m, rare = item.magic, rarity(item)
+    lines = [f"🔎 **{item_name(srd, item)}**" + (f" · {rare}" if rare else "")]
+    if m is not None and m.line:
+        lines.append(m.line)
+    notes = _notes(srd, ch, item, short=True).strip(" ()")
+    return "\n".join([*lines, f"Worth {notes}" if value(srd, item) else notes.capitalize()]).rstrip()
 
 
 def _listed(srd: Srd, ch: Character, items: list[Item]) -> list[str]:

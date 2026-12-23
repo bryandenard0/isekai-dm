@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from isekai_dm.ai.pricing import most_cents
 from isekai_dm.bot import BotError
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.pregens import build_pregen
@@ -53,6 +54,12 @@ def _cap_cents(kind: str, settings: Settings) -> int:
 def over_cap(store, server: str, kind: str, settings: Settings, now: float) -> bool:
     """True once this month's spend of this kind has reached its cap: Plan 6 checks this before each call."""
     return month_totals(store, server, now)[kind][0] >= _cap_cents(kind, settings)
+
+
+def can_paint(store, server: str, settings: Settings, now: float) -> bool:
+    """True when one more picture, at the most it could cost, stays within this month's image cap."""
+    spent = month_totals(store, server, now)["image"][0]
+    return spent + most_cents(settings.image_model, settings.image_quality) <= _cap_cents("image", settings)
 
 
 def _usd(cents: int) -> str:

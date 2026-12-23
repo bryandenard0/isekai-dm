@@ -228,7 +228,8 @@ def test_silence_pauses_the_session_in_its_thread(core):
 
 def test_credits(core):
     [r] = core.command("g", "u1", "credits")
-    assert "System Reference Document 5.2.1" in r.text and "CC BY 3.0" in r.text and "5e-database" in r.text
+    assert "System Reference Document 5.2.1" in r.text and "5e-database" in r.text
+    assert "OpenAI image model" in r.text and "game-icons" not in r.text
 
 
 def test_long_replies_split_on_line_breaks():
@@ -243,7 +244,8 @@ def test_long_replies_split_on_line_breaks():
 
 def test_credits_match_the_readme():
     from isekai_dm.bot.core import SRD_ATTRIBUTION
-    assert SRD_ATTRIBUTION in (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert SRD_ATTRIBUTION in readme and "OpenAI image model" in readme and "game-icons" not in readme
 
 
 # --- Plan 5b, Task 1: admin settings and reply targets ---------------------------------------------

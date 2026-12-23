@@ -59,5 +59,5 @@ jobs:
       - name: smoke test
         run: |
           docker run --rm isekai-dm:ci isekai-dm bot --dry-run > /dev/null
-          docker run --rm isekai-dm:ci python -c "import boto3, discord, anthropic, psycopg"
+          docker run --rm isekai-dm:ci python -c "import boto3, discord, anthropic, openai, psycopg"
           docker run --rm isekai-dm:ci ls /app/deploy/deploy.sh /app/deploy/compose.prod.yml

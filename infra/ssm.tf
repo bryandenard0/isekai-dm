@@ -7,6 +7,7 @@ locals {
     DISCORD_TOKEN     = "The bot token from the Discord developer portal"
     DB_PASSWORD       = "The Postgres password (made up once; see the runbook)"
     ANTHROPIC_API_KEY = "The Claude API key (from Jan 23; until then the bot runs an offline DM)"
+    OPENAI_API_KEY    = "The OpenAI API key, for portraits (without it no one is painted)"
   }
 }
 
@@ -19,4 +20,12 @@ resource "aws_ssm_parameter" "secret" {
   lifecycle {
     ignore_changes = [value]
   }
+}
+
+# Not a secret: where the bot keeps the players' portraits.
+resource "aws_ssm_parameter" "art_url" {
+  name        = "${var.ssm_prefix}/ART_URL"
+  description = "Where players' portraits are kept"
+  type        = "String"
+  value       = "s3://${aws_s3_bucket.backups.bucket}/portraits/"
 }

@@ -103,7 +103,7 @@ New players make their own character in the White Void, guided by the goddess.
 - **The 2024 rules' order, with buttons:** class, background, species, ability scores (the standard array in a suggested arrangement for the class, with swaps), skills, then the class's starting kit. Every step says in plain words what the choice does and where it shows on the Status screen. Species and background details come from the rules data.
 - **Going back:** **← Back** on every step after the first goes one step back, as often as the player likes. Earlier choices are kept: buttons already picked are green, and a typed answer can be kept or rewritten. A new class or background resets the ability scores and skills that hang on it. New answers use up the one redraft; after that they go into the story as written.
 - **Questions:** at any button step the player can type a question, and the goddess (Haiku) answers before they choose; up to 10 per character.
-- **Name, look and story:** the player types a name and a description of how they look (kept for portraits later), then answers three questions. The goddess drafts the backstory, goal and unfinished thing from the answers; the player keeps it, asks for one redraft, or writes their own later with `/character story`.
+- **Name, look and story:** the player types a name and a description of how they look (the artist paints portraits from it), then answers three questions. The goddess drafts the backstory, goal and unfinished thing from the answers; the player keeps it, asks for one redraft, or writes their own later with `/character story`.
 - **The Gift, last:** three offers from the 120 Gifts, at least one of them for fights, and picking one finishes the character. The other two go back to the pool. Going back doesn't roll new ones.
 - **Arrival:** the Status screen with a guided tour, then the character steps into Aetheris and the thread is archived.
 - **`/reincarnate cancel`** abandons a creation; the offered Gifts go back to the pool. **`/character retire`** retires a living character for good (after a confirm button), returns its Gift to the world, and lets the player start over.
@@ -114,7 +114,7 @@ Every character the White Void makes is built and checked by the rules engine; t
 
 When combat breaks out, the DM describes the battlefield (SRD monsters, walls and terrain, starting squares, the light) and the rules engine checks it, rolls initiative and posts the board. From then on the engine runs the fight.
 
-- **The board is an image:** each round's prompt carries the battle board, drawn by code from the engine's own data (no AI, no cost): a lettered grid, walls, rubble, water, fog and darkness, gold rings for the party and red for enemies, an HP bar under each token (enemies' bars show no numbers), and a glow on every fighter who still has to post a plan. Tokens show initials until portraits exist.
+- **The board is an image:** each round's prompt carries the battle board, drawn by code from the engine's own data (no AI, no cost): a lettered grid, walls, rubble, water, fog and darkness, gold rings for the party and red for enemies, an HP bar under each token (enemies' bars show no numbers), and a glow on every fighter who still has to post a plan. Tokens show initials until a character has a portrait.
 - **Post freely, resolve in order:** each round, players post what they do in their own words ("I run into the smoke and hide") or with **`/move`**, **`/attack`**, **`/cast`**, **`/ability`** and **`/do`** (dodge, dash, disengage, hide, search, help). The bot echoes each plan. When a move would provoke an opportunity attack, the echo warns and offers **Move anyway** and **Disengage first**. A newer message replaces the plan; a message that starts with `(` is table talk.
 - **The clock:** the round plays out when every fighter has a plan, or after 2 minutes. Anyone in the fight can press **Need more time** once per round for 2 more minutes. A fighter with no plan takes the Dodge action.
 - **The engine plays the enemies:** they go for the nearest fighter they can see, close in and attack, by the same rules as everyone else.
@@ -193,6 +193,22 @@ The ten are in [lore/senpai.md](lore/senpai.md), which you can edit; the bot rea
 
 `isekai-dm bot --dry-run senpai` shows two parties with their own Senpai, a fight, and a late joiner's tournament, offline.
 
+### Pictures
+
+All the art is 128×128 pixel art in one style, painted by an OpenAI image model and turned into pixels by code. Without a key, or before the shared pictures are painted, the game looks as it did: text and plain tokens.
+
+- **Portraits:** **`/portrait`** paints your character from the look you described. `describe:` changes the description, and `share:True` shows the picture to everyone. The first painting of each character is free.
+- **Rerolls** belong to the player, not the character: two after the first painting, then one every 30 days, which don't pile up. You see the old and the new side by side and keep one. A painting that fails costs nothing.
+- **How long they're kept:** for as long as they're used. A portrait nobody has looked at or played for 90 days is deleted; the admins hear of it at least 7 days before, with a **Keep forever** button. **`/admin portrait keep|delete`** does the same by name.
+- **On the battle board** each character is their portrait's face, with their initials beside it. The floor, walls, water and rubble are painted too.
+- **Items:** **`/item look`** shows one thing you carry, what it does and what it's worth. Treasure and prizes come with their pictures.
+- **The bracket** is drawn over the arena, with its text still there.
+- **Cost:** a portrait is about 1.3 cents, counted as 2, and all of them together stop at `MONTHLY_IMAGE_CAP_USD` ($5) a month.
+
+The 106 pictures every game shares are painted once, by the owner: `isekai-dm art paint` prints the cost (about $1.51), and adding `--yes` paints them. [art/README.md](src/isekai_dm/art/README.md) has the steps, and the [runbook](docs/runbook.md) turns portraits on.
+
+`isekai-dm bot --dry-run art` shows a portrait's whole life offline, and `--boards DIR` saves its pictures.
+
 ### Rests
 
 - **Between sessions:** everyone takes a Long Rest when a session starts, unless a fight is still on: hit points, spell slots and abilities come back.
@@ -262,4 +278,4 @@ The Pugilist's game mechanics are Open Game Content from The Pugilist Class, pub
 
 The Iaijutsu Practitioner is our own version of a class by StevTheRenegade, inspired by the "Iaijutsu Swordsman" by D&D Wiki user Quel.
 
-Item icons will come from [game-icons.net](https://game-icons.net), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The bot shows these credits with `/credits`.
+The pictures (portraits, items, board tiles and the arena) are made with an OpenAI image model, from our own descriptions. The bot shows these credits with `/credits`.

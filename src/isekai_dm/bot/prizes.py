@@ -24,13 +24,17 @@ def prize_for(srd: Srd, ch: Character, rng: random.Random) -> Item:
     return replace(random_item(srd, "Rare", [ch], rng, keys), prize=True)
 
 
-def award(srd: Srd, store, server: str, player: str, tournament: str, rng: random.Random) -> str:
-    """Give the player's character the prize and return its name. It is recorded first, so a crash can't pay twice."""
+def award(srd: Srd, store, server: str, player: str, tournament: str, rng: random.Random,
+          given: list[Item] | None = None) -> str:
+    """Give the player's character the prize and return its name. It is recorded first, so a crash can't pay twice.
+    The item is added to `given`."""
     with store.locked():
         ch = store.character_of(server, player)
         item = prize_for(srd, ch, rng)
         change_profile(store, server, ch.name, lambda p: p["prizes"].append(tournament))
         store.update_character(server, player, lambda now: gear.add(srd, now, item))
+    if given is not None:
+        given.append(item)
     return item_name(srd, item)
 
 
@@ -56,7 +60,8 @@ def owed_prize(store, server: str, player: str) -> str | None:
     return None
 
 
-def pay_owed(srd: Srd, store, server: str, players: list[str], rng: random.Random) -> list[str]:
+def pay_owed(srd: Srd, store, server: str, players: list[str], rng: random.Random,
+             given: list[Item] | None = None) -> list[str]:
     """Every prize these players are still owed, one line each, after a line for the tournament. Anyone in a
     fight waits: it would save their character without the prize."""
     won_by: dict[str, list[str]] = {}
@@ -64,7 +69,7 @@ def pay_owed(srd: Srd, store, server: str, players: list[str], rng: random.Rando
         with store.locked():
             won = None if fighting(store, server, p) else owed_prize(store, server, p)
             if won:
-                prize = award(srd, store, server, p, won, rng)
+                prize = award(srd, store, server, p, won, rng, given)
                 won_by.setdefault(won, []).append(prize_line(store.character_of(server, p).name, prize))
     return [line for won, prizes in won_by.items() for line in
             (f"🏆 A messenger from {won} is here, with what a champion is owed.", *prizes)]

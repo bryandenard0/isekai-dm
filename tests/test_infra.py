@@ -1,4 +1,3 @@
-"""Static checks on the Terraform: least privilege, nothing open, nothing secret. (CI also runs terraform validate.)"""
 import re
 import shutil
 import subprocess
@@ -68,7 +67,10 @@ def test_the_server_role_is_least_privilege():
     kms = statement(policy, "DecryptSettingsThroughSsm")
     assert "kms:ViaService" in kms and "ssm.${var.region}.amazonaws.com" in kms
     assert "${aws_s3_bucket.backups.arn}/*" in statement(policy, "Backups")
-    assert "s3:DeleteObject" not in policy
+    # The bot forgets portraits, and can never delete a backup.
+    assert policy.count("s3:Delete") == 1 and "s3:*" not in policy
+    forget = statement(policy, "ForgetPortraits")
+    assert "${aws_s3_bucket.backups.arn}/portraits/*" in forget and forget.count("arn") == 1
     assert "log-group:/isekai-dm/*" in statement(policy, "Logs")
     # Only GetAuthorizationToken (which has no resource) may use "*".
     assert policy.count('resources = ["*"]') == 1 and '"ecr:GetAuthorizationToken"' in statement(policy, "EcrLogin")
@@ -171,3 +173,18 @@ def test_the_deploy_role_is_narrow():
     for forbidden in ("iam:", "ssm:GetParameter", "ssm:PutParameter", "s3:", "ec2:Terminate", "ssm:StartSession"):
         assert forbidden not in policy
     assert "ecr:DeleteRepository" not in policy and "ecr:BatchDeleteImage" not in policy
+
+
+def test_portraits_never_expire():
+    rules = block(tf("backups.tf"), "aws_s3_bucket_lifecycle_configuration", "backups").split("rule {")[1:]
+    nightly, portraits = rules
+    assert 'prefix = "nightly/"' in nightly and "days = 30" in nightly
+    assert 'prefix = "portraits/"' in portraits and not re.search(r"^\s*days\s*=", portraits, re.MULTILINE)
+    assert "noncurrent_days = 30" in portraits
+    assert "/portraits/" in tf("ssm.tf") and "/nightly/" in tf("instance.tf")
+
+
+def test_local_docker_keeps_its_portraits():
+    compose, dockerfile = ((ROOT / f).read_text(encoding="utf-8") for f in ("docker-compose.yml", "Dockerfile"))
+    assert "ART_URL: /data/art" in compose and "- art:/data/art" in compose and "\n  art:" in compose
+    assert dockerfile.index("mkdir -p /data/art") < dockerfile.index("USER isekai")
