@@ -174,6 +174,8 @@ class LastingSpellFeatures:
         fate = f" {foe.name} is defeated." if report.died else ""
         notes = [(f"👻 Spirit Guardians: {foe.name} {verb} {shown} vs DC {conc.dc} and takes {report.taken} radiant "
                  f"damage.{fate}")]
+        if caster.character is None and foe.character is not None:
+            notes += [x for x in (self.teach("save"),) if x]
         if save.rescue:
             notes.append(self._rescue_note(foe, save.rescue))
         if report.taken:

@@ -79,6 +79,7 @@ class Fight:
     plans: dict[str, list[dict]] = field(default_factory=dict)   # character name -> planned steps this round
     attacked: set[str] = field(default_factory=set)   # fighters who attacked or were attacked
     hurt: set[str] = field(default_factory=set)       # fighters who dealt or took damage
+    saved: set[str] = field(default_factory=set)      # fighters who rolled a saving throw
     used: dict[str, list[str]] = field(default_factory=dict)     # fighter -> ability and reaction keys used
     hinted: dict[str, list[str]] = field(default_factory=dict)   # fighter -> abilities suggested this fight
     ready_at: float = 0.0    # after a command adds a step, the round waits until then for more steps
@@ -98,7 +99,7 @@ class Fight:
                 "fighters": self.fighters, "reason": self.reason, "round": self.round,
                 "announced": self.announced, "deadline": self.deadline,
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
-                "hurt": sorted(self.hurt), "kind": self.kind, "used": self.used, "hinted": self.hinted,
+                "hurt": sorted(self.hurt), "saved": sorted(self.saved), "kind": self.kind, "used": self.used, "hinted": self.hinted,
                 "ready_at": self.ready_at}
 
     @classmethod
@@ -108,8 +109,8 @@ class Fight:
         enc = pickle.loads(base64.b64decode(doc["encounter"]))
         return cls(doc["party"], doc["thread"], enc, doc["fighters"], doc["reason"], doc["round"], doc["announced"],
                    doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
-                   used=doc.get("used", {}), hinted=doc.get("hinted", {}), ready_at=doc.get("ready_at", 0.0),
-                   kind=doc.get("kind", "tutorial"))
+                   saved=set(doc.get("saved", ())), used=doc.get("used", {}), hinted=doc.get("hinted", {}),
+                   ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -953,6 +954,8 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
             fight.attacked.add(name)
         if enc.combatants[name].hp < hp[name] or enc.combatants[name].knocked_out:
             fight.hurt.add(name)
+        if enc.combatants[name].made_save:
+            fight.saved.add(name)
     _note_reactions(fight)
     private = {p: n for p, n in fight.fighters.items() if n in enc.hide_totals}
     dying = [n for n in fight.fighters.values() if enc.dying(enc.combatants[n])]

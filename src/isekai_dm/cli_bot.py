@@ -916,7 +916,7 @@ class TournamentClient:
 def tournament_dry_run(seed: int = DM_SEED) -> None:
     """Two milestone level-ups with their Status Updates, then the tutorial's tournament: the format vote, the
     bracket, and the matches played out by command."""
-    from isekai_dm.bot.fights import load_fight
+    from isekai_dm.bot.fights import can_plan, load_fight
     from isekai_dm.bot.tournament import load_tournament
     clock = DemoClock()
     clock.now = DM_START
@@ -965,7 +965,7 @@ def tournament_dry_run(seed: int = DM_SEED) -> None:
         if fight is None or player not in fight.fighters:
             return
         me = fight.enc.combatants[fight.fighters[player]]
-        if not me.conscious:
+        if not can_plan(fight, me.name):
             return
         board = fight.enc.board
         foes = [c for c in fight.enc.combatants.values() if c.side == "enemy" and c.conscious]
@@ -973,6 +973,9 @@ def tournament_dry_run(seed: int = DM_SEED) -> None:
             return
         foe = min(foes, key=lambda c: (board.distance_between(me.id, c.id), c.name))
         if board.distance_between(me.id, foe.id) > 5:
+            if "vines" in me.effects:
+                cmd(player, "do", "do escape", action="escape")
+                return
             spot = _next_to(fight, me, foe)
             if not spot:                     # too far to reach this turn: wait behind a raised guard
                 cmd(player, "do", "do dodge", action="dodge")

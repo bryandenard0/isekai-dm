@@ -49,6 +49,7 @@ class Combatant:
     grappling: str | None = None    # the id of the creature this one is holding
     sheathed: bool = False          # an Iai Blade in its scabbard, with a hand free to draw it
     last_d20: int | None = None     # the last number they rolled on a d20 test (Traded Fate)
+    made_save: bool = False             # rolled a saving throw in this fight
     fight: object = field(default=None, repr=False, compare=False)   # the Encounter they are in, for Gifts that answer
     focused_blow: bool = False      # Concentrated Blow: the next draw has Advantage and double damage
     owner: str | None = None        # whose hound this is: it acts on that creature's turn (combat/hound.py)
@@ -190,7 +191,7 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
         from isekai_dm.rules.resolve import rescue_roll
         rescue = rescue_roll(rescue_die, rng)
         total += rescue
-    c.last_d20 = d20.natural
+    c.last_d20, c.made_save = d20.natural, True
     if total < dc and c.fight is not None:
         total += c.fight._lend(c, ability, dc, total)
     return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue, blessed)

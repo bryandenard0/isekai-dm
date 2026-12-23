@@ -45,5 +45,10 @@ def test_lesson_nudge():
 
 def test_fight_lessons():
     from isekai_dm.bot.lessons import fight_lessons
-    assert fight_lessons(True, False, False) == ["initiative"]
-    assert fight_lessons(True, True, True) == ["initiative", "attack", "damage"]
+    assert fight_lessons(True, False, False, False) == ["initiative"]
+    assert fight_lessons(True, True, True, False) == ["initiative", "attack", "damage"]
+
+
+def test_a_fight_teaches_saves():
+    from isekai_dm.bot.lessons import fight_lessons
+    assert fight_lessons(True, False, False, True) == ["initiative", "saving-throw"]

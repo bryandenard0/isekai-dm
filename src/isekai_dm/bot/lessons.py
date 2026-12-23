@@ -32,10 +32,10 @@ NUDGES = {
 }
 
 
-def fight_lessons(fought: bool, attacked: bool, hurt: bool) -> list[str]:
+def fight_lessons(fought: bool, attacked: bool, hurt: bool, saved: bool) -> list[str]:
     """What a fight taught: everyone learns initiative; attacking or being attacked teaches attack rolls; dealing or
-    taking damage teaches damage."""
-    return [k for k, on in (("initiative", fought), ("attack", attacked), ("damage", hurt)) if on]
+    taking damage teaches damage; rolling a save teaches saving throws."""
+    return [k for k, on in (("initiative", fought), ("attack", attacked), ("damage", hurt), ("saving-throw", saved)) if on]
 
 
 @dataclass(frozen=True)

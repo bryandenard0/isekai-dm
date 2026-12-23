@@ -1138,6 +1138,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             save_bonus=area_bonus, hexed=self.hexes.get(caster.id),
             rescue_dice={t.id: self._held_die(t.id) for t in resolved if self._held_die(t.id)}, **options)
         notes += spell_notes
+        if innate and any(o.save is not None and self.combatants[o.target_id].character for o in outcomes):
+            notes += [x for x in (self.teach("save"),) if x]
         held, held_notes = self._hold(p, outcomes)
         snared, snare_notes = self._snare(p, outcomes)
         held += snared

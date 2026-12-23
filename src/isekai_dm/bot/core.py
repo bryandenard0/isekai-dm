@@ -121,7 +121,6 @@ from isekai_dm.bot.sessions import (
 )
 from isekai_dm.bot.tournament import (
     FORMAT_NAMES,
-    ROUND_NAMES,
     VOTE_TEXT,
     TournamentError,
     bracket_text,
@@ -131,6 +130,8 @@ from isekai_dm.bot.tournament import (
     make_divisions,
     match_over,
     match_spec,
+    round_name,
+    rounds,
     save_tournament,
     vote_format,
 )
@@ -999,7 +1000,7 @@ class BotCore:
         for name in fight.fighters.values():
             if any(n == name for _, n in dead):
                 continue
-            keys = fight_lessons(True, name in fight.attacked, name in fight.hurt)
+            keys = fight_lessons(True, name in fight.attacked, name in fight.hurt, name in fight.saved)
             change_profile(self.store, server, name,
                            lambda p, keys=keys: p["learned"].extend(k for k in keys if k not in p["learned"]))
             labels = [label for k, label in CORE if k in keys]
@@ -1054,7 +1055,7 @@ class BotCore:
         d = t.divisions[t.current]
         rnd, them = t.round, d.seats[d.opponent(t.round)]
         lines = match_over(t, won)
-        note = f"{ROUND_NAMES[rnd]} of {t.name}: {d.entry} {'beat' if won else 'lost to'} {them}."
+        note = f"{round_name(rnd, rounds(d))} of {t.name}: {d.entry} {'beat' if won else 'lost to'} {them}."
         if not won:
             fighters = ", ".join(fight.fighters.values())
             record_fact(self.store, server, "person", them,
@@ -1292,7 +1293,7 @@ class BotCore:
         t = load_tournament(self.store, server, party["name"]) if party else None
         if t is None:
             raise BotError("Your party has no tournament yet: it opens at level 3.")
-        return [Reply(bracket_text(t), ephemeral=True)]
+        return _replies(bracket_text(t), ephemeral=True)
 
     def _cmd_board(self, server, player, view: str | None = None):
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""
