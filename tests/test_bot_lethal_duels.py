@@ -1,13 +1,15 @@
 """Plan 14, Tasks 5 and 6: fights to the death, from the request to the winner's choice."""
 import random
+from dataclasses import replace
 
 import pytest
 
-from isekai_dm.ai.client import OfflineClient
+from isekai_dm.ai.client import OfflineClient, ScriptedClient, Usage, text_result
+from isekai_dm.bot.admin import month_totals, record_spend
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.duels import plain
-from isekai_dm.bot.fights import fighting, load_fight, start_fight
+from isekai_dm.bot.fights import fighting, load_fight, save_fight, start_fight
 from isekai_dm.bot.profiles import change_profile
 from isekai_dm.bot.store import SqliteStore
 from tests.test_bot_core import Clock, _party
@@ -273,3 +275,200 @@ def test_the_thread_cannot_be_made(core):
     out = core.duel_abandoned("g", "⚔1")
     assert "called off" in out[0].text and {r.dm for r in out if r.dm} == {"u1", "u2"} and core.store.duels("g") == []
     assert public(out)
+
+
+# --- Task 6: the fight itself ---------------------------------------------------------------------------------
+
+def dodge_all(core):
+    fight = load_fight(core.store, "g", "⚔1")
+    for p, name in fight.fighters.items():
+        if fight.enc.combatants[name].conscious:
+            core.command("g", p, "do", action="dodge")
+    return core.tick(["g"])
+
+
+def felled(core, *names, dead=False):
+    """These duelists are at 0 HP as the round ends."""
+    fight = load_fight(core.store, "g", "⚔1")
+    for n in names:
+        c = fight.enc.combatants[n]
+        c.hp, c.dead = 0, dead
+        c.conditions.add("unconscious")
+    save_fight(core.store, "g", fight)
+    return dodge_all(core)
+
+
+def test_the_winner_chooses(core):
+    begin(core)
+    out = felled(core, "Mira")
+    [ask_] = [r for r in out if r.buttons]
+    assert [b.label for b in ask_.buttons] == ["Spare Mira", "Finish Mira"] and "Kaito" in ask_.text
+    assert core.store.load_duel("g", "⚔1")["status"] == "choice" and fighting(core.store, "g", "u1")
+    for _ in range(3):                                          # the rounds have stopped
+        core.clock_.now += 60
+        assert core.tick(["g"]) == []
+    assert press(core, "u2", "spare")[0].ephemeral and press(core, "u9", "finish")[0].ephemeral
+    out = press(core, "u1", "spare")
+    text = "\n".join(public(out))
+    assert out[0].edit and not out[0].buttons and "spares Mira" in text and "Kaito wins the duel" in text
+    mira = core.store.character_of("g", "u2")
+    assert mira.current_hp == 1 and not mira.dead and core.store.duels("g") == [] == core.store.fights("g")
+    assert out[-1].archive and "over" in press(core, "u1", "finish")[0].text
+    assert core.store.character_of("g", "u2") == mira
+
+
+def test_finish(core):
+    begin(core)
+    felled(core, "Mira")
+    out = press(core, "u1", "finish")
+    assert "Kaito finishes Mira" in "\n".join(public(out))
+    assert core.store.character_of("g", "u2") is None and core.store.character_of("g", "u1") is not None
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_no_answer(core, seed):
+    begin(core)
+    felled(core, "Mira")
+    again = BotCore(core.store, SRD, Settings(), clock=core.clock_, rng=random.Random(seed), client=OfflineClient())
+    fight = load_fight(core.store, "g", "⚔1")
+    fight.enc.rng = random.Random(seed)
+    save_fight(core.store, "g", fight)
+    assert again.tick(["g"]) == []
+    core.clock_.now += 301
+    text = "\n".join(public(again.tick(["g"])))
+    assert "Mira's death saving throw" in text and "Kaito wins the duel" in text
+    assert "Medicine" not in text and "Spare the Dying" not in text
+    assert (core.store.character_of("g", "u2") is None) == ("✝ Mira has died" in text)
+    assert core.store.duels("g") == []
+
+
+def test_killed_outright(core):
+    begin(core)
+    out = felled(core, "Mira", dead=True)
+    assert not any(r.buttons for r in out) and "Kaito wins the duel" in "\n".join(public(out))
+    assert core.store.character_of("g", "u2") is None
+
+
+def test_a_death(core):
+    _party(core)
+    core.store.update_character("g", "u2", lambda ch: ch)
+    gift_id = core.store.character_of("g", "u2").gift_id
+    assert core.store.load_pool("g").gift_of("Mira") == gift_id
+    begin(core)
+    felled(core, "Mira")
+    out = press(core, "u1", "finish")
+    assert core.store.load_pool("g").gift_of("Mira") is None
+    entry = core.store.load_entry("g", "The Fall of Mira")
+    assert "Kaito" in str(entry) and "He sold my brother's sword" in str(entry)
+    [note] = [r for r in out if r.dm]
+    assert note.dm == "u2" and "/journal Mira" in note.text
+    assert any("Mira" in e.text for e in core.store.read_log("g", "Lanterns") if e.kind == "note")
+    assert "Kaito" in core.command("g", "u2", "journal", name="Mira (fallen)")[0].text
+
+
+def test_the_killer_gains_nothing(core):
+    people(core, "u1", "u2")
+    core.store.update_character("g", "u2", lambda ch: replace(ch, copper=5000))
+    begin(core)
+    fight = load_fight(core.store, "g", "⚔1")
+    fight.enc.combatants["Kaito"].hp = 4
+    save_fight(core.store, "g", fight)
+    before = core.store.character_of("g", "u1")
+    felled(core, "Mira")
+    out = press(core, "u1", "finish")
+    after = core.store.character_of("g", "u1")
+    assert (after.copper, after.pack, after.current_hp) == (before.copper, before.pack, 4)
+    assert "💰" not in "\n".join(public(out))
+
+
+def test_yielding_in_time(core):
+    begin(core)
+    fight = load_fight(core.store, "g", "⚔1")
+    fight.enc.combatants["Mira"].hp = 1
+    save_fight(core.store, "g", fight)
+    core.command("g", "u2", "duel_yield")
+    text = "\n".join(public(core.tick(["g"])))
+    assert "Mira yields" in text and "Kaito wins the duel" in text
+    mira = core.store.character_of("g", "u2")
+    assert mira is not None and not mira.dead and mira.current_hp == 1
+
+
+def test_too_late_to_yield(core):
+    begin(core)
+    felled(core, "Mira")
+    [r] = core.command("g", "u2", "duel_yield")
+    assert r.ephemeral and "dying" in r.text
+    [r] = core.command("g", "u1", "duel_yield")
+    assert r.ephemeral and "yours to decide" in r.text
+    assert core.store.load_duel("g", "⚔1")["status"] == "choice"
+
+
+def test_going_quiet_saves_you_too(core):
+    begin(core)
+    for _ in range(2):
+        core.command("g", "u1", "do", action="dodge")
+        core.clock_.now += 121
+        out = core.tick(["g"])
+    assert "Kaito wins the duel" in "\n".join(public(out))
+    assert core.store.character_of("g", "u2") is not None and core.store.duels("g") == []
+
+
+def test_both_give_up(core):
+    begin(core)
+    core.command("g", "u1", "duel_yield")
+    core.command("g", "u2", "duel_yield")
+    assert "nobody wins" in "\n".join(public(core.tick(["g"])))
+    assert core.store.character_of("g", "u1") and core.store.character_of("g", "u2")
+
+
+def test_both_fall(core):
+    begin(core)
+    out = felled(core, "Kaito", "Mira")
+    text = "\n".join(public(out))
+    assert not any(r.buttons for r in out) and "nobody wins" in text
+    assert "Kaito's death saving throw" in text and "Mira's death saving throw" in text
+    assert core.store.duels("g") == [] == core.store.fights("g")
+
+
+def test_twenty_rounds_to_a_draw(core):
+    begin(core)
+    for _ in range(20):
+        out = dodge_all(core)
+    assert "nobody wins" in "\n".join(public(out)) and core.store.character_of("g", "u2").current_hp > 0
+
+
+def test_finish_and_the_clock_at_once(core):
+    from concurrent.futures import ThreadPoolExecutor
+    begin(core)
+    felled(core, "Mira")
+    core.clock_.now += 301
+    with ThreadPoolExecutor(12) as pool:
+        got = list(pool.map(lambda i: core.tick(["g"]) if i % 2 else press(core, "u1", "finish"), range(12)))
+    assert sum("wins the duel" in r.text for replies in got for r in replies) == 1
+
+
+def test_a_round_the_dice_decide(core):
+    """Real plans, no hand on the scales: whatever happens, it ends in the choice, a death or a clean result."""
+    begin(core)
+    for _ in range(25):
+        if (core.store.load_duel("g", "⚔1") or {"status": ""})["status"] != "on":
+            break
+        fight = load_fight(core.store, "g", "⚔1")
+        fight.enc.board.positions["Mira"] = fight.enc.board.square("B4")
+        fight.enc.board.positions["Kaito"] = fight.enc.board.square("A4")
+        save_fight(core.store, "g", fight)
+        core.command("g", "u1", "attack", target="Mira")
+        core.command("g", "u2", "attack", target="Kaito")
+        core.tick(["g"])
+    duel = core.store.load_duel("g", "⚔1")
+    assert duel is None or duel["status"] == "choice"
+
+
+def test_it_is_narrated(core):
+    begin(core)
+    core.dm.client = ScriptedClient([text_result("Steel sings.", Usage(1000, 500))])
+    assert "Steel sings." in public(dodge_all(core))
+    assert month_totals(core.store, "g", core.clock())["ai"][1] == 1 and core.store.read_log("g", "⚔1") == []
+    core.dm.client = ScriptedClient([])
+    record_spend(core.store, "g", "ai", 10**6, "test", core.clock())
+    assert public(dodge_all(core)) and core.dm.client.requests == []

@@ -943,8 +943,11 @@ class BotCore:
         for server in servers:
             out += self._tend_duels(server, now)
         for server in servers:                       # fight rounds whose plans are in, or whose time is up
+            deciding = {d["id"] for d in self.store.duels(server) if d["status"] != "on"}
             for doc in self.store.fights(server):
                 key = (server, doc["party"])
+                if doc["party"] in deciding:         # the rounds are over: the winner chooses
+                    continue
                 if key in self._rounds or (not doc.get("duel") and active_session(self.store, server, doc["party"]) is None):
                     continue
                 fight = load_fight(self.store, server, doc["party"], now)
@@ -1059,7 +1062,7 @@ class BotCore:
         if not any(tips_on(load_profile(self.store, server, n)) for n in fight.fighters.values()):
             lines = [line for line in lines if not line.startswith("💡")]
         save_fight(self.store, server, fight)
-        out_private = self._death_save_lessons(server, fight, result.dying)
+        out_private = [] if fight.duel else self._death_save_lessons(server, fight, result.dying)
         engine = "\n".join(lines)
         if not fight.duel:
             self.store.append_log(server, party, now, "roll", "bot", engine)
@@ -1074,7 +1077,7 @@ class BotCore:
             duels.note_misses(self.store, server, fight.duel, planned, idle)
             ended = self._duel_moves(server, fight, result.over)
             out += ended
-            if self.store.load_duel(server, fight.duel) is None:
+            if (self.store.load_duel(server, fight.duel) or {"status": "over"})["status"] != "on":
                 return out
         elif result.over is not None:
             return out + self._fight_over(server, fight, result.over)
@@ -1309,6 +1312,41 @@ class BotCore:
             return [Reply(f"☠️ {duels.names_text(list(duel['players'].values()))} are both ready.", edit=True),
                     *self._begin_duel(server, duel)]
 
+    def _choice_press(self, server: str, player: str, duel_id: str, choice: str) -> list[Reply]:
+        with self.store.locked():
+            duel = self.store.load_duel(server, duel_id)
+            if duel is None:
+                return [Reply("That fight is over.", edit=True)]
+            if duel["status"] != "choice":
+                raise BotError("There's nothing to decide yet.")
+            if duel["players"].get(player) != duel["winner"]:
+                raise BotError(f"Only {duel['winner']} decides.")
+            return [Reply(f"☠️ {duel['winner']} has decided.", edit=True), *self._settle_duel(server, duel, choice)]
+
+    def _settle_duel(self, server: str, duel: dict, choice: str | None) -> list[Reply]:
+        """The winner's choice, or None when nobody chose in time. Call it under the store's lock."""
+        fight = load_fight(self.store, server, duel["id"], self.clock())
+        if fight is None:
+            self.store.delete_duel(server, duel["id"])
+            return [Reply("⚔️ The duel is called off: I lost track of the fight.", channel=duel["thread"], archive=True)]
+        return self._finish_duel(server, fight, duel["winner"], duels.settle(fight, duel["winner"], choice))
+
+    def _finish_duel(self, server: str, fight, winner: str | None, lines: list[str]) -> list[Reply]:
+        """The result, the characters saved, what was learned, and the dead laid to rest."""
+        now, names = self.clock(), dict(fight.fighters)
+        why = (self.store.load_duel(server, fight.duel) or {}).get("reason", "")
+        dead = {p: n for p, n in names.items() if not fight.practice and fight.enc.combatants[n].dead}
+        lines = [*lines, *duels.finish_duel(self.store, server, fight, winner)]
+        lines += self._lessons(server, fight, [n for p, n in names.items() if p not in dead and self._name(server, p) == n])
+        notes = []
+        for p, name in dead.items():
+            killer = next(n for n in names.values() if n != name)
+            reason = f"killed by {killer} in a fight to the death. Why they fought: {why}"
+            label = fall(self.store, server, p, name, reason, fight.enc.combatants[name].died_round, now)
+            notes.append(Reply(FALLEN_NOTE.format(name=name, label=label), dm=p))
+        posts = _replies("\n".join(lines), channel=fight.thread)
+        return [*posts[:-1], replace(posts[-1], archive=True), *notes]
+
     def _ready_button(self, server: str, duel: dict) -> tuple[Button, ...]:
         return (Button("Ready", f"isekai:duel:{server}:{duel['id']}:ready", "danger"),)
 
@@ -1332,11 +1370,13 @@ class BotCore:
 
     def _duel_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target, duel_id, what = (custom_id.removeprefix("isekai:duel:").split(":") + ["", ""])[:3]
-        if target != server or what not in ("accept", "decline", "ready"):
+        if target != server or what not in ("accept", "decline", "ready", "spare", "finish"):
             return [Reply("That button isn't one of mine.", ephemeral=True)]
         try:
             if what == "ready":
                 return self._ready_press(server, player, duel_id)
+            if what in ("spare", "finish"):
+                return self._choice_press(server, player, duel_id, what)
             duel, result = duels.answer(self.store, server, duel_id, player, what == "accept", self.clock())
         except BotError as e:
             return [Reply(str(e), ephemeral=True)]
@@ -1398,6 +1438,12 @@ class BotCore:
                 out += self._close_duel(server, duel, "closed", why=why)[1] if why else []
             elif why:
                 self.store.delete_duel(server, duel["id"])
+            if duel["status"] == "choice" and now - duel["at"] >= duels.CHOICE_LASTS:
+                with self.store.locked():
+                    duel = self.store.load_duel(server, duel["id"])
+                    if duel is not None and duel["status"] == "choice":
+                        out += self._settle_duel(server, duel, None)
+                continue
             if duel["status"] != "on":
                 continue
             fight = load_fight(self.store, server, duel["id"], now)
@@ -1417,28 +1463,41 @@ class BotCore:
                 duels.drop_duel(self.store, server, fight)
                 return [Reply(f"⚔️ {why}", channel=fight.thread, archive=True)]
             duel = self.store.load_duel(server, fight.duel)
+            if duel is None or duel["status"] != "on":
+                return []
             lines: list[str] = []
-            learned = self._lessons
             if over is None:
                 going = duels.leavers(self.store, server, duel, fight)
                 lines += going.values()
                 if len(going) == len(fight.fighters):        # everyone at once: nobody has lost
                     over = DRAW
+                elif going and not fight.practice:           # the real characters: nobody leaves the board for dead
+                    over = duels.side_of(next(n for p, n in fight.fighters.items() if p not in going))
                 else:
                     for p in going:
                         name = fight.fighters[p]
                         if self._name(server, p) == name:
-                            lines += learned(server, fight, [name])
+                            lines += self._lessons(server, fight, [name])
                         duels.let_go(self.store, server, duel, fight, p)
                     if going:
                         save_fight(self.store, server, fight)
                     over = fight.enc.is_over() or (DRAW if fight.enc.round > duels.MAX_ROUNDS else None)
             if over is None:
                 return _replies("\n".join(lines), channel=fight.thread) if lines else []
-            lines += duels.finish_duel(self.store, server, fight, duels.winner_of(fight, over))
-            lines += learned(server, fight, [n for p, n in fight.fighters.items() if self._name(server, p) == n])
-        posts = _replies("\n".join(lines), channel=fight.thread)
-        return [*posts[:-1], replace(posts[-1], archive=True)]
+            winner = duels.winner_of(fight, over)
+            dying = [n for n in fight.fighters.values() if fight.enc.dying(fight.enc.combatants[n])]
+            if dying and winner:
+                now = self.clock()
+                duels.offer_choice(self.store, server, fight, winner, now)
+                save_fight(self.store, server, fight)
+                key = f"isekai:duel:{server}:{fight.duel}"
+                return [Reply("\n".join([*lines, (f"☠️ {dying[0]} is down and dying. {winner} (<@{fight.player_of(winner)}>), what do you do? Without an "
+                                         f"answer <t:{int(now) + duels.CHOICE_LASTS}:R>, the dice decide.")]),
+                              channel=fight.thread, buttons=(Button(f"Spare {dying[0]}"[:80], f"{key}:spare", "success"),
+                                                             Button(f"Finish {dying[0]}"[:80], f"{key}:finish", "danger")))]
+            if dying:                                        # both fell at once
+                lines += duels.settle_dying(fight)
+            return self._finish_duel(server, fight, winner, lines)
 
     # --- the tournament -------------------------------------------------------------------------------
     def _members(self, server: str, party: str) -> list[tuple[str, str]]:

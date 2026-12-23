@@ -8,13 +8,14 @@ import random
 from dataclasses import replace
 
 from isekai_dm.bot import BotError
-from isekai_dm.bot.fights import LIGHT, Fight, end_fight, fight_of, open_fight
+from isekai_dm.bot.fights import LIGHT, Fight, end_fight, fight_of, open_fight, settle_dying
 from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.bot.store import DUEL_MARK
 from isekai_dm.bot.tournament import ARENA
 from isekai_dm.combat.combatant import from_character
 from isekai_dm.combat.encounter import DRAW
+from isekai_dm.combat.hp import stabilize
 from isekai_dm.combat.stealth import SIDES
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.gear import items_of, with_items
@@ -26,6 +27,7 @@ ASKED_FOR = 600                 # seconds a challenge stays open
 THREAD_WAIT = 60                # seconds between the last Accept and the duel's thread; past that, it never came
 APPROVAL_LASTS = 7 * 86400      # seconds: a request, and then an approval, stays open this long
 READY_WITHIN = 600              # seconds between the two presses of Ready
+CHOICE_LASTS = 300              # seconds the winner has to spare or finish the loser
 MAX_ROUNDS = 20                 # then nobody wins
 MISSES = 2                      # this many rounds in a row without a plan is a yield
 OVER = "That challenge is over."
@@ -293,6 +295,9 @@ def give_up(store, server: str, player: str) -> dict:
         duel = duel_of(store, server, player)
         if duel is None or player in duel.get("yielding", []):
             raise BotError("You're not in a duel." if duel is None else "You've already yielded.")
+        if duel["status"] == "choice":
+            raise BotError("You've won: it's yours to decide." if duel["players"][player] == duel["winner"]
+                           else "It's too late to yield: you're dying.")
         if duel["lethal"] and duel["status"] != "on":
             return duel                          # the core closes it, and its request with it
         if duel["status"] == "on":
@@ -328,6 +333,27 @@ def _count(store, server: str, duel: dict, player: str, result: str) -> None:
     if not _changed(store, server, duel, player):
         change_profile(store, server, duel["players"][player],
                        lambda p: p["duels"].__setitem__(result, p["duels"][result] + 1))
+
+
+def offer_choice(store, server: str, fight: Fight, winner: str, now: float) -> None:
+    """The loser is dying, and the winner has CHOICE_LASTS seconds to say what happens."""
+    duel = store.load_duel(server, fight.duel)
+    duel.update(status="choice", winner=winner, at=now)
+    store.save_duel(server, duel)
+
+
+def settle(fight: Fight, winner: str, choice: str | None) -> list[str]:
+    """What becomes of the dying loser: spared, finished, or, when nobody chose, left to the engine's death saves. The
+    winner never tends to them."""
+    enc = fight.enc
+    loser = next(n for n in fight.fighters.values() if n != winner)
+    if choice == "spare":
+        stabilize(enc.combatants[loser])
+        return [f"🤝 {winner} spares {loser}, who is stable and wakes with 1 HP."]
+    if choice == "finish":
+        enc.finish_off(loser)
+        return [f"✝ {winner} finishes {loser}."]
+    return [f"⌛ {winner} doesn't choose. {loser} is left to fate.", *settle_dying(fight)]
 
 
 def let_go(store, server: str, duel: dict, fight: Fight, player: str) -> None:

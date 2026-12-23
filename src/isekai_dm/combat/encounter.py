@@ -383,6 +383,13 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         self._record_deaths()
         return notes
 
+    def finish_off(self, cid: str) -> None:
+        """The winner of a fight to the death kills the dying loser."""
+        c = self.combatants[cid]
+        if self.dying(c):
+            c.dead = True
+        self._record_deaths()
+
     def end_turn(self) -> str:
         self._record_deaths()
         self.offers.clear()

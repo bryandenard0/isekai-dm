@@ -1205,7 +1205,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     _note_reactions(fight)
     private = {p: n for p, n in fight.fighters.items() if n in enc.hide_totals}
     dying = [n for n in fight.fighters.values() if enc.dying(enc.combatants[n])]
-    if enc.is_over() is not None and dying:
+    if enc.is_over() is not None and dying and not fight.duel:      # a duel's winner chooses first
         lines += settle_dying(fight)
     return RoundResult(lines, private, enc.is_over(), dying)
 
