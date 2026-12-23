@@ -287,3 +287,68 @@ def test_an_old_fight_loads():
     doc = fight.to_doc()
     doc.pop("last_stand")
     assert Fight.from_doc(doc).last_stand == 0
+
+
+# --- found in review -----------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["senpai", "Senpai"])
+def test_a_character_may_be_called_senpai(name):
+    from dataclasses import replace
+
+    from isekai_dm.bot.parties import create_party
+    from isekai_dm.bot.store import SqliteStore
+    store = SqliteStore()
+    store.save_character("g", "u1", replace(lanterns().character_of("g", "u1"), name=name))
+    create_party(store, "g", "u1", "Lanterns")
+    one = {**SPEC, "enemies": [{"monster": "Goblin Minion", "count": 1, "squares": ["H4"]}]}
+    store, fight = brawl(store=store, spec=one)
+    assert fight.enc.combatants[name].character is not None
+    assert me(fight).name == "Hayate-senpai" and len(fight.enc.combatants) == 3
+    fell(fight)
+    assert end_fight(store, "g", fight) == [name]
+
+
+def test_nobody_can_be_mistaken_for_one():
+    """No name a player can give is the Senpai's id, and none can end like theirs."""
+    from isekai_dm.bot.void import NAME_RE
+    assert not NAME_RE.match(SENPAI)
+
+
+def dying_graduate(seed):
+    store = lanterns()
+    graduate(store, "Kaito")
+    store, fight = brawl(store=store, seed=seed)
+    fell(fight, "Mira")
+    kaito = fight.enc.combatants["Kaito"]
+    kaito.hp = 1
+    apply_damage(kaito, 1, "slashing")
+    assert fight.enc.dying(kaito)
+    return fight, kaito
+
+
+@pytest.mark.parametrize("won", [True, False])
+def test_they_tend_the_dying_when_it_is_over(won):
+    from isekai_dm.bot.fights import settle_dying
+    for seed in range(40):
+        fight, kaito = dying_graduate(seed)
+        if won:
+            for c in fight.enc.combatants.values():
+                if c.side == "enemy":
+                    c.hp, c.dead = 0, True
+        lines = settle_dying(fight)
+        assert kaito.stable and not kaito.dead and lines == ["🩹 Hayate-senpai tends Kaito, who is stable."]
+
+
+def test_a_fallen_senpai_tends_no_one():
+    from isekai_dm.bot.fights import settle_dying
+    fight, _kaito = dying_graduate(1)
+    apply_damage(me(fight), 999, "slashing")
+    assert not any("tends" in x for x in settle_dying(fight))
+
+
+def test_the_prompt_when_they_fight_on_alone():
+    from isekai_dm.bot.fights import round_prompt
+    _, fight = brawl()
+    assert "Post what you do" in round_prompt(fight)
+    fell(fight)
+    text = round_prompt(fight)
+    assert "Post what you do" not in text and "Hayate-senpai fights on alone" in text

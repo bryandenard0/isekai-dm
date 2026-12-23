@@ -103,7 +103,7 @@ def stat_block(srd: Srd, c: Combatant) -> dict:
     return {**record, "actions": list(c.attacks)} if c.attacks else record
 
 
-SENPAI = "senpai"        # the combatant id of the party's Senpai (combat/senpai.py)
+SENPAI = "senpai-1"      # the combatant id of the party's Senpai (combat/senpai.py); no character's name has a digit
 ROUSED = "roused"        # what ends their holding back
 
 

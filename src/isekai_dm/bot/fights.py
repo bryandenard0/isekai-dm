@@ -35,7 +35,7 @@ from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.grapple import one_handed, two_handed
 from isekai_dm.combat.holding import ASLEEP, DROWSY, GROVELING, HYPNOTIZED, why_idle
 from isekai_dm.combat.hound import HOUND, from_hound, has_hound, place_hound
-from isekai_dm.combat.hp import check_revivify, revivify
+from isekai_dm.combat.hp import check_revivify, revivify, stabilize
 from isekai_dm.combat.item_use import find_usable, usable_items
 from isekai_dm.combat.lasting import diamond_of
 from isekai_dm.combat.reactions import start_reactions
@@ -385,6 +385,9 @@ def round_prompt(fight: Fight) -> str:
     idle = [why for n in fight.fighters.values() if (why := why_idle(fight.enc.combatants[n]))]
     if idle and not planners(fight):
         return "\n".join([f"Round {fight.round}.", *idle, "Nobody can act, so the round plays out now."])
+    senpai = fight.enc.combatants.get(SENPAI)
+    if senpai is not None and senpai.in_fight and not planners(fight):
+        return f"Round {fight.round}. {senpai.name} fights on alone. Nobody else can act, so the round plays out now."
     held = [c.name for c in (fight.enc.combatants[n] for n in fight.fighters.values())
             if why_idle(c) and GROVELING not in c.effects]
     if held:
@@ -1299,7 +1302,12 @@ def _revive_after(srd: Srd, enc: Encounter, c: Combatant, lost: Combatant) -> li
 def settle_dying(fight: Fight) -> list[str]:
     """The fight is over and someone is dying: the engine rolls on until each is stable or dead, with the best
     tender helping when the party won. Nobody is left in limbo."""
-    enc = fight.enc
+    enc, senpai = fight.enc, fight.enc.combatants.get(SENPAI)
+    if senpai is not None and senpai.conscious:        # nobody they look after bleeds out beside them
+        lost = [c for c in enc.combatants.values() if enc.dying(c)]
+        for c in lost:
+            stabilize(c)
+        return [f"🩹 {senpai.name} tends {c.name}, who is stable." for c in lost]
     tender = _tender(fight) if enc.is_over() == "party" else None
     counts = {c.name: [c.death_successes, c.death_failures] for c in enc.combatants.values() if enc.dying(c)}
     notes = enc.finish_dying(tender_id=tender.id if tender else None)

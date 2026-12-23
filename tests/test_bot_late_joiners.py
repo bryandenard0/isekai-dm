@@ -216,3 +216,13 @@ def test_no_goodbye_without_a_senpai():
     graduate(store, "Mira")
     assert goodbye(store, "g", "Lanterns", CAST, 5.0) == ([], "")
     assert store.entries("g") == []
+
+
+def test_every_tournament_has_its_own_name():
+    """The Hall of Champions keeps one entry for each name, so a second Ember Cup's champion would be left out."""
+    store = veterans()
+    level_3(store, "u3")
+    with pytest.raises(TournamentError, match="new name"):
+        open_tournament(store, "g", "Lanterns", "The  ember cup", "Saltmere", 2)
+    assert load_tournament(store, "g", "Lanterns").name == "the Ember Cup"
+    assert open_tournament(store, "g", "Lanterns", "the Frost Cup", "Saltmere", 2).name == "the Frost Cup"

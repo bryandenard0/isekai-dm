@@ -383,6 +383,8 @@ def open_tournament(store, server: str, party_name: str, name: str, place: str, 
     name, place = " ".join(str(name).split())[:60], " ".join(str(place).split())[:80]
     if not name or not place:
         raise TournamentError("A tournament needs a name and a place.")
+    if any(" ".join(d["name"].split()).casefold() == name.casefold() for d in store.tournaments(server)):
+        raise TournamentError(f"There has been a tournament called {name} already: give this one a new name.")
     t = Tournament(party_name, name, place, seed=seed)
     entering = entrants(store, server, party_name)
     if len(entering) == 1:
