@@ -178,6 +178,7 @@ from isekai_dm.combat.combatant import sync_to_character
 from isekai_dm.combat.encounter import DRAW
 from isekai_dm.combat.item_use import usable_items
 from isekai_dm.combat.reactions import ALLIES_GIFTS, find_reaction, reactions_of
+from isekai_dm.combat.senpai import SENPAI
 from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.house_art import house, senpai_key
@@ -1305,7 +1306,7 @@ class BotCore:
         story = None if fight.practice else self.dm.narrate_round(server, party, fighters, lines)
         if story:
             out += _replies(story, channel=turn.thread)
-        out += [self._board_reply(fight, name, dm=p) for p, name in result.private.items()]
+        out += [self._board_reply(server, fight, name, dm=p) for p, name in result.private.items()]
         out += out_private
         if fight.duel:
             duels.note_misses(self.store, server, fight.duel, planned, idle)
@@ -1904,11 +1905,10 @@ class BotCore:
         if fight is None or fight.announced:
             return []
         fight.announced = True
-        self._faces_used(server, fight)
         hints = self._ability_hints(server, fight)
         save_fight(self.store, server, fight)
         more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
-        image = board_image(fight)
+        image = board_image(fight, faces=self._faces(server, fight))
         text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
         return [*hints, Reply(text, channel=thread or fight.thread, buttons=(more,), image=image)]
 
@@ -1927,13 +1927,20 @@ class BotCore:
                 out.append(Reply(hint[1], dm=player))
         return out
 
-    def _faces_used(self, server: str, fight) -> None:
+    def _faces(self, server: str, fight) -> dict[str, bytes]:
+        """The portraits of everyone on the board who has one. Being drawn counts as being used."""
+        faces = {}
         for name in fight.fighters.values():
             portraits.touch(self.store, server, name, self.clock())
+            faces[name] = portraits.portrait_of(self.store, self.gallery, server, name)
+        if SENPAI in fight.enc.combatants:
+            s = assigned(self.store.load_party(server, fight.party) or {}, self.senpai)
+            faces[SENPAI] = house(senpai_key(s)) if s else None
+        return {cid: png for cid, png in faces.items() if png}
 
-    def _board_reply(self, fight, viewer: str, *, overlay=None, glow: bool = False, **kw) -> Reply:
+    def _board_reply(self, server: str, fight, viewer: str, *, overlay=None, glow: bool = False, **kw) -> Reply:
         """A viewer's own board: the image, or the text board without Pillow."""
-        image = board_image(fight, viewer, glow=glow, overlay=overlay)
+        image = board_image(fight, viewer, glow=glow, overlay=overlay, faces=self._faces(server, fight))
         return Reply("" if image else board_text(fight, viewer), image=image, **kw)
 
     def _my_fight(self, server: str, player: str):
@@ -2070,11 +2077,10 @@ class BotCore:
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""
         fight = self._my_fight(server, player)
         name = fight.fighters[player]
-        self._faces_used(server, fight)
         if view == "text":
             return [Reply(board_text(fight, name), ephemeral=True)]
         overlay = None
         if fight.enc.combatants[name].conscious:
             from isekai_dm.present.board_overlay import overlay_for
             overlay = overlay_for(fight.enc, self.srd, name, fight.plans.get(name))
-        return [self._board_reply(fight, name, overlay=overlay, glow=True, ephemeral=True)]
+        return [self._board_reply(server, fight, name, overlay=overlay, glow=True, ephemeral=True)]

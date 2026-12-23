@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from isekai_dm.combat.board import Square
 from isekai_dm.present.board_text import ZONE_TERRAIN, _hidden_spots, render_board_text, token_labels
@@ -45,6 +45,9 @@ REACH_TINT = (80, 140, 235, 70)
 REACH_EDGE = (60, 130, 255)
 THREAT = (200, 40, 40, 150)
 ARROW = (30, 60, 160)
+HEAD = (22, 8, 106, 92)          # where a portrait's face is, on its 128-pixel grid
+TILE_OF = {None: "floor", "fog": "floor", "stones": "rubble", "wall": "wall", "rubble": "rubble", "water": "water",
+           "ice": "ice", "vines": "vines"}          # which painted tile lies under each terrain; darkness has none
 TERRAIN_KEY = {"wall": "wall", "rubble": "rubble (costs double)", "water": "water (costs double)",
                "darkness": "darkness", "fog": "fog", "stones": "loose stones (cost double)", "ice": "ice",
                "vines": "vines (cost double)"}
@@ -77,7 +80,19 @@ def _terrain_of(enc, sq: Square, zoned: dict) -> str | None:
     return "wall" if t == "wall" else zoned.get(sq) or t
 
 
-def _draw_terrain(img: Image.Image, enc) -> None:
+def _opened(pictures: dict[str, bytes] | None) -> dict[str, Image.Image]:
+    """The pictures that can be read; a broken one is as good as none."""
+    out = {}
+    for key, png in (pictures or {}).items():
+        try:
+            out[key] = Image.open(io.BytesIO(png)).convert("RGB")
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def _draw_terrain(img: Image.Image, enc, tiles: dict[str, bytes] | None) -> None:
+    painted = {k: t.resize((CELL, CELL), Image.Resampling.NEAREST) for k, t in _opened(tiles).items()}
     board = enc.board
     draw = ImageDraw.Draw(img)
     zoned = _zoned(enc)
@@ -91,6 +106,12 @@ def _draw_terrain(img: Image.Image, enc) -> None:
             fill = {"wall": WALL, "rubble": RUBBLE, "water": WATER, "darkness": DARKNESS, "stones": RUBBLE,
                     "ice": ICE, "vines": VINES}.get(kind, FLOOR)
             draw.rectangle((x0, y0, x1, y1), fill=fill)
+            tile = painted.get(TILE_OF.get(kind))
+            if tile is not None:
+                img.paste(tile, (x0, y0))
+                if kind == "fog":
+                    fog_draw.rectangle((x0, y0, x1, y1), fill=FOG)
+                continue
             if kind in ("rubble", "stones"):
                 for dx, dy in ((12, 12), (44, 18), (20, 46), (50, 50), (34, 8)):
                     draw.ellipse((x0 + dx - 3, y0 + dy - 3, x0 + dx + 3, y0 + dy + 3), fill=RUBBLE_DOT)
@@ -156,7 +177,29 @@ def _dashed_ring(draw, box, color, width):
         draw.arc(box, start, start + 18, fill=color, width=width)
 
 
-def _draw_tokens(img: Image.Image, enc, viewer, waiting) -> bool:
+def _draw_face(img: Image.Image, face: Image.Image, x: int, y: int, grey: bool) -> None:
+    """The head from a portrait, in a circle inside the ring."""
+    r = RADIUS - RING + 1
+    side = 2 * r + 1
+    box = tuple(v * face.width // 128 for v in HEAD)
+    head = face.crop(box).resize((side, side), Image.Resampling.LANCZOS)
+    if grey:
+        head = ImageOps.grayscale(head).convert("RGB")
+    mask = Image.new("L", (side * 4, side * 4), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, side * 4 - 1, side * 4 - 1), fill=255)
+    img.paste(head, (x - r, y - r), mask.resize((side, side), Image.Resampling.LANCZOS))
+
+
+def _draw_tag(draw, x: int, y: int, label: str, ring) -> None:
+    """The initials on a small tag at the token's upper left, so the legend and plans still make sense."""
+    font = _font(12)
+    half = draw.textlength(label, font=font) / 2 + 3
+    cx, cy = x - RADIUS + 5, y - RADIUS + 3
+    draw.rounded_rectangle((cx - half, cy - 8, cx + half, cy + 8), radius=4, fill=PAPER, outline=ring, width=1)
+    draw.text((cx, cy), label, fill=INK, font=font, anchor="mm")
+
+
+def _draw_tokens(img: Image.Image, enc, viewer, waiting, faces: dict[str, bytes] | None) -> bool:
     """Tokens, bars, glows and hidden marks. True when a '?' was drawn."""
     board = enc.board
     labels = token_labels(enc)
@@ -183,6 +226,7 @@ def _draw_tokens(img: Image.Image, enc, viewer, waiting) -> bool:
         marked = True
     img.alpha_composite(faded)
     draw = ImageDraw.Draw(img)
+    portraits = _opened(faces)
     for cid, c in enc.combatants.items():
         if cid not in board.positions or cid in spots:
             continue
@@ -191,11 +235,16 @@ def _draw_tokens(img: Image.Image, enc, viewer, waiting) -> bool:
         down = c.dead or not c.conscious
         ring, fill = (GREY, GREY_FILL) if down else side_color(enc, c.side)
         draw.ellipse(box, fill=fill)
+        if cid in portraits:
+            _draw_face(img, portraits[cid], x, y, grey=down)
         if cid == viewer and cid in getattr(enc, "hide_totals", {}):
             _dashed_ring(draw, box, ring, RING)
         else:
             draw.ellipse(box, outline=ring, width=RING)
-        draw.text((x, y), labels[cid], fill=INK, font=font, anchor="mm")
+        if cid in portraits:
+            _draw_tag(draw, x, y, labels[cid], ring)
+        else:
+            draw.text((x, y), labels[cid], fill=INK, font=font, anchor="mm")
         if down:
             mark = "x" if c.dead or (c.side == "enemy" and c.down) else "z"
             draw.text((x + RADIUS - 2, y - RADIUS + 2), mark, fill=INK, font=_font(14), anchor="mm")
@@ -278,9 +327,11 @@ def legend_lines(enc, names: dict[str, str], viewer: str | None) -> list[str]:
     return [line for line in tail if line and not line.startswith(("Key: ", "Turn: "))]
 
 
-def render_board_image(enc, names: dict[str, str], *, viewer: str | None = None, waiting=(), overlay=None) -> bytes:
+def render_board_image(enc, names: dict[str, str], *, viewer: str | None = None, waiting=(), overlay=None,
+                       faces: dict[str, bytes] | None = None, tiles: dict[str, bytes] | None = None) -> bytes:
     """The public board, or with `viewer` that creature's own (its true square while hidden). `waiting`: fighters
-    who still have to post a plan; they glow. `overlay` (with `viewer`): the teaching overlays."""
+    who still have to post a plan; they glow. `overlay` (with `viewer`): the teaching overlays. `faces`: portraits by
+    combatant. `tiles`: painted ground by terrain. What has no picture is drawn as it is without them."""
     board = enc.board
     extra = []
     if _hidden_spots(enc, viewer) and any(v is not None for v in _hidden_spots(enc, viewer).values()):
@@ -298,10 +349,10 @@ def render_board_image(enc, names: dict[str, str], *, viewer: str | None = None,
     if overlay is not None and overlay.hide_line:
         legend.append(overlay.hide_line)
     img = Image.new("RGBA", (max(grid_w, MIN_WIDTH), grid_h + PAD + LINE * len(legend) + PAD), PAPER)
-    _draw_terrain(img, enc)
+    _draw_terrain(img, enc, tiles)
     if overlay is not None and viewer is not None:
         _draw_overlay(img, enc, viewer, overlay)
-    _draw_tokens(img, enc, viewer, waiting)
+    _draw_tokens(img, enc, viewer, waiting, faces)
     draw = ImageDraw.Draw(img)
     font = _font(14)
     for i, line in enumerate(legend):

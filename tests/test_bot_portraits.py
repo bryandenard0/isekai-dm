@@ -481,3 +481,52 @@ def test_what_the_void_says_about_the_look(srd, tmp_path):
         _walk_to(core, "name")
         core.message("g", "u5", "v1", "Haru")
         assert core.message("g", "u5", "v1", "Tall, with a scar.")[0].text.startswith(says)
+
+
+# --- Task 7: faces on the board -------------------------------------------------------------------------
+
+def _in_a_fight(srd, folder, monkeypatch):
+    """Lanterns in a fight, Kaito painted; and what the board was asked to draw."""
+    from test_bot_core import _fight
+    from test_bot_senpai import CAST
+
+    from isekai_dm.present import board_image
+    t = Table.__new__(Table)
+    Table.__init__(t, srd, folder)
+    t.store.lay_to_rest("g", "u1")
+    t.store.save_pool("g", type(t.store.load_pool("g"))())
+    asked = []
+    real = board_image.render_board_image
+    monkeypatch.setattr(board_image, "render_board_image", lambda *a, **kw: (asked.append(kw), real(*a, **kw))[1])
+    t.core.senpai = CAST
+    _fight(t.core)
+    set_look(t.store, "g", "Kaito", "Tall.")
+    t.painted()
+    asked.clear()
+    return t, asked
+
+
+def test_faces_in_a_fight(srd, tmp_path, monkeypatch):
+    from isekai_dm.combat.senpai import SENPAI
+    from isekai_dm.present.house_art import FOLDER, house, senpai_key
+    t, asked = _in_a_fight(srd, tmp_path / "art", monkeypatch)
+    [r] = t.core.command("g", "u2", "board")
+    assert r.image and asked[-1]["faces"] == {"Kaito": t.of()} and not asked[-1]["tiles"]
+    from isekai_dm.present import house_art
+    monkeypatch.setattr(house_art, "FOLDER", tmp_path / "house")
+    assert FOLDER != house_art.FOLDER
+    mine = next(s for s in t.core.senpai if s.name == t.store.load_party("g", "Lanterns")["senpai"]["name"])
+    for key in ("pregen/mira", senpai_key(mine), "tile/floor"):
+        (tmp_path / "house" / key).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "house" / f"{key}.png").write_bytes(t.of())
+    house.cache_clear()
+    t.core.command("g", "u2", "board")
+    assert set(asked[-1]["faces"]) == {"Kaito", "Mira", SENPAI} and set(asked[-1]["tiles"]) == {"floor"}
+
+
+def test_s3_down_in_a_fight(srd, tmp_path, monkeypatch):
+    t, asked = _in_a_fight(srd, tmp_path / "art", monkeypatch)
+    t.gallery._held.clear()
+    monkeypatch.setattr(t.gallery._files, "get", lambda key: (_ for _ in ()).throw(ConnectionError("S3")))
+    [r] = t.core.command("g", "u1", "board")
+    assert r.image and asked[-1]["faces"] == {}

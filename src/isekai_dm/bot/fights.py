@@ -365,14 +365,17 @@ def waiting(fight: Fight) -> list[str]:
     return [n for n in planners(fight) if n not in fight.plans]
 
 
-def board_image(fight: Fight, viewer: str | None = None, *, glow: bool = True, overlay=None) -> bytes | None:
-    """The board as a PNG, or None when Pillow isn't installed (the posts then use the text board)."""
+def board_image(fight: Fight, viewer: str | None = None, *, glow: bool = True, overlay=None,
+                faces: dict[str, bytes] | None = None) -> bytes | None:
+    """The board as a PNG, on painted ground where there is any, or None when Pillow isn't installed (the posts then use the text board)."""
     try:
-        from isekai_dm.present.board_image import render_board_image
+        from isekai_dm.present.board_image import TILE_OF, render_board_image
+        from isekai_dm.present.house_art import house
     except ImportError:
         return None
+    tiles = {k: png for k in set(TILE_OF.values()) if (png := house(f"tile/{k}"))}
     return render_board_image(fight.enc, fight.names, viewer=viewer, waiting=waiting(fight) if glow else (),
-                              overlay=overlay)
+                              overlay=overlay, faces=faces, tiles=tiles)
 
 
 def opening_text(fight: Fight) -> str:
