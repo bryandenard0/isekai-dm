@@ -768,7 +768,8 @@ def fight_dry_run(seed: int = FIGHT_SEED, boards: str | None = None) -> None:
     clock = DemoClock()
     clock.now = DM_START
     client = FightClient()
-    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=client)
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=client,
+                   senpai=())
     who = {"u1": "Kaito", "u2": "Mira"}
     saved: list[str] = []
     pressed: dict[str, str] = {}
@@ -1072,7 +1073,8 @@ def death_dry_run(seed: int = DEATH_SEED) -> None:
     from isekai_dm.combat.hp import apply_damage
     clock = DemoClock()
     clock.now = DM_START
-    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=DeathClient())
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed), client=DeathClient(),
+                   senpai=())
     who = {"u1": "Kaito", "u2": "Mira", "u3": "Rin"}
 
     def show(replies: list[Reply]) -> None:

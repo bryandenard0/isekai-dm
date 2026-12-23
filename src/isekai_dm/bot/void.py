@@ -249,6 +249,8 @@ def answer(store, server: str, player: str, text: str) -> dict:
     if step == "name":
         if not NAME_RE.match(text):
             raise BotError("Names are 2 to 24 letters (spaces, ' and - are fine).")
+        if text.casefold().endswith("-senpai"):
+            raise BotError("Names ending in -senpai are kept for the mentors.")
         if store.character_named(server, text) is not None:
             raise BotError(f"Someone on this server already plays {text}.")
         c["name"] = text

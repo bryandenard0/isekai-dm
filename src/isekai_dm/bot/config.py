@@ -30,6 +30,7 @@ class Settings:
     image_cap_usd: float = 5
     anthropic_api_key: str = field(default="", repr=False)
     world_primer: str = "lore/aetheris.md"
+    senpai_file: str = "lore/senpai.md"
     dm_model: str = "claude-sonnet-5-5"
     helper_model: str = "claude-haiku-5-5"
     dm_effort: str = "low"
@@ -65,6 +66,7 @@ class Settings:
             image_cap_usd=float(env.get("MONTHLY_IMAGE_CAP_USD") or d.image_cap_usd),
             anthropic_api_key=env.get("ANTHROPIC_API_KEY", "").strip(),
             world_primer=env.get("WORLD_PRIMER", "").strip() or d.world_primer,
+            senpai_file=env.get("SENPAI_FILE", "").strip() or d.senpai_file,
             dm_model=env.get("DM_MODEL", "").strip() or d.dm_model,
             helper_model=env.get("HELPER_MODEL", "").strip() or d.helper_model,
             dm_effort=env.get("DM_EFFORT", "").strip() or d.dm_effort,

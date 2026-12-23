@@ -71,7 +71,7 @@ def abilities_dry_run(seed: int = ABILITIES_SEED) -> None:
     from isekai_dm.bot.fights import load_fight
     clock = DemoClock()
     clock.now = DM_START
-    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, rng=random.Random(seed),
+    core = BotCore(SqliteStore(), load_srd(), Settings(), clock=clock, senpai=(), rng=random.Random(seed),
                    client=AbilitiesClient())
     who = {"u1": "Goro", "u2": "Aria", "u3": "Lin"}
 

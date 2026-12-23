@@ -130,6 +130,8 @@ def test_names_and_answers(store, rng):
     for bad in ("X", "R2-D2", "a" * 25):
         with pytest.raises(BotError, match="Names are 2 to 24 letters"):
             answer(store, "g", "u1", bad)
+    with pytest.raises(BotError, match="mentors"):
+        answer(store, "g", "u1", "Hayate-Senpai")
     with pytest.raises(BotError, match="Someone on this server already plays mira."):
         answer(store, "g", "u1", "mira")
     answer(store, "g", "u1", "Haru O'Dell")

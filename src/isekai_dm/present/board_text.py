@@ -22,7 +22,7 @@ def token_labels(enc) -> dict[str, str]:
     used: set[str] = set()
     kinds: Counter = Counter()
     for c in enc.combatants.values():
-        if c.kind == "monster" and c.owner is None:
+        if c.kind == "monster" and c.owner is None and c.side != "party":
             prefix = c.name[0].lower()
             kinds[prefix] += 1
             label = f"{prefix}{kinds[prefix]}"

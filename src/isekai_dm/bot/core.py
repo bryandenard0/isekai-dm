@@ -118,6 +118,8 @@ from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.rests import rest_between_sessions
+from isekai_dm.bot.senpai import Senpai, goodbye, load_cast, look_after, senpai_text
+from isekai_dm.bot.senpai import swap as swap_senpai
 from isekai_dm.bot.sessions import (
     active_session,
     check_pauses,
@@ -135,6 +137,7 @@ from isekai_dm.bot.tournament import (
     bracket_text,
     champion_players,
     entered_as,
+    entrants,
     entry_and_foe,
     graduates,
     hall_entry,
@@ -291,10 +294,11 @@ def do_step(action: str, target: str | None) -> dict:
 class BotCore:
     def __init__(self, store, srd: Srd, settings: Settings, clock: Callable[[], float] = time.time,
                  rng: random.Random | None = None, client: DMClient | None = None, primer: str | None = None,
-                 command_grace: float = 0.0) -> None:
+                 command_grace: float = 0.0, senpai: tuple[Senpai, ...] | None = None) -> None:
         self.command_grace = command_grace               # seconds a round waits for more steps after a command
         self.store, self.srd, self.settings, self.clock = store, srd, settings, clock
         self.rng = rng or random.Random()
+        self.senpai = load_cast(settings.senpai_file, srd) if senpai is None else senpai     # (): no one has any
         self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
         self._openings: list[Turn] = []                  # sessions started since the last tick
@@ -305,7 +309,7 @@ class BotCore:
         check_model(settings.dm_model)                   # an unpriced model is a startup error
         self.dm = DM(client=client or make_client(settings), srd=srd, store=store, settings=settings,
                      rules=dm_rules(), primer=primer if primer is not None else load_primer(settings.world_primer),
-                     clock=clock, rng=self.rng)
+                     clock=clock, rng=self.rng, senpai=self.senpai)
 
     def _beat(self, now: float) -> None:
         """Touch the heartbeat file on every tick, and log `heartbeat` every few minutes for the CloudWatch alarm."""
@@ -699,6 +703,7 @@ class BotCore:
                                   f"A fight is still on: round {fight.round} resumes now. Open the scene mid-fight.")
         rested = rest_between_sessions(self.store, server, party["name"], self.rng)
         owed = pay_owed(self.srd, self.store, server, party["members"], self.rng) if fight is None else []
+        owed = look_after(self.store, server, party["name"], self.senpai) + owed
         if owed and party.get("thread"):
             self.store.append_log(server, party["name"], self.clock(), "note", "bot", " ".join(owed))
         return _replies("\n".join([(f"⚔️ Session started for {party['name']} with {names}. Post in the party thread; "
@@ -1249,7 +1254,9 @@ class BotCore:
             name = ch.name
             change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
             lines.append(f"🎓 {name} has finished the tutorial.")
-        return lines, note + " The tournament is over, and with it the tutorial: they live in this world now."
+        bye, farewell = goodbye(self.store, server, t.party, self.senpai, now)
+        return lines + bye, (note + " The tournament is over, and with it the tutorial: they live in this world now."
+                             + farewell)
 
     def _bout_over(self, server: str, fight, side: str) -> list[Reply]:
         """Two friends' match is decided. A draw is played again once; after a second, the higher d20 wins."""
@@ -1666,7 +1673,11 @@ class BotCore:
         if t is None:
             return [Reply("That tournament is over.", ephemeral=True)]
         session = active_session(self.store, server, party)
-        present = list(session["players"]) if session else []
+        entering = entrants(self.store, server, party)
+        here = list(session["players"]) if session else []
+        if player in here and player not in dict(entering):
+            return [Reply("This one is for the newcomers: you watch from the stands.", ephemeral=True)]
+        present = [p for p in here if p in dict(entering)]
         try:
             decided = vote_format(t, player, choice, present)
         except TournamentError as e:
@@ -1676,7 +1687,7 @@ class BotCore:
             counts = " · ".join(f"{FORMAT_NAMES[f]}: {sum(v == f for v in t.votes.values())}" for f in FORMAT_NAMES)
             return [Reply(f"🗳️ {self._name(server, player)} votes {FORMAT_NAMES[choice]}. ({counts})",
                           channel=(self.store.load_party(server, party) or {}).get("thread"))]
-        make_divisions(t, self._members(server, party))
+        make_divisions(t, entering)
         save_tournament(self.store, server, t)
         out = [Reply(f"{VOTE_TEXT.format(name=t.name)}\n✅ Decided: {FORMAT_NAMES[decided]}.", edit=True)]
         out += self._tournament_step(server, party, "")
@@ -1824,6 +1835,16 @@ class BotCore:
         if t is None:
             raise BotError("Your party has no tournament yet: it opens at level 3.")
         return _replies(bracket_text(t), ephemeral=True)
+
+    def _cmd_senpai(self, server, player, swap: bool = False):
+        """Who looks after the party, or (its leader, once) someone else."""
+        if not swap:
+            return _replies(senpai_text(self.store, server, player, self.senpai), ephemeral=True)
+        new = swap_senpai(self.store, server, player, self.senpai)
+        party = party_of(self.store, server, player)
+        line = f"🌸 {new.title} looks after {party['name']} from now on. {new.personality}"
+        self.store.append_log(server, party["name"], self.clock(), "note", "bot", line)
+        return _replies(line)
 
     def _cmd_board(self, server, player, view: str | None = None):
         """Your own board, privately: the image with the teaching overlays for your plan, or `view="text"`."""

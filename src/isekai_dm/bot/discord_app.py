@@ -553,6 +553,11 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def bracket(interaction: discord.Interaction) -> None:
         await run(interaction, "bracket")
 
+    @app_commands.command(name="senpai", description="Who looks after your party in the tutorial")
+    @app_commands.describe(swap="Leader only, once: ask for someone else")
+    async def senpai(interaction: discord.Interaction, swap: bool = False) -> None:
+        await run(interaction, "senpai", swap=swap)
+
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:
         await run(interaction, "credits")
@@ -630,7 +635,8 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await run(interaction, "admin_lore_show", name=name)
 
     for cmd in (character, party, session, duel, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
-                tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket):
+                tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
+                senpai):
         tree.add_command(cmd)
     return tree
 

@@ -173,12 +173,25 @@ Characters level up by story, not experience points: up to level 3 in the tutori
 - **Story Gifts:** some Gifts work outside fights. The player says how they use it, the DM calls the `use_gift` tool, and the code checks it, spends the use and applies the price. The DM can refuse a use that would break the story, and a refused use isn't spent.
 - **Awakenings:** a Gift grows at levels 3 and 5. The holder's Status Update shows its words before and after, and the DM hears about it so the story can show it.
 - **The Status Update:** each player gets a private message: new hit points and how they were worked out, each new feature in a sentence, the picks and why, the subclass at level 3, and any change to the proficiency bonus.
-- **The tournament:** once the whole party is level 3, the DM can open the tutorial's tournament, once per party. Members who are here vote **As a team** (one bracket; the party fights teams), **Each of us alone** (a bracket each; one-on-one duels) or **Against each other** (one bracket for everyone, where friends can meet, with a single champion). A majority decides; without one, it's the team. A party of one goes straight to its bracket.
+- **The tournament:** once everyone still in the tutorial is level 3, the DM can open its tournament. Only they enter; graduates in the party watch. A party that has had its tournament can hold another for members who join later. Members who are here vote **As a team** (one bracket; the party fights teams), **Each of us alone** (a bracket each; one-on-one duels) or **Against each other** (one bracket for everyone, where friends can meet, with a single champion). A majority decides; without one, it's the team. A party of one goes straight to its bracket.
 - **The bracket:** 16 entrants and 4 rounds, with a challenger chosen to teach one thing each round: Armor Class (a Guard), range and cover (a Scout), saving throws (a Dryad) and finding a hidden foe (a Spy). The engine plays every match on a 10×8 arena; matches that don't involve the party are settled by a seeded roll. Friends who meet fight a practice duel with secret plans; a draw is played again once, then a d20 each decides. **`/bracket`** shows it privately. A tournament that opened with 8 entrants finishes with 8.
 - **Losing isn't dying:** everyone is knocked out, never killed. Losing to a friend costs nothing. The rival who won goes into the world bible, and the DM writes what the loss cost (a nickname, a debt, the start of a rivalry).
 - **The end of the tutorial:** a champion's name goes into the world bible's Hall of Champions. When the tournament ends, everyone who entered has finished the tutorial (🎓).
 
 `isekai-dm bot --dry-run tournament` shows two milestones, the format vote and the tournament offline. `isekai-dm bot --dry-run levels` shows three graduates reaching levels 4 and 5, an awakening, a changed pick, a fight at level 5 and both rests.
+
+### Senpai
+
+A party with someone still in the tutorial is looked after by a **Senpai**, one of ten mentors the AI plays. One arrives when a session starts, and no two parties share one until all ten are busy.
+
+- **In the story** the DM plays them: they explain a rule when a newcomer hasn't learned it yet, and never solve the problem or choose for the players.
+- **In a fight** the engine plays them, with an SRD stat block. They hold back, making openings that give the party Advantage, until one of the characters falls; then they fight for real. They don't make the enemies any stronger, take no treasure, and can be knocked out but never die. If every character is down, they fight on for three rounds at most and then get everyone out.
+- **`/senpai`** shows who yours is. The leader can ask for someone else once, with `swap:True`.
+- **Goodbye:** once everyone has graduated they leave for another party. They stay in the world bible, so the DM can bring them back.
+
+The ten are in [lore/senpai.md](lore/senpai.md), which you can edit; the bot reads it when it starts. To use another file, set `SENPAI_FILE`.
+
+`isekai-dm bot --dry-run senpai` shows two parties with their own Senpai, a fight, and a late joiner's tournament, offline.
 
 ### Rests
 

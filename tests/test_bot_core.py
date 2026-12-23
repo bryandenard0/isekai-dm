@@ -142,7 +142,7 @@ def test_a_burst_gets_one_dm_turn_and_everything_is_logged(core):
                                               text_result("The door groans open.", Usage(10, 5))])
     _party(core)
     core.command("g", "u2", "here")
-    [r] = core.command("g", "u1", "session_start")
+    r, _senpai = core.command("g", "u1", "session_start")
     assert "Session started for Lanterns with Kaito, Mira" in r.text and not r.ephemeral
     assert "the DM opens the scene there" in r.text
     [r] = core.tick(["g"])                                         # the opening scene
@@ -874,6 +874,7 @@ def load_profile_of(core, name):
 
 def test_falling_wakes_the_knocked_out_and_tells_the_dm(core):
     from isekai_dm.ai.client import OfflineClient
+    core.senpai = ()                                               # no one is left standing
     _fight(core)
     core.dm.client = OfflineClient()
     _last_round(core, knock=["Kaito", "Mira"])

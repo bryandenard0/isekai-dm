@@ -35,10 +35,11 @@ from isekai_dm.combat.encounter import Encounter
 from isekai_dm.combat.grapple import one_handed, two_handed
 from isekai_dm.combat.holding import ASLEEP, DROWSY, GROVELING, HYPNOTIZED, why_idle
 from isekai_dm.combat.hound import HOUND, from_hound, has_hound, place_hound
-from isekai_dm.combat.hp import check_revivify, revivify
+from isekai_dm.combat.hp import check_revivify, revivify, stabilize
 from isekai_dm.combat.item_use import find_usable, usable_items
 from isekai_dm.combat.lasting import diamond_of
 from isekai_dm.combat.reactions import start_reactions
+from isekai_dm.combat.senpai import SENPAI, from_senpai, senpai_turn, stir
 from isekai_dm.combat.tactics import attack_text, auto_opportunities, beast_attacks, enemy_turn
 from isekai_dm.gifts.library import holds
 from isekai_dm.gifts.tricks.hooks import FROZEN
@@ -63,6 +64,7 @@ EXTEND_SECONDS = 120.0
 XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP for each fighter, by their own level
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
+LAST_STAND = 3               # rounds a Senpai fights on once every character is down
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
 FIGHT_WON = "🏁 The fight is over: the party wins."
 FIGHT_LOST = "🏁 The fight is over: the party falls."
@@ -97,6 +99,7 @@ class Fight:
     kind: str = "tutorial"   # tutorial: characters fall and wake, monsters die; tournament: everyone is knocked out
     duel: str | None = None  # the duel this fight belongs to; its id then stands where the party's name would
     practice: bool = False   # fresh copies fight, and the real characters never change
+    last_stand: int = 0      # rounds the Senpai has ended as the only one of the party still up
 
     @property
     def secret(self) -> bool:
@@ -117,7 +120,8 @@ class Fight:
                 "announced": self.announced, "deadline": self.deadline,
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
                 "hurt": sorted(self.hurt), "saved": sorted(self.saved), "kind": self.kind, "used": self.used, "hinted": self.hinted,
-                "ready_at": self.ready_at, "duel": self.duel, "practice": self.practice}
+                "ready_at": self.ready_at, "duel": self.duel, "practice": self.practice,
+                "last_stand": self.last_stand}
 
     @classmethod
     def from_doc(cls, doc: dict) -> Fight:
@@ -128,7 +132,7 @@ class Fight:
                    doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
                    saved=set(doc.get("saved", ())), used=doc.get("used", {}), hinted=doc.get("hinted", {}),
                    ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"),
-                   duel=doc.get("duel"), practice=doc.get("practice", False))
+                   duel=doc.get("duel"), practice=doc.get("practice", False), last_stand=doc.get("last_stand", 0))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -302,21 +306,26 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     party_side = [from_character(srd, characters[p], protected=kind == "tournament" or not graduated[p]) for p in fighters]
     layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
               "party_start": list(spec.get("party_start") or [])}
+    senpai = None
+    if party.get("senpai") and kind != "tournament" and not all(graduated.values()):
+        from isekai_dm.bot.senpai import title
+        senpai = from_senpai(srd, party["senpai"]["monster"], title(party["senpai"]["name"]))
     surprise = spec.get("surprise", "none")
-    surprised = ({c.id for c in party_side} if surprise == "party"
+    surprised = ({c.id for c in party_side} | {SENPAI} if surprise == "party"
                  else {c.id for c in enemies} if surprise == "enemies" else set())
     fight = open_fight(srd, store, server, party_name, party.get("thread") or "", party_side, enemies, layout, light,
                        fighters, str(spec.get("reason", "")), rng, now, kind=kind, nonlethal=kind == "tournament",
-                       surprised=surprised)
+                       surprised=surprised, senpai=senpai)
     store.update_session(server, party_name, lambda s: s.pop("shop", None))
     return fight
 
 
 def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list[Combatant], enemies: list[Combatant],
                layout: dict, light: str, fighters: dict[str, str], reason: str, rng: random.Random, now: float, *,
-               kind: str, nonlethal: bool, surprised=(), duel: str | None = None, practice: bool = False) -> Fight:
-    """Set the board, roll initiative and save the fight under `key`: a party's name, or a duel's id. Raises
-    FightError."""
+               kind: str, nonlethal: bool, surprised=(), duel: str | None = None, practice: bool = False,
+               senpai: Combatant | None = None) -> Fight:
+    """Set the board, roll initiative and save the fight under `key`: a party's name, or a duel's id. `senpai` stands
+    near the first of `people`, or sits it out if there's no room. Raises FightError."""
     combatants = [*people, *enemies]
     try:
         board = board_from_layout(layout, combatants, ambient=light)
@@ -329,6 +338,8 @@ def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list
                 dog = replace(dog, name=f"{c.name}'s {dog.name}")
             if place_hound(board, combatants, c, dog):
                 combatants.append(dog)
+    if senpai is not None and place_hound(board, combatants, people[0], senpai):
+        combatants.append(senpai)
     # Tutorial fights: the characters are protected (they fall, stable, and wake after the fight); monsters die.
     # Adventure fights (any graduate): graduates are dying at 0 HP; newcomers stay protected. Tournament matches
     # knock everyone out.
@@ -374,6 +385,9 @@ def round_prompt(fight: Fight) -> str:
     idle = [why for n in fight.fighters.values() if (why := why_idle(fight.enc.combatants[n]))]
     if idle and not planners(fight):
         return "\n".join([f"Round {fight.round}.", *idle, "Nobody can act, so the round plays out now."])
+    senpai = fight.enc.combatants.get(SENPAI)
+    if senpai is not None and senpai.in_fight and not planners(fight):
+        return f"Round {fight.round}. {senpai.name} fights on alone. Nobody else can act, so the round plays out now."
     held = [c.name for c in (fight.enc.combatants[n] for n in fight.fighters.values())
             if why_idle(c) and GROVELING not in c.effects]
     if held:
@@ -1163,6 +1177,15 @@ def _enemy_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
         return [f"{me.name} hesitates."]
 
 
+def _senpai_turn(fight: Fight, srd: Srd, me: Combatant) -> list[str]:
+    """As with an enemy, an engine error costs only the turn."""
+    try:
+        return senpai_turn(fight.enc, srd)
+    except (ValueError, LookupError):
+        log.exception("A Senpai's turn failed in %s's fight", fight.party)
+        return [f"{me.name} hesitates."]
+
+
 def _hound_turn(fight: Fight, srd: Srd) -> list[str]:
     """The current fighter's hound, if they have one; as with an enemy, an engine error costs only its turn."""
     try:
@@ -1179,6 +1202,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     hp = {n: enc.combatants[n].hp for n in fight.fighters.values()}
     dead = {n for n in fight.fighters.values() if enc.combatants[n].dead}
     start = enc.round
+    lines += stir(enc)
     while enc.round == start and enc.is_over() is None:
         me = enc.actor
         gripped = me.grappling
@@ -1187,7 +1211,8 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
                 lines += _death_lines(me, n) if n.startswith(f"{me.name} makes a death saving throw:") else [n]
         dead |= {me.name} if me.dead else set()
         if me.in_fight and enc.is_over() is None:            # the start of a turn can end the fight
-            lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me, gripped)
+            lines += (_enemy_turn(fight, srd, me) if me.side == "enemy" else _senpai_turn(fight, srd, me)
+                      if me.id == SENPAI else _fighter_turn(fight, srd, me, gripped))
         if me.side != "enemy" and enc.is_over() is None:
             lines += _hound_turn(fight, srd)
         lines += enc._drain_gifts()
@@ -1199,6 +1224,8 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
                 dead.add(n)
                 lines.append(f"✝ {n} has died.")
         lines += enc._drain_gifts()
+        if enc.is_over() is None:
+            lines += stir(enc)
     for name in fight.fighters.values():   # who was swung at (hit or miss) and who took damage this round
         if any(f" attacks {name} with " in line for line in lines):
             fight.attacked.add(name)
@@ -1209,9 +1236,15 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     _note_reactions(fight)
     private = {p: n for p, n in fight.fighters.items() if n in enc.hide_totals}
     dying = [n for n in fight.fighters.values() if enc.dying(enc.combatants[n])]
-    if enc.is_over() is not None and dying and not fight.duel:      # a duel's winner chooses first
+    over = enc.is_over()
+    if over is None and SENPAI in enc.combatants and not any(enc.combatants[n].in_fight for n in fight.fighters.values()):
+        fight.last_stand += 1                               # they can't hold on for ever, nor the party wait for ever
+        if fight.last_stand >= LAST_STAND:
+            over = "enemy"
+            lines.append(f"🌸 {enc.combatants[SENPAI].name} can't win this alone, and gets everyone out.")
+    if over is not None and dying and not fight.duel:      # a duel's winner chooses first
         lines += settle_dying(fight)
-    return RoundResult(lines, private, enc.is_over(), dying)
+    return RoundResult(lines, private, over, dying)
 
 
 def _tender(fight: Fight) -> Combatant | None:
@@ -1269,7 +1302,12 @@ def _revive_after(srd: Srd, enc: Encounter, c: Combatant, lost: Combatant) -> li
 def settle_dying(fight: Fight) -> list[str]:
     """The fight is over and someone is dying: the engine rolls on until each is stable or dead, with the best
     tender helping when the party won. Nobody is left in limbo."""
-    enc = fight.enc
+    enc, senpai = fight.enc, fight.enc.combatants.get(SENPAI)
+    if senpai is not None and senpai.conscious:        # nobody they look after bleeds out beside them
+        lost = [c for c in enc.combatants.values() if enc.dying(c)]
+        for c in lost:
+            stabilize(c)
+        return [f"🩹 {senpai.name} tends {c.name}, who is stable." for c in lost]
     tender = _tender(fight) if enc.is_over() == "party" else None
     counts = {c.name: [c.death_successes, c.death_failures] for c in enc.combatants.values() if enc.dying(c)}
     notes = enc.finish_dying(tender_id=tender.id if tender else None)

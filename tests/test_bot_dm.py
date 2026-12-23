@@ -515,7 +515,7 @@ def test_the_tournament_tool_only_at_level_3(srd, world):
         world.save_character("g", p, ch)
     _turn(dm)
     assert "start_tournament" in [t["name"] for t in client.requests[-1].tools]
-    world.save_tournament("g", "Lanterns", {"party": "Lanterns"})
+    world.save_tournament("g", "Lanterns", {"party": "Lanterns", "name": "the Ember Cup", "place": "Saltmere"})
     _turn(dm)
     assert "start_tournament" not in [t["name"] for t in client.requests[-1].tools]
 

@@ -489,3 +489,25 @@ def test_duels_dry_run(capsys):
         assert found >= 0, step
         at = found + len(step)
     assert "⛔" not in out and "CHANGED" not in out
+
+
+def test_senpai_dry_run(capsys):
+    assert main(["bot", "--dry-run", "senpai"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "senpai"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Two parties, two Senpai ===", "will look after Lanterns", "will look after Foxes",
+             "/senpai", "(only the player sees this)", "/senpai swap:True", "looks after Lanterns from now on",
+             "=== Holding back ===", "makes an opening", "stops holding back", "⚔️ ",
+             "The fight is over",
+             "=== The late joiner ===", "watch from the stands", "the Frost Cup", "Goro against",
+             "Goro has finished the tutorial", "says goodbye"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    import re
+    met = re.findall(r"🌸 (\w+)-senpai will look after", out)
+    assert len(met) >= 2 and met[0] != met[1]
+    assert "⛔" not in out
