@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from isekai_dm.combat.combatant import Combatant, stat_block
+from isekai_dm.combat.reach import possessive
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.spellcasting import SpellError, casting_ability, spell_ability
 from isekai_dm.srd import Srd
-from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
+from isekai_dm.srd.spell_profiles import SpellProfile, projectile_count, spell_profile
 
 if TYPE_CHECKING:
     from isekai_dm.combat.encounter import Encounter
@@ -109,6 +110,29 @@ def uses_left_today(srd: Srd, c: Combatant, s: MonsterSpell) -> bool:
     if s.uses_key is None:
         return True
     return (full_uses(srd, c) if c.spell_uses is None else c.spell_uses).get(s.uses_key, 0) > 0
+
+
+# A species trait -> the conditions it gives Advantage against
+STEADY_TRAITS = {"fey-ancestry": ("Fey Ancestry", "charmed"), "brave": ("Brave", "frightened"),
+                 "dwarven-resilience": ("Dwarven Resilience", "poisoned")}
+
+
+def spell_save_edges(srd: Srd, target: Combatant, p: SpellProfile) -> tuple[tuple[str, ...], bool]:
+    """What the target has going for it on a save against this spell: (reasons for Advantage, whether it succeeds
+    without rolling)."""
+    whose = possessive(target.name)
+    traits: set[str] = set()
+    if target.character is not None:
+        traits = {t["index"] for t in (srd.species(target.character.species_index) or {}).get("traits", [])}
+    why = [f"{whose} {name}" for key, (name, cond) in STEADY_TRAITS.items()
+           if key in traits and cond in p.conditions_on_fail]
+    if "gnomish-cunning" in traits and p.save_ability in ("int", "wis", "cha"):
+        why.append(f"{whose} Gnomish Cunning")
+    if target.monster_index and any(a["name"] == "Magic Resistance"
+                                    for a in stat_block(srd, target).get("special_abilities") or []):
+        why.append(f"{whose} Magic Resistance")
+    sleepless = p.index == "sleep" and ("trance" in traits or "exhaustion" in target.condition_immunities)
+    return tuple(why), sleepless
 
 
 class MonsterCasting:

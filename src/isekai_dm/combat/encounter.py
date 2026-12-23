@@ -14,7 +14,7 @@ from isekai_dm.combat.attack import (
     require_can_act,
 )
 from isekai_dm.combat.board import COVER_BONUS, Board, BoardError, cover
-from isekai_dm.combat.casting import MonsterCasting, casting_numbers
+from isekai_dm.combat.casting import MonsterCasting, casting_numbers, spell_save_edges
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers, attacks_per_action
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import (
@@ -1120,7 +1120,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             cover_bonus={tid: COVER_BONUS[c.level] for tid, c in lines.cover.items()},
             target_advantage={tid: adv for tid, (adv, _) in lines.sight.items()},
             target_disadvantage={tid: dis for tid, (_, dis) in lines.sight.items()},
-            save_bonus=area_bonus, hexed=self.hexes.get(caster.id), **options)
+            save_bonus=area_bonus, hexed=self.hexes.get(caster.id),
+            rescue_dice={t.id: self._held_die(t.id) for t in resolved if self._held_die(t.id)}, **options)
         notes += spell_notes
         held, held_notes = self._hold(p, outcomes)
         notes += held_notes + self._drain(caster, p, outcomes)
@@ -1138,6 +1139,9 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             outcomes = [replace(o, notes=(*o.notes, self.push(o.target_id, caster.id, 10)))
                         if o.save is not None and not o.save.success and not self.combatants[o.target_id].dead
                         else o for o in outcomes]
+        for o in outcomes:
+            if o.save is not None and o.save.rescue:
+                notes.append(self._rescue_note(self.combatants[o.target_id], o.save.rescue))
         rescued = next((o.rescue for o in outcomes if o.rescue), 0)
         if rescued:
             notes.append(self._rescue_note(caster, rescued))
@@ -1268,7 +1272,9 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             for target_id, cond in list(conc.effects):
                 if target_id != combatant_id or cond not in c.conditions | c.effects:
                     continue
-                save = combatant_save(c, conc.save_ability, conc.dc, self.rng, rescue_die=self._held_die(c.id))
+                helps, _ = spell_save_edges(load_srd(), c, spell_profile(load_srd(), conc.spell))
+                save = combatant_save(c, conc.save_ability, conc.dc, self.rng, rescue_die=self._held_die(c.id),
+                                      advantage_from=helps)
                 shown = "automatic failure" if save.auto_fail else str(save.total)
                 if save.rescue:
                     notes.append(self._rescue_note(c, save.rescue))

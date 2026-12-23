@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from isekai_dm.combat.casting import casting_numbers
+from isekai_dm.combat.casting import casting_numbers, spell_save_edges
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
 from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE
@@ -50,6 +50,7 @@ class SpellResult:
 
 DISCIPLE_OF_LIFE = "life-disciple-of-life"
 POTENT_CANTRIP = "evoker-potent-cantrip"
+DOES_NOT_SLEEP = "doesn't sleep, and succeeds automatically."
 POTENT_NOTE = "Potent Cantrip: half damage."
 
 
@@ -88,7 +89,8 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                   transmute: str | None = None, cover_bonus: dict[str, int] | None = None,
                   target_advantage: dict[str, tuple[str, ...]] | None = None,
                   target_disadvantage: dict[str, tuple[str, ...]] | None = None,
-                  save_bonus: dict[str, tuple[int, str]] | None = None, hexed: str | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
+                  save_bonus: dict[str, tuple[int, str]] | None = None, hexed: str | None = None,
+                  rescue_dice: dict[str, str] | None = None) -> tuple[list[TargetOutcome], RollResult | None, list[str], int | None]:
     """Roll and apply one casting. Returns (outcomes, shared damage roll, notes, save DC)."""
     dodging = dodging or {}
     ch, numbers = caster.character, casting_numbers(srd, caster, p.index)
@@ -166,9 +168,16 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                                   (f"Careful Spell: {target.name} succeeds automatically.",))
                 outcomes.append(TargetOutcome(target.id, None, False, save, None, 0, (), save.reasons))
                 continue
+            helps, sleepless = spell_save_edges(srd, target, p)
+            if sleepless:
+                save = SaveResult(target.id, p.save_ability, dc, None, 0, True, False,
+                                  (f"{target.name} {DOES_NOT_SLEEP}",))
+                outcomes.append(TargetOutcome(target.id, None, False, save, None, 0, (), save.reasons))
+                continue
             hard = ("Heightened Spell",) if target.id == heightened else ()
             extra, why = (save_bonus or {}).get(target.id, (0, ""))
             save = combatant_save(target, p.save_ability, dc, rng, dodging=dodging.get(target.id, False),
+                                  advantage_from=helps, rescue_die=(rescue_dice or {}).get(target.id),
                                   disadvantage_from=hard, bonus=extra, bonus_from=(why,) if why else (),
                                   damage_type=damage_type or None)
             report, added, target_notes = None, [], list(save.reasons)

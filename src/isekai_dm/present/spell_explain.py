@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from isekai_dm.combat.casting import MONSTER_SPELLS
-from isekai_dm.combat.spells import POTENT_NOTE, SpellResult, TargetOutcome
+from isekai_dm.combat.spells import DOES_NOT_SLEEP, POTENT_NOTE, SpellResult, TargetOutcome
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.spellcasting import max_slots, slots_left
@@ -59,6 +59,8 @@ def _failure_effects(o: TargetOutcome) -> str:
 
 def _save_line(o: TargetOutcome, name: str, half: bool) -> str:
     s = o.save
+    if s.roll is None and any(n.endswith(DOES_NOT_SLEEP) for n in s.reasons):
+        return f"→ {name} {DOES_NOT_SLEEP}"
     if s.roll is None and s.success:  # Careful Spell
         return f"→ {name} succeeds automatically (Careful Spell)."
     if s.auto_fail:
