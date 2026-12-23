@@ -29,6 +29,7 @@ class SceneJob:
     name: str
     prompt: str
     thread: str = ""        # where it's posted
+    session: float | None = None    # when the session it counts against began
     asker: str = ""         # the player who asked with /look; "" when the DM did
 
 
@@ -43,8 +44,8 @@ def scene_of(gallery: Gallery, server: str, place: dict | None) -> bytes | None:
 def _start(store, server: str, place: dict, key: str, party: str, session: dict | None, thread: str,
            asker: str) -> SceneJob:
     job = SceneJob(uuid.uuid4().hex, server, party, key, place["name"], scene_prompt(place["kind"], place["look"]),
-                   thread, asker)
-    mark = {"id": job.id, "party": party, "session": session["started"] if session else None}
+                   thread, session["started"] if session else None, asker)
+    mark = {"id": job.id, "party": party, "session": job.session}
     store.save_place(server, key, {**place, "painting": mark})
     return job
 
@@ -84,12 +85,12 @@ def ask_repaint(store, server: str, key: str, settings: Settings, now: float, as
         return _start(store, server, place, key, "", None, "", asker)
 
 
-def _give_back(store, server: str, mark: dict) -> None:
+def _give_back(store, server: str, party: str, started: float | None) -> None:
     def back(session: dict) -> None:
-        if session["started"] == mark["session"]:           # not the one after it
+        if session["started"] == started:           # not the one after it
             session["scenes"] = max(0, session.get("scenes", 0) - 1)
-    if mark["party"]:
-        store.update_session(server, mark["party"], back)
+    if party:
+        store.update_session(server, party, back)
 
 
 def _marked(place: dict | None, picture: str) -> bool:
@@ -115,9 +116,9 @@ def paint_scene(store, gallery: Gallery, painter: Painter, settings: Settings, j
     finally:
         if not done:
             with store.locked():
+                _give_back(store, job.server, job.party, job.session)
                 place = store.load_place(job.server, job.place)
                 if _marked(place, job.id):
-                    _give_back(store, job.server, place["painting"])
                     store.save_place(job.server, job.place, {**place, "painting": None})
     with store.locked():
         place = store.load_place(job.server, job.place)
@@ -143,5 +144,5 @@ def forget_unfinished_scenes(store, server: str, running: set[str]) -> None:
     with store.locked():
         for key, place in store.places(server).items():
             if place["painting"] and place["painting"]["id"] not in running:
-                _give_back(store, server, place["painting"])
+                _give_back(store, server, place["painting"]["party"], place["painting"]["session"])
                 store.save_place(server, key, {**place, "painting": None})

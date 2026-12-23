@@ -25,7 +25,8 @@ PLACE_TOOL = _tool(
     "Record where the party is, each time they arrive somewhere. The bot draws the players' map from it and remembers "
     "the place. If it's known already, you get back how it looks and what has happened there since: describe that. "
     "Record only what the party can see or has been told.",
-    {"name": _text(f"The place's name, under {NAME_LETTERS} letters, e.g. Saltmere. Use the same name every time."),
+    {"name": _text(f"The place's name, under {NAME_LETTERS} letters, e.g. Saltmere. Use the same name every time, and "
+                   "give common ones a name of their own: not The Temple but The Tide Temple."),
      "kind": _text("What it is.", KINDS),
      "look": _text(_LOOK),
      "inside": _text("The place it is inside, e.g. the town an inn is in; empty if it stands on its own."),
@@ -35,6 +36,8 @@ PLACE_TOOL = _tool(
      "nearby": {"type": "array", "description": f"Up to {MOST_NEARBY} places they can see or hear of from here, and "
                                                 "which way each lies.",
                 "items": _object({"name": _text("Its name."), "kind": _text("What it is.", KINDS),
+                                  "inside": _text("The recorded place it is inside; empty if it stands on its own, "
+                                                  "like a dungeon heard of in a tavern."),
                                   "direction": _text("Which way.", DIRECTIONS),
                                   "distance": _text("How far.", DISTANCES)})},
      "show": _SHOW})

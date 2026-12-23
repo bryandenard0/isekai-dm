@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from isekai_dm.bot.places import DIRECTIONS, holders, opposite
+from isekai_dm.bot.places import DIRECTIONS, holder_known, holders, opposite
 
 MOST = 25
 
@@ -30,11 +30,6 @@ class Layout:
     hidden: int         # how many places didn't fit
 
 
-def _holder(places: dict[str, dict], known: dict[str, str], key: str) -> str | None:
-    """What a place is inside, as far as the party knows."""
-    return next((h for h in holders(places, key)[1:] if h in known), None)
-
-
 def _free(taken: set[tuple[int, int]], x: int, y: int) -> tuple[int, int]:
     """This cell, or the nearest free one, clockwise from north."""
     if (x, y) not in taken:
@@ -49,7 +44,7 @@ def layout(places: dict[str, dict], known: dict[str, str], here: str | None, wit
            most: int = MOST) -> Layout:
     """The known places inside `within` (None: the wide world), starting from where the party is."""
     known = {k: v for k, v in known.items() if k in places}
-    shown = [k for k in places if k in known and _holder(places, known, k) == within]      # the oldest first
+    shown = [k for k in places if k in known and holder_known(places, known, k) == within]      # the oldest first
     title = places[within]["name"] if within else "The world you know"
     if not shown:
         return Layout(title, [], [], 0)

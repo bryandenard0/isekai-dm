@@ -116,7 +116,7 @@ from isekai_dm.bot.parties import (
     set_thread,
 )
 from isekai_dm.bot.picks import change_pick, options_text, pick_choices, picks_text
-from isekai_dm.bot.places import around, edit_look, place_key, place_named, remove_place, undo_change
+from isekai_dm.bot.places import around, edit_look, holder_known, place_key, place_named, remove_place, undo_change
 from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
@@ -2133,20 +2133,20 @@ class BotCore:
         if not text:
             return [Reply("👀 The DM hasn't said where you are yet.", ephemeral=True)]
         key = self.store.load_travels(server, party["name"])["here"]
-        *first, out = _replies(f"👀 {text}", ephemeral=True)
+        text, shown = f"👀 {text}", {}
         png = scenes.scene_of(self.gallery, server, self.store.load_place(server, key))
         if png:
             from isekai_dm.present.pixels import enlarge
-            return [*first, replace(out, image=enlarge(png), image_name="place.png")]
-        if self.painter is None:
-            return [*first, out]
-        try:
-            job = self._start_scene(server, party, key, asker=player)
-        except BotError as e:
-            return [*first, replace(out, text=f"{out.text}\n🎨 {e}")]
-        note = "The artist is painting it for your party. It takes up to a minute." if job else (
-            "Its picture can't be fetched just now. Try again in a while.")
-        return [*first, replace(out, text=f"{out.text}\n🎨 {note}", job=job)]
+            shown = {"image": enlarge(png), "image_name": "place.png"}
+        elif self.painter is not None:
+            try:
+                shown = {"job": self._start_scene(server, party, key, asker=player)}
+                text += ("\n🎨 The artist is painting it for your party. It takes up to a minute." if shown["job"]
+                         else "\n🎨 Its picture can't be fetched just now. Try again in a while.")
+            except BotError as e:
+                text += f"\n🎨 {e}"
+        *first, last = _replies(text, ephemeral=True)
+        return [*first, replace(last, **shown)]
 
     def _cmd_admin_place_edit(self, server, player, name: str, look: str):
         place = edit_look(self.store, server, name, look, self.clock())
@@ -2176,7 +2176,7 @@ class BotCore:
         """(every place, the party's travels, the known places with something known inside them, by key)."""
         places, travels = self.store.places(server), self.store.load_travels(server, party)
         known = {k: v for k, v in travels["known"].items() if k in places}
-        holding = {places[k]["inside"] for k in known} & set(known)
+        holding = {holder_known(places, known, k) for k in known}
         return places, {**travels, "known": known}, {k: places[k]["name"] for k in places if k in holding}
 
     def map_choices(self, server: str, player: str, text: str) -> list[str]:
@@ -2193,7 +2193,7 @@ class BotCore:
             return [Reply("🗺️ No places on your map yet. They appear as you travel.", ephemeral=True)]
         within = place_key(place) if place and place.strip() else None
         if within and within not in holding:
-            name = places[within]["name"] if within in travels["known"] else place.strip()
+            name = places[within]["name"] if within in travels["known"] else place.strip()[:40]
             there = f" You can look inside: {', '.join(holding.values())}." if holding else ""
             return [Reply(f"🗺️ There's nothing on your map inside {name}.{there}", ephemeral=True)]
         page = map_layout(places, travels["known"], travels["here"], within)

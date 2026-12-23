@@ -216,3 +216,19 @@ def test_repaint(w):
     with pytest.raises(BotError):
         w.finish(ask_repaint(w.store, "g", "saltmere", S, w.now))
     assert w.place()["picture"] == job.id
+
+
+def test_an_edit_while_it_is_painted(w):
+    from isekai_dm.bot.places import edit_look
+    job = w.ask()
+    edit_look(w.store, "g", "Saltmere", "White towers.", 200.0)
+    assert w.finish(job) is None and w.place()["picture"] is None and w.files() == []
+
+
+def test_a_failure_after_a_change_gives_it_back(w):
+    job = w.ask()
+    w.store.delete_place("g", "saltmere")
+    w.painter = _Broken(PainterError("down"))
+    with pytest.raises(BotError):
+        w.finish(job)
+    assert w.left() == 3

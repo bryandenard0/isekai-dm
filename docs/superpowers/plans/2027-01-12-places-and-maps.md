@@ -88,6 +88,7 @@
 - `inside` never changes, and a visit alone never changes a place's kind or look, unless it was recorded without a look: then the first arrival fills them in. A missing link is added; an existing one between the same two places stands.
 - A place can't be inside itself, directly or through others. Such an `inside` is dropped, and the rest is kept.
 - An `inside` nobody has recorded becomes a place too, known to the party, of kind `other` and without a look. So a party can arrive straight in an inn of a new town.
+- **Added in review:** a name that belongs to a place somewhere else is refused ("The Temple" in Riverton isn't the one in Saltmere), and the DM is asked for a name of its own. A nearby place may say what it's inside, so a dungeon heard of in a tavern lies outside the town.
 - A direction from inside one place to somewhere outside it counts from the outer place: leaving the inn for the mill north of town links the town to the mill.
 - A `from` nobody has recorded is refused, and the answer lists up to 8 known names.
 

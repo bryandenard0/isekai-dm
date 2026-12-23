@@ -413,3 +413,22 @@ def test_an_inn_in_a_burned_town(t):
     t.turn(tool_result("", burned("Gull Inn")), SAY)
     t.turn(SAY)
     assert "call change_place" not in t.prompt()
+
+
+def test_replies_fit_discord(t):
+    painted(t)
+    long = "x" * 3000
+    for command, args in (("undo", {"name": long}), ("edit", {"name": "Saltmere", "look": " ".join(["w" * 60] * 39)})):
+        assert all(len(r.text) <= 2000 for r in admin(t, command, **args))
+    assert all(len(r.text) <= 2000 for r in t.core.command("7", "1", "map", place=long))
+
+
+def test_a_map_of_what_is_deep_inside(t):
+    """The party heard of the vault, but not of the keep it's in."""
+    store = t.core.store
+    for call in (scene("Keep", inside="Saltmere"), scene("Vault", inside="Keep")):
+        assert not arrive(store, "7", "Ravens", call[1], 1.0).error
+    t.turn(tool_result("", scene("Saltmere")), SAY)
+    store.update_travels("7", "Lanterns", lambda x: x["known"].update(vault="heard"))
+    assert t.core.map_choices("7", "1", "") == ["Saltmere"]
+    assert "Vault" in t.core.command("7", "1", "map", place="Saltmere", view="text")[0].text

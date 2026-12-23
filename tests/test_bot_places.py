@@ -328,3 +328,70 @@ def test_what_stands_inside_a_changed_place(store):
     assert go(store, 7.0, name="Shrine", look="An altar among the ashes.").outside == []      # first seen afterwards
     change(store, "g", "Lanterns", burn("Gull Inn", "It burned with the town."), 8.0)
     assert go(store, 9.0, name="Gull Inn").outside == []
+
+
+# --- found in review --------------------------------------------------------------------------------------
+def test_two_temples(store):
+    go(store)
+    go(store, 2.0, name="The Temple", kind="building", look="A black salt altar.", inside="Saltmere")
+    for party, inside in (("Ravens", "Riverton"), ("Ravens", ""), ("Lanterns", "Riverton")):
+        out = arrive(store, "g", party, call(name="The Temple", look="A white dome.", inside=inside), 3.0)
+        assert "Saltmere" in out.error and "name of its own" in out.error
+    assert store.load_travels("g", "Ravens")["known"] == {} and store.load_place("g", "riverton") is None
+    assert not go(store, 4.0, party="Ravens", name="The Temple", inside="Saltmere").new      # the very same one
+    assert not go(store, 5.0, name="The Temple").new                                        # known: no need to say where
+
+
+def test_two_temples_heard_of(store):
+    go(store, name="Gull Inn", inside="Saltmere", nearby=[near("The Temple")])
+    out = arrive(store, "g", "Ravens", call(name="White Hart", inside="Riverton", nearby=[near("The Temple")]), 2.0)
+    assert "The Temple" in out.error and store.load_travels("g", "Ravens")["here"] is None
+    assert arrive(store, "g", "Ravens", call(name="The Temple", inside="Riverton"), 3.0).error
+
+
+def test_a_nested_place_is_the_same_place(store):
+    go(store, name="Keep", inside="Saltmere")
+    go(store, 2.0, name="Vault", kind="room", inside="Keep")
+    assert not go(store, 3.0, name="Vault", inside="Saltmere").new
+
+
+def test_a_dungeon_heard_of_in_a_tavern(store):
+    go(store)
+    go(store, 2.0, name="Gull Inn", inside="Saltmere", nearby=[near("Sunken Vale", "north", "cave", "very far")])
+    assert store.load_place("g", "sunken vale")["inside"] == "saltmere"        # nobody said otherwise
+    go(store, 3.0, name="Sunken Vale", kind="cave", look="A drowned stair.")
+    vale = store.load_place("g", "sunken vale")
+    assert vale["inside"] is None and vale["links"] == [{"to": "saltmere", "direction": "north", "steps": 3}]
+
+
+def test_nearby_says_what_it_is_inside(store):
+    go(store, name="Gull Inn", inside="Saltmere", nearby=[{**near("Sunken Vale", "north", "cave", "far"), "inside": ""},
+                                                          {**near("Fish Hall"), "inside": "Saltmere"}])
+    vale, hall = store.load_place("g", "sunken vale"), store.load_place("g", "fish hall")
+    assert vale["inside"] is None and vale["links"] == [{"to": "saltmere", "direction": "north", "steps": 2}]
+    assert hall["inside"] == "saltmere" and hall["links"] == [{"to": "gull inn", "direction": "north", "steps": 1}]
+
+
+def test_from_must_be_theirs(store):
+    go(store, name="Glass Tower", party="Ravens")
+    assert arrive(store, "g", "Lanterns", call(**{"from": "Glass Tower", "direction": "north"}), 2.0).error
+
+
+def test_what_holds_a_place_stays_secret(store):
+    go(store, name="Gull Inn", inside="Saltmere")
+    go(store, 2.0, party="Ravens", inside="Hidden Vale")
+    change(store, "g", "Ravens", burn("Hidden Vale", "The sleeping god woke."), 3.0)
+    assert "Hidden Vale" not in around(store, "g", "Lanterns")
+    go(store, 4.0, name="Glass Tower")
+    travels = store.load_travels("g", "Lanterns")
+    store.update_travels("g", "Lanterns", lambda t: t.update(here="saltmere"))
+    assert "hidden vale" not in travels["known"] and "Hidden Vale" not in around(store, "g", "Lanterns")
+
+
+@pytest.mark.parametrize("bad", [None, [], "Saltmere", 3])
+def test_not_even_a_call(store, bad):
+    assert arrive(store, "g", "Lanterns", bad, 1.0).error and change(store, "g", "Lanterns", bad, 1.0).error
+
+
+def test_a_look_has_a_length(store):
+    assert len(go(store, look=" ".join(["w" * 200] * 30)).place["look"]) <= 400
