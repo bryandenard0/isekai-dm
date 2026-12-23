@@ -7,7 +7,10 @@ from __future__ import annotations
 import random
 from dataclasses import replace
 
-from isekai_dm.bot.fights import LIGHT, Fight, open_fight
+from isekai_dm.bot import BotError
+from isekai_dm.bot.fights import LIGHT, Fight, end_fight, fight_of, open_fight
+from isekai_dm.bot.parties import party_of
+from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.bot.tournament import ARENA
 from isekai_dm.combat.combatant import from_character
 from isekai_dm.combat.encounter import DRAW
@@ -18,6 +21,16 @@ from isekai_dm.rules.rest import long_rest
 from isekai_dm.srd import Srd
 
 SQUARES = ("A4", "J5", "E8", "F1")
+ASKED_FOR = 600                 # seconds a challenge stays open
+THREAD_WAIT = 60                # seconds between the last Accept and the duel's thread; past that, it never came
+MAX_ROUNDS = 20                 # then nobody wins
+MISSES = 2                      # this many rounds in a row without a plan is a yield
+OVER = "That challenge is over."
+NOT_YOURS = "Only the players who were challenged can answer."
+
+
+def names_text(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def practice_copy(srd: Srd, ch: Character) -> Character:
@@ -48,7 +61,187 @@ def start_duel(srd: Srd, store, server: str, duel: dict, rng: random.Random, now
     """The duel's fight begins in its thread."""
     names = list(duel["players"].values())
     how = "to the death" if duel["lethal"] else "for practice"
-    who = f"{', '.join(names[:-1])} and {names[-1]}"
     with store.locked():
-        return start_bout(srd, store, server, duel["id"], duel["thread"], duel["players"], f"{who} fight {how}.", rng, now,
+        return start_bout(srd, store, server, duel["id"], duel["thread"], duel["players"], f"{names_text(names)} fight {how}.", rng, now,
                           practice=not duel["lethal"], duel=duel["id"])
+
+
+# --- the challenge ------------------------------------------------------------------------------------
+def duel_of(store, server: str, player: str) -> dict | None:
+    """The open duel this player still has a part in."""
+    return next((d for d in store.duels(server) if player in d["players"] and player not in d.get("out", [])), None)
+
+
+def _changed(store, server: str, duel: dict, player: str) -> bool:
+    """Whether the character who took up the duel is no longer this player's."""
+    ch = store.character_of(server, player)
+    return ch is None or ch.name != duel["players"][player]
+
+
+def check_free(store, server: str, player: str, now: float, *, me: bool) -> str:
+    """The name of the player's character, who can be challenged now. Raises BotError saying why not."""
+    ch = store.character_of(server, player)
+    if ch is None:
+        raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one with "
+                       "/character pregen." if me else f"<@{player}> has no character here to duel.")
+    if duel_of(store, server, player) is not None:
+        raise BotError("You already have a duel open. Finish it, or end it with /duel yield." if me
+                       else f"{ch.name} already has a duel open.")
+    if fight_of(store, server, player, now) is not None:
+        raise BotError("You're in a fight. Finish it first." if me else f"{ch.name} is in a fight.")
+    return ch.name
+
+
+def challenge(store, server: str, player: str, others: list[str], now: float) -> dict:
+    """A friendly duel asked for; the challenger has already accepted."""
+    if player in others:
+        raise BotError("You can't challenge yourself.")
+    if len(set(others)) < len(others):
+        raise BotError("You named the same player twice.")
+    with store.locked():
+        players = {p: check_free(store, server, p, now, me=p == player) for p in (player, *others)}
+        duel = {"id": store.next_duel_id(server), "lethal": False, "status": "asked", "players": players,
+                "ready": {player: now}, "missed": {}, "asked_by": player, "reason": "", "answer": "", "thread": "",
+                "channel": "", "at": now, "yielding": [], "out": []}
+        store.save_duel(server, duel)
+    return duel
+
+
+def challenge_text(srd: Srd, store, server: str, duel: dict) -> str:
+    def who(p: str) -> str:
+        ch = store.character_of(server, p)
+        return f"{ch.name} (level {ch.level} {srd.cls(ch.class_index)['name']})"
+    others = [p for p in duel["players"] if p != duel["asked_by"]]
+    yes = [duel["players"][p] for p in others if p in duel["ready"]]
+    text = (f"⚔️ {who(duel['asked_by'])} challenges {names_text([who(p) for p in others])} to a friendly duel.\n"
+            "Nothing is at stake: rested copies of you fight for practice, and your real HP, spells and things don't "
+            "change (a house rule).\n"
+            f"{' '.join(f'<@{p}>' for p in others)}, do you accept? The challenge ends <t:{int(duel['at']) + ASKED_FOR}:R>.")
+    return text + (f"\n✅ {names_text(yes)}" if yes else "")
+
+
+def lapsed(duel: dict, now: float) -> bool:
+    wait = {"asked": ASKED_FOR, "waiting": THREAD_WAIT}.get(duel["status"])
+    return wait is not None and now - duel["at"] > wait
+
+
+def answer(store, server: str, duel_id: str, player: str, accept: bool, now: float) -> tuple[dict | None, str]:
+    """A press on a challenge. Returns the duel and what happened: over (no duel then), declined, accepted, or begin when
+    that was the last answer. Raises BotError when it isn't this player's to give."""
+    with store.locked():
+        duel = store.load_duel(server, duel_id)
+        if duel is not None and duel["status"] == "asked" and (
+                lapsed(duel, now) or any(_changed(store, server, duel, p) for p in duel["players"])):
+            store.delete_duel(server, duel_id)
+            duel = None
+        if duel is None or duel["status"] != "asked":
+            return None, "over"
+        if player not in duel["players"] or player == duel["asked_by"]:
+            raise BotError(NOT_YOURS)
+        if not accept:
+            store.delete_duel(server, duel_id)
+            return duel, "declined"
+        if player in duel["ready"]:
+            raise BotError("You've already accepted.")
+        last = len(duel["ready"]) + 1 == len(duel["players"])
+        for p in duel["players"] if last else (player,):
+            if fight_of(store, server, p, now) is not None:
+                who = "You're" if p == player else f"{duel['players'][p]} is"
+                raise BotError(f"{who} in a fight. Accept once it's over.")
+        duel["ready"][player] = now
+        if last:
+            duel.update(status="waiting", at=now)
+        store.save_duel(server, duel)
+        return duel, "begin" if last else "accepted"
+
+
+# --- the duel's end -----------------------------------------------------------------------------------
+def give_up(store, server: str, player: str) -> dict:
+    """The player yields, or takes back a challenge. Returns the duel as it was; the core ends their part in it when no
+    round is being played."""
+    with store.locked():
+        duel = duel_of(store, server, player)
+        if duel is None or player in duel.get("yielding", []):
+            raise BotError("You're not in a duel." if duel is None else "You've already yielded.")
+        if duel["status"] == "on":
+            store.save_duel(server, {**duel, "yielding": [*duel.get("yielding", []), player]})
+        else:
+            store.delete_duel(server, duel["id"])
+    return duel
+
+
+def note_misses(store, server: str, duel_id: str, planned: list[str], missed: list[str]) -> None:
+    """Count the rounds in a row each player let go by."""
+    with store.locked():
+        duel = store.load_duel(server, duel_id)
+        if duel is not None:
+            duel["missed"].update({p: 0 for p in planned} | {p: duel["missed"].get(p, 0) + 1 for p in missed})
+            store.save_duel(server, duel)
+
+
+def leavers(store, server: str, duel: dict, fight: Fight) -> dict[str, str]:
+    """Who gives up the duel now, and the line that says so."""
+    out = {}
+    for p, name in fight.fighters.items():
+        if _changed(store, server, duel, p):
+            out[p] = f"🏳️ {name} is gone, and yields."
+        elif p in duel.get("yielding", []):
+            out[p] = f"🏳️ {name} yields."
+        elif duel["missed"].get(p, 0) >= MISSES:
+            out[p] = f"⌛ {name} has missed two rounds in a row, and yields."
+    return out
+
+
+def _count(store, server: str, duel: dict, player: str, result: str) -> None:
+    if not _changed(store, server, duel, player):
+        change_profile(store, server, duel["players"][player],
+                       lambda p: p["duels"].__setitem__(result, p["duels"][result] + 1))
+
+
+def let_go(store, server: str, duel: dict, fight: Fight, player: str) -> None:
+    """This duelist leaves the board and has lost; the others fight on. The caller saves the fight."""
+    name = fight.fighters.pop(player)
+    fight.plans.pop(name, None)
+    fight.enc.leave(name)
+    duel["out"] = [*duel.get("out", []), player]
+    store.save_duel(server, duel)
+    _count(store, server, duel, player, "lost")
+
+
+def called_off(store, server: str, fight: Fight) -> str | None:
+    """Why a friendly duel can't go on: a duelist's party is in a fight that needs them."""
+    for p, name in fight.fighters.items():
+        party = party_of(store, server, p)
+        doc = store.load_fight(server, party["name"]) if party else None
+        if doc is not None and p in doc["fighters"]:
+            return f"The duel is called off: {name}'s party is in a fight."
+    return None
+
+
+def winner_of(fight: Fight, side: str) -> str | None:
+    """The duelist whose side this is; None for a draw."""
+    return next((n for n in fight.fighters.values() if side_of(n) == side), None)
+
+
+def drop_duel(store, server: str, fight: Fight) -> None:
+    with store.locked():
+        end_fight(store, server, fight)
+        store.delete_duel(server, fight.duel)
+
+
+def finish_duel(store, server: str, fight: Fight, winner: str | None) -> list[str]:
+    """The duel is decided: the count of duels won and lost, and the result's lines. No winner is a draw, counted for no
+    one still in it."""
+    with store.locked():
+        duel = store.load_duel(server, fight.duel)
+        if winner is not None:
+            for p, name in duel["players"].items():
+                if p not in duel.get("out", []):
+                    _count(store, server, duel, p, "won" if name == winner else "lost")
+        drop_duel(store, server, fight)
+    lines = [f"🏁 {winner} wins the duel!" if winner else "🏁 The duel ends in a draw: nobody wins."]
+    for p, name in duel["players"].items():
+        if winner and not _changed(store, server, duel, p):
+            n = load_profile(store, server, name)["duels"]
+            lines.append(f"{name}: {n['won']} duel{'' if n['won'] == 1 else 's'} won, {n['lost']} lost.")
+    return lines

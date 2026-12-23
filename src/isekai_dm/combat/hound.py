@@ -88,6 +88,17 @@ class HoundFeatures:
         finally:
             self.current = before
 
+    def leave(self: Encounter, cid: str) -> None:
+        """A creature gives up and walks off the board, its hound with it. What it held or concentrated on ends."""
+        c = self.combatants[cid]
+        self.end_concentration(cid)
+        c.dead = c.left = True
+        self._end_hiding(cid)
+        if self.board is not None:
+            self.board.positions.pop(cid, None)
+        self._grapple_lapses()
+        self._hounds_leave()
+
     def _hounds_leave(self: Encounter) -> None:
         """A hound whose owner has died runs off, alive."""
         for c in self.combatants.values():

@@ -235,3 +235,305 @@ def test_old_data_loads(core, tmp_path):
     del data["tables"]["duels"]
     fresh = SqliteStore()
     assert import_all(fresh, data) and fresh.duels("g") == []
+
+
+# --- Task 4: friendly duels -------------------------------------------------------------------------------------
+
+def challenge(core, *others, by="u1"):
+    people(core, by, *others)
+    return core.command("g", by, "duel_challenge", player=others[0], **{f"player{i}": p for i, p in
+                                                                       enumerate(others[1:], 2)})
+
+
+def press(core, player, what, did="⚔1"):
+    return core.button("g", player, f"isekai:duel:g:{did}:{what}")
+
+
+def begin(core, *others):
+    """A friendly duel, accepted by everyone and begun in thread d1; the opening posts."""
+    challenge(core, *others)
+    for p in others:
+        replies = press(core, p, "accept")
+    [made] = [r for r in replies if r.thread]
+    return core.duel_thread_created("g", made.duel, "d1") + core.tick(["g"])
+
+
+def fell(core, name, did="⚔1"):
+    fight = load_fight(core.store, "g", did)
+    c = fight.enc.combatants[name]
+    c.hp, c.knocked_out = 1, True
+    c.conditions.add("unconscious")
+    save_fight(core.store, "g", fight)
+
+
+def play(core, **do):
+    """One round in which everyone who can acts out `do` (player=action), Dodging by default."""
+    fight = load_fight(core.store, "g", "⚔1")
+    for p, name in fight.fighters.items():
+        if fight.enc.combatants[name].conscious:
+            core.command("g", p, "do", action=do.get(p, "dodge"))
+    return core.tick(["g"])
+
+
+def record(core, player):
+    from isekai_dm.bot.profiles import load_profile
+    return load_profile(core.store, "g", CAST[player])["duels"]
+
+
+def test_a_challenge(core):
+    [r] = challenge(core, "u2", "u3")
+    assert not r.ephemeral and "Kaito (level 1 Rogue)" in r.text and "Rin (level 1 Wizard)" in r.text
+    assert "<@u2>" in r.text and "<@u3>" in r.text and "Nothing is at stake" in r.text
+    assert [b.label for b in r.buttons] == ["Accept", "Decline"]
+    [half] = press(core, "u2", "accept")
+    assert half.edit and "✅ Mira" in half.text and half.buttons and core.store.fights("g") == []
+    [r] = press(core, "u3", "accept")
+    assert r.edit and not r.buttons and r.duel == "⚔1" and r.thread == "⚔️ Kaito, Mira and Rin"
+    posts = core.duel_thread_created("g", "⚔1", "d1")
+    assert "<@u1>" in posts[0].text and all(p.channel == "d1" for p in posts)
+    assert load_fight(core.store, "g", "⚔1").thread == "d1"
+
+
+def test_a_decline_ends_it(core):
+    challenge(core, "u2", "u3")
+    [r] = press(core, "u3", "decline")
+    assert r.edit and "Rin declines" in r.text and not r.buttons and core.store.duels("g") == []
+    [r] = press(core, "u2", "accept")
+    assert r.edit and "over" in r.text and core.store.fights("g") == []
+
+
+def test_only_the_challenged_can_press(core):
+    challenge(core, "u2")
+    people(core, "u4")
+    for who in ("u4", "u1"):
+        assert press(core, who, "accept")[0].ephemeral
+    assert core.button("h", "u2", "isekai:duel:g:⚔1:accept")[0].ephemeral
+    assert core.button("g", "u2", "isekai:duel:g:⚔1:finish")[0].ephemeral
+    assert core.store.load_duel("g", "⚔1")["status"] == "asked"
+
+
+def test_who_can_be_challenged(core):
+    people(core, "u1", "u2", "u3")
+    for others, why in ((("u1",), "yourself"), (("u2", "u2"), "twice"), (("bot",), "has no character")):
+        [r] = core.command("g", "u1", "duel_challenge", player=others[0],
+                           **({"player2": others[1]} if len(others) > 1 else {}))
+        assert r.ephemeral and why in r.text, r.text
+    challenge(core, "u2")
+    [r] = challenge(core, "u2", by="u3")
+    assert r.ephemeral and "Mira already has a duel" in r.text
+    [r] = challenge(core, "u3")
+    assert r.ephemeral and "You already have a duel" in r.text
+
+
+def test_nobody_in_a_fight_is_challenged(core):
+    from isekai_dm.bot.fights import start_fight
+    from tests.test_bot_fights import SPEC
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "here")
+    start_fight(SRD, core.store, "g", "Lanterns", SPEC, random.Random(5), core.clock())
+    [r] = challenge(core, "u2", by="u3")
+    assert r.ephemeral and "Mira is in a fight" in r.text
+
+
+def test_a_challenge_lapses(core):
+    challenge(core, "u2")
+    core.clock_.now += 601
+    core.tick(["g"])
+    [r] = press(core, "u2", "accept")
+    assert r.edit and "over" in r.text and not r.buttons
+    assert not challenge(core, "u2")[0].ephemeral                       # both are free again
+
+
+def test_a_late_press_before_the_tick_is_refused_too(core):
+    challenge(core, "u2")
+    core.clock_.now += 601
+    assert "over" in press(core, "u2", "accept")[0].text and core.store.duels("g") == []
+
+
+def test_accepting_twice_at_once(core):
+    from concurrent.futures import ThreadPoolExecutor
+    challenge(core, "u2")
+    with ThreadPoolExecutor(20) as pool:
+        got = list(pool.map(lambda _: press(core, "u2", "accept"), range(20)))
+    assert sum(1 for replies in got for r in replies if r.thread) == 1
+    first = core.duel_thread_created("g", "⚔1", "d1")
+    assert first and core.duel_thread_created("g", "⚔1", "d2") == []
+    assert len(core.store.fights("g")) == 1
+
+
+def test_a_thread_that_cannot_be_made(core):
+    challenge(core, "u2")
+    press(core, "u2", "accept")
+    [r] = core.duel_abandoned("g", "⚔1")
+    assert "called off" in r.text and core.store.duels("g") == []
+
+
+def test_a_crash_before_the_thread_frees_both(core):
+    challenge(core, "u2")
+    press(core, "u2", "accept")
+    core.clock_.now += 120
+    core.tick(["g"])
+    assert core.store.duels("g") == []
+
+
+def test_the_last_one_standing(core):
+    begin(core, "u2", "u3")
+    fell(core, "Mira")
+    play(core)
+    assert load_fight(core.store, "g", "⚔1") is not None
+    fell(core, "Rin")
+    out = play(core)
+    text = "\n".join(public(out))
+    assert "🏁 Kaito wins the duel" in text and "Kaito: 1 duel won, 0 lost." in text and "Mira: 0 duels won, 1 lost." in text
+    assert "📚 Kaito learned" in text and out[-1].archive
+    assert core.store.duels("g") == [] and core.store.fights("g") == []
+    assert "Duels: 1 won, 0 lost" in core.command("g", "u1", "status")[0].text
+    assert "Duels:" not in "".join(r.text for r in (core.command("g", "u4", "pregen", name="Sora"),
+                                                    core.command("g", "u4", "status"))[1])
+
+
+def test_yielding(core):
+    begin(core, "u2", "u3")
+    [r] = core.command("g", "u3", "duel_yield")
+    assert r.ephemeral
+    out = core.tick(["g"])
+    assert any("🏳️ Rin yields" in t for t in public(out)) and record(core, "u3") == {"won": 0, "lost": 1}
+    assert set(load_fight(core.store, "g", "⚔1").fighters) == {"u1", "u2"}
+    assert core.command("g", "u3", "move", square="B4")[0].text == "You're not in a fight."
+    assert not core.command("g", "u3", "duel_yield")[0].text.startswith("🏳️")
+    core.command("g", "u2", "duel_yield")
+    assert "Kaito wins the duel" in "\n".join(public(core.tick(["g"])))
+    assert record(core, "u1") == {"won": 1, "lost": 0} and record(core, "u2") == {"won": 0, "lost": 1}
+
+
+def test_two_missed_rounds(core):
+    begin(core, "u2")
+    for i in range(2):
+        core.command("g", "u1", "do", action="dodge")
+        core.clock_.now += 121
+        out = core.tick(["g"])
+        assert any("Mira hesitates" in t for t in public(out))
+        if i == 0:
+            assert core.store.load_duel("g", "⚔1")["missed"]["u2"] == 1
+    text = "\n".join(public(out))
+    assert "Mira has missed two rounds" in text and "Kaito wins the duel" in text
+
+
+def test_a_plan_resets_the_count(core):
+    begin(core, "u2")
+    core.command("g", "u1", "do", action="dodge")
+    core.clock_.now += 121
+    core.tick(["g"])
+    play(core)
+    assert core.store.load_duel("g", "⚔1")["missed"].get("u2", 0) == 0
+    core.command("g", "u1", "do", action="dodge")
+    core.clock_.now += 121
+    core.tick(["g"])
+    assert core.store.load_duel("g", "⚔1") is not None
+
+
+def test_both_go_quiet(core):
+    begin(core, "u2")
+    for _ in range(3):
+        core.clock_.now += 121
+        out = core.tick(["g"])
+        if core.store.duels("g") == []:
+            break
+    assert "nobody wins" in "\n".join(public(out)) and record(core, "u1") == record(core, "u2") == {"won": 0, "lost": 0}
+
+
+def test_twenty_rounds(core):
+    begin(core, "u2")
+    for n in range(1, 21):
+        assert load_fight(core.store, "g", "⚔1").round == n
+        out = play(core)
+    assert "nobody wins" in "\n".join(public(out)) and record(core, "u1") == {"won": 0, "lost": 0}
+
+
+def test_the_party_needs_you(core):
+    from isekai_dm.bot.fights import start_fight
+    from tests.test_bot_fights import SPEC
+    _party(core)
+    begin(core, "u3")
+    core.command("g", "u1", "here")
+    core.command("g", "u2", "here")
+    start_fight(SRD, core.store, "g", "Lanterns", SPEC, random.Random(5), core.clock())
+    out = core.tick(["g"])
+    assert "The duel is called off: Kaito's party is in a fight." in "\n".join(public(out))
+    assert core.store.duels("g") == [] and record(core, "u1") == {"won": 0, "lost": 0}
+    assert fight_of(core.store, "g", "u1", 0.0).party == "Lanterns"
+
+
+def test_a_duelist_retires_or_leaves(core):
+    _party(core)
+    begin(core, "u2")
+    core.command("g", "u2", "party_leave")
+    core.tick(["g"])
+    assert load_fight(core.store, "g", "⚔1") is not None
+    core.button("g", "u2", "isekai:retire:g:u2:yes:Mira")
+    out = core.tick(["g"])
+    assert "Kaito wins the duel" in "\n".join(public(out))
+
+
+def test_no_narration(core):
+    core.dm.client = ScriptedClient([])
+    begin(core, "u2")
+    play(core)
+    fell(core, "Mira")
+    play(core)
+    assert core.dm.client.requests == [] and core.store.duels("g") == []
+
+
+def test_a_yield_while_the_round_plays(core):
+    """The round is being played on the worker: the duel ends once, after it."""
+    begin(core, "u2")
+    core._rounds.add(("g", "⚔1"))
+    core.command("g", "u2", "duel_yield")
+    core.tick(["g"])
+    assert load_fight(core.store, "g", "⚔1") is not None
+    core._rounds.clear()
+    assert "Kaito wins the duel" in "\n".join(public(core.tick(["g"])))
+
+
+def test_a_restart_in_the_middle(core):
+    begin(core, "u2")
+    again = BotCore(core.store, SRD, Settings(), clock=core.clock_, rng=random.Random(2), client=OfflineClient())
+    again.clock_ = core.clock_
+    assert "Round" not in "".join(public(again.tick(["g"])))           # the prompt isn't posted twice
+    play(again)
+    assert load_fight(core.store, "g", "⚔1").round == 2
+
+
+def test_an_old_profile_has_no_duels(core):
+    people(core, "u1")
+    core.store.update_profile("g", "Kaito", lambda p: p.pop("duels", None), default={})
+    assert record(core, "u1") == {"won": 0, "lost": 0}
+
+
+def test_taking_back_a_challenge(core):
+    challenge(core, "u2", "u3")
+    assert core.command("g", "u1", "duel_yield")[0].text == "The challenge is off."
+    assert "over" in press(core, "u2", "accept")[0].text and core.store.duels("g") == []
+
+
+def test_a_duelist_gone_before_the_answer(core):
+    challenge(core, "u2")
+    core.button("g", "u1", "isekai:retire:g:u1:yes:Kaito")
+    assert "over" in press(core, "u2", "accept")[0].text and core.store.fights("g") == []
+
+
+def test_one_who_leaves_lets_go(core):
+    """A grapple and a hound don't outlast the duelist they belong to."""
+    begin(core, "u2", "u3")
+    fight = load_fight(core.store, "g", "⚔1")
+    fight.enc.combatants["Rin"].grappling = "Mira"
+    fight.enc.combatants["Mira"].conditions.add("grappled")
+    fight.enc.leave("Rin")
+    assert "grappled" not in fight.enc.combatants["Mira"].conditions and "Rin" not in fight.enc.board.positions
+
+
+def test_the_duels_log_stays_out_of_every_party(core):
+    begin(core, "u2")
+    play(core)
+    assert core.store.read_log("g", "⚔1") == []
