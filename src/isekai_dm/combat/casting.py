@@ -141,6 +141,8 @@ class MonsterCasting:
                      aim: str | None = None) -> SpellResult:
         """The acting monster casts a spell from its stat block. Every check runs before anything is spent."""
         from isekai_dm.combat.area_spells import ZONE_SPELLS
+        from isekai_dm.combat.reactions import counterspell
+        from isekai_dm.combat.spells import SpellResult
         c = self.actor
         p = spell_profile(srd, spell)
         s = next((x for x in monster_spells(srd, c) if x.index == p.index), None)
@@ -171,7 +173,12 @@ class MonsterCasting:
             self._weapon_ready(c, p, named)
         lines = self._spell_lines(srd, c, p, resolved if area is None else [], self._spell_range(c, p), False)
         self.use(s.casting, c.id)
+        answer, stopped = ([], False) if again else counterspell(self, srd, c, s.level)
+        if stopped:                       # the action is gone, but not the use for the day
+            return SpellResult(c.id, p, s.level, (), None, False, None, (*answer, *self._shows_itself(c.id)), None,
+                               innate=True)
         if s.uses_key is not None and not again:
             c.spell_uses = full_uses(srd, c) if c.spell_uses is None else dict(c.spell_uses)
             c.spell_uses[s.uses_key] -= 1
-        return self._spell_lands(srd, c, p, resolved, s.level, lines, area=area, zone=zone, again=again, innate=True)
+        return self._spell_lands(srd, c, p, resolved, s.level, lines, area=area, zone=zone, paid=answer, again=again,
+                                 innate=True)

@@ -1,12 +1,14 @@
 """Reactions that fire by themselves in a Discord fight, where nobody can be asked mid-round. Each has a fixed rule for
 when it helps, and at most one answers an attack: the target's Gift, then Deflect Attacks, then Cross Counter, then
-Uncanny Dodge, then Cutting Words, then Revenging Strike. A few features that take no Reaction, but fire by themselves too, are listed here so
+Uncanny Dodge, then Cutting Words, then Revenging Strike. Counterspell answers a foe's spell instead. A few features that take no Reaction, but fire by themselves too, are listed here so
 that they can be switched off the same way."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from isekai_dm.combat import ActionError
+from isekai_dm.combat.casting import casting_numbers, spell_save_edges
+from isekai_dm.combat.combatant import combatant_save
 from isekai_dm.combat.dread import DREAD_FEATURE, REVENGE
 from isekai_dm.combat.sight import can_see
 from isekai_dm.gifts.library import gift
@@ -14,7 +16,11 @@ from isekai_dm.gifts.model import UniqueGift, power_text
 from isekai_dm.gifts.tricks import trick
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.features import feature_indexes, uses_left
+from isekai_dm.rules.spellcasting import always_prepared, expend_slot, slots_left
 from isekai_dm.srd import Srd
+from isekai_dm.srd.spell_profiles import spell_profile
+
+COUNTER_FEET = 60
 
 
 @dataclass(frozen=True)
@@ -47,12 +53,16 @@ REACTIONS = (
 )
 
 
+COUNTERSPELL = Reaction("counterspell", "Counterspell", "When a foe you can see within 60 feet casts a level 2 or "
+                        "higher spell, try to stop it. Costs your lowest slot of level 3 or higher.")
 ALLIES_GIFTS = Reaction("allies-gifts", "Allies' Gifts", "Allies' Gifts may move you, or make you attack.")
 
 
 def reactions_of(srd: Srd, ch: Character) -> list[Reaction]:
     has = feature_indexes(srd, ch)
     out = [r for r in REACTIONS if r.feature in has]
+    if "counterspell" in (*ch.prepared_spells, *always_prepared(srd, ch)):
+        out.append(COUNTERSPELL)
     if ch.gift_id:
         g = gift(ch.gift_id)
         when = g.when
@@ -132,6 +142,46 @@ def attack_with_reactions(enc, srd: Srd, target_id: str, weapon: str, *, attacke
     if who is not None and not another and not enc.turns[who[0]].reaction:
         enc.reacted.append(who)
     return result
+
+
+def _counterspeller(enc, srd: Srd, foe) -> tuple | None:
+    """(who, slot level) of the nearest character who can answer this foe's spell, or None."""
+    ready = []
+    for c in enc.combatants.values():
+        if (c.character is None or c.side == foe.side or c.id not in enc.auto_reactions
+                or "counterspell" in enc.auto_reactions[c.id] or COUNTERSPELL not in reactions_of(srd, c.character)
+                or not enc.turns[c.id].reaction or not enc.may_react(c.id) or not c.conscious
+                or c.id in enc.rage_added or c.id in enc.wild_forms):
+            continue
+        slot = min((n for n, left in slots_left(srd, c.character).items() if n >= 3 and left), default=None)
+        feet = enc.board.distance_between(c.id, foe.id) if enc.board is not None else 0
+        if slot is None or feet > COUNTER_FEET or not can_see(enc, srd, c.id, foe.id):
+            continue
+        ready.append((feet, c.name, c, slot))
+    return min(ready, key=lambda x: x[:2])[2:] if ready else None
+
+
+def counterspell(enc, srd: Srd, foe, spell_level: int) -> tuple[list[str], bool]:
+    """Someone answers a foe's spell with Counterspell, if they can: (lines, whether the spell is stopped). The Reaction
+    and the slot are spent either way."""
+    if enc.auto_reactions is None or spell_level < 2:
+        return [], False
+    found = _counterspeller(enc, srd, foe)
+    if found is None:
+        return [], False
+    c, slot = found
+    try:
+        enc.use("reaction", c.id)
+    except ActionError:                       # Incapacitated, or hushed
+        return [], False
+    c.character = expend_slot(srd, c.character, slot)
+    enc.reacted.append((c.id, COUNTERSPELL.key))
+    dc = casting_numbers(srd, c, "counterspell").dc + (c.id in enc.innate)
+    helps, _ = spell_save_edges(srd, foe, spell_profile(srd, "counterspell"))
+    save = combatant_save(foe, "con", dc, enc.rng, rescue_die=enc._held_die(foe.id), advantage_from=helps)
+    lines = [enc._rescue_note(foe, save.rescue)] if save.rescue else []
+    shown = f"↩️ {c.name} answers with Counterspell (level {slot} slot): {foe.name}'s Constitution save {save.shown} vs DC {dc}."
+    return [*lines, f"{shown} {'The spell holds.' if save.success else 'The spell comes to nothing.'}"], not save.success
 
 
 def start_reactions(enc, srd: Srd, off: dict[str, list[str]]) -> list[str]:

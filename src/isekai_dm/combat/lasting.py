@@ -35,7 +35,7 @@ class LastingSpellFeatures:
     def _castable_now(self: Encounter, p: SpellProfile, targets: list[str]) -> None:
         """Refuse what can't work, before anything is spent."""
         if p.index == "counterspell":
-            raise SpellError("Counterspell answers a foe's spell, and no foe casts spells yet, so nothing was spent.")
+            raise SpellError("Counterspell works by itself, when a foe casts a level 2 or higher spell. Nothing was spent.")
         if p.index == "revivify":
             if len(targets) != 1:
                 raise SpellError("Revivify touches one creature; name exactly one.")
