@@ -6,7 +6,7 @@ COPY src ./src
 COPY lore ./lore
 # The server's deploy files travel with the image, so each deploy runs its own version of them.
 COPY deploy ./deploy
-RUN pip install --no-cache-dir ".[bot,ai,aws]"
+RUN pip install --no-cache-dir ".[bot,ai,aws,art]"
 RUN useradd --create-home isekai
 USER isekai
 ENV HEARTBEAT_FILE=/tmp/isekai-heartbeat PYTHONUNBUFFERED=1

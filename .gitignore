@@ -9,6 +9,7 @@ build/
 .superpowers/
 .env
 *.db
+/art/
 
 # Terraform: local working files and state (state lives in S3; the bootstrap state stays on your machine)
 .terraform/

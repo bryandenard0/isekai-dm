@@ -29,6 +29,10 @@ class Settings:
     ai_cap_usd: float = 20
     image_cap_usd: float = 5
     anthropic_api_key: str = field(default="", repr=False)
+    openai_api_key: str = field(default="", repr=False)      # the artist; without it there are no new portraits
+    image_model: str = "gpt-image-2.5-flare"
+    image_quality: str = "medium"
+    art_url: str = "art"             # where portraits are kept: a folder, or s3://bucket/prefix/
     world_primer: str = "lore/aetheris.md"
     senpai_file: str = "lore/senpai.md"
     dm_model: str = "claude-sonnet-5-5"
@@ -65,6 +69,10 @@ class Settings:
             ai_cap_usd=float(env.get("MONTHLY_AI_CAP_USD") or d.ai_cap_usd),
             image_cap_usd=float(env.get("MONTHLY_IMAGE_CAP_USD") or d.image_cap_usd),
             anthropic_api_key=env.get("ANTHROPIC_API_KEY", "").strip(),
+            openai_api_key=env.get("OPENAI_API_KEY", "").strip(),
+            image_model=env.get("IMAGE_MODEL", "").strip() or d.image_model,
+            image_quality=env.get("IMAGE_QUALITY", "").strip().lower() or d.image_quality,
+            art_url=env.get("ART_URL", "").strip() or d.art_url,
             world_primer=env.get("WORLD_PRIMER", "").strip() or d.world_primer,
             senpai_file=env.get("SENPAI_FILE", "").strip() or d.senpai_file,
             dm_model=env.get("DM_MODEL", "").strip() or d.dm_model,
