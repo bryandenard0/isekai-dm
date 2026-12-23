@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from isekai_dm.combat.casting import MONSTER_SPELLS
 from isekai_dm.combat.spells import POTENT_NOTE, SpellResult, TargetOutcome
 from isekai_dm.rules.abilities import ABILITY_NAMES
 from isekai_dm.rules.character import Character
@@ -84,8 +85,8 @@ def _is_area_note(note: str) -> bool:
 def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
     caster = names.get(r.caster_id, r.caster_id)
     cost = "cantrip" if r.slot_level == 0 else "no slot" if r.free else f"level {r.slot_level} slot"
-    lines = [f"✨ {caster} calls on {r.spell.name} again (no new slot)." if r.again
-             else f"✨ {caster} casts {r.spell.name} ({cost})."]
+    lines = [f"✨ {caster} calls on {r.spell.name} again{'' if r.innate else ' (no new slot)'}." if r.again
+             else f"✨ {caster} casts {r.spell.name}{'' if r.innate else f' ({cost})'}."]
     area = [n for n in r.notes if _is_area_note(n)]  # where an area landed reads before who saved
     lines += area
     for o in r.outcomes:
@@ -118,7 +119,9 @@ def explain_spell(r: SpellResult, names: dict[str, str]) -> str:
         if note in area:
             continue
         if note == p.rules_text:
-            if show_text:
+            if r.innate:           # a foe's spell: one plain sentence, once per casting
+                lines += [] if r.again else [f"📜 {MONSTER_SPELLS[p.index]}"]
+            elif show_text:
                 lines.append(f"📜 {note}")
         else:
             lines.append(note)

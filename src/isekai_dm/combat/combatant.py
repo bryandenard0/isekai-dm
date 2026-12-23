@@ -55,6 +55,7 @@ class Combatant:
     attacks: tuple[dict, ...] = ()  # attacks that replace the stat block's, for a companion whose numbers are its owner's
     check_bonuses: dict[str, int] | None = None   # a companion's ability check bonuses
     grip_dc: int | None = None      # the DC its grip and its bite set
+    spell_uses: dict[str, int] | None = None   # a monster's spells left today (combat/casting.py); None: all of them
     left: bool = False              # gone from the fight, but not dead: its owner died
 
     @property

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.board import cover
+from isekai_dm.combat.casting import casting_numbers
 from isekai_dm.combat.combatant import Combatant, combatant_save
 from isekai_dm.combat.conditions import IMPLIES, add_condition, effective_speed, remove_condition
 from isekai_dm.combat.hp import apply_hit, heal, revivify
@@ -167,7 +168,7 @@ class LastingSpellFeatures:
         srd: Srd = load_srd()
         p = spell_profile(srd, SPIRITS)
         caster = self.combatants[caster_id]
-        dice = damage_dice(p, slot_level=conc.slot, character_level=caster.character.level)
+        dice = damage_dice(p, slot_level=conc.slot, character_level=casting_numbers(srd, caster, SPIRITS).level)
         save = combatant_save(foe, "wis", conc.dc, self.rng, dodging=self.turns[foe.id].dodging,
                               rescue_die=self._held_die(foe.id), damage_type="radiant")
         total = roll(parse(dice), self.rng).total

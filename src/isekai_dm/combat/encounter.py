@@ -14,6 +14,7 @@ from isekai_dm.combat.attack import (
     require_can_act,
 )
 from isekai_dm.combat.board import COVER_BONUS, Board, BoardError, cover
+from isekai_dm.combat.casting import MonsterCasting, casting_numbers
 from isekai_dm.combat.class_features import ClassFeatures, attack_modifiers, attacks_per_action
 from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import (
@@ -55,10 +56,9 @@ from isekai_dm.rules.spellcasting import (
     knows_cantrip,
     max_slots,
     slots_left,
-    spell_save_dc,
 )
 from isekai_dm.srd import Srd, load_srd
-from isekai_dm.srd.spell_profiles import projectile_count, spell_profile
+from isekai_dm.srd.spell_profiles import SpellProfile, projectile_count, spell_profile
 
 HIDE_DC = 15
 ONE_REACTION = ("Only one reaction answers this attack: the Gift, Deflect Attacks, Cross Counter, Uncanny Dodge or "
@@ -92,6 +92,15 @@ class Concentration:
     repeat_save: bool = False
     slot: int = 0                                # the slot level it was cast with
     extended: bool = False  # Extended Spell: Advantage on the Con saves to keep it
+
+
+@dataclass(frozen=True)
+class SpellLines:
+    """What lies between a caster and the creatures it targets."""
+    within_5ft: bool = False
+    disadvantage: tuple[str, ...] = ()
+    cover: dict = field(default_factory=dict)    # target id -> Cover, for spell attacks
+    sight: dict = field(default_factory=dict)    # target id -> (advantage, disadvantage) from who can see whom
 
 
 MM_NOTES = {"distant": "Distant Spell: range doubled.",
@@ -128,7 +137,7 @@ def knows_spare_the_dying(c: Combatant) -> bool:
     return ch is not None and any(n.strip().lower() in ("spare the dying", "spare-the-dying") for n in ch.cantrips)
 
 
-class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, LastingSpellFeatures, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
+class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, LastingSpellFeatures, MonsterCasting, LightFeatures, StealthFeatures, NoiseFeatures, TeachingFeatures,
                 GiftFeatures, TrickFeatures):
     """Initiative order, turns and actions for one fight. All rolls use the encounter's `rng`."""
 
@@ -1025,30 +1034,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                     raise SpellError(f"{p.name} has one target; you named {len(targets)}.")
                 raise SpellError(f"{p.name} can target at most {limit} creatures here; you named {len(targets)}.")
         resolved = [self._get(t) for t in targets]
-        spell_disadvantage: tuple[str, ...] = ()
-        spell_cover: dict = {}  # target id -> Cover, for spell attacks on a board
-        spell_sight: dict = {}  # target id -> (advantage, disadvantage) from who can see whom
-        if self.board is not None and not area_mode:  # range from the board; areas placed themselves above
-            for t in resolved:  # checked first, so no later refusal gives away where it is
-                if t.id in self.hide_totals and t.side != caster.side:
-                    raise SpellError(f"You can't see {t.name}; it's hidden.")
-            if reach:
-                for t in resolved:
-                    d = self.board.distance_between(caster.id, t.id)
-                    if d > reach:
-                        raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({reach} ft).")
-            within_5ft = bool(resolved) and all(self.board.distance_between(caster.id, t.id) <= 5 for t in resolved)
-            if p.attack == "ranged" and not within_5ft and self._threatened(caster):
-                spell_disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
-            for t in resolved:  # total cover: a spell can't target what it has no line to
-                if t.id != caster.id:
-                    found = self._cover(caster, t)
-                    if found.level == "total":
-                        raise SpellError(f"{t.name} has total cover from {caster.name}.")
-                    if p.kind == "attack":
-                        spell_cover[t.id] = found
-                        spell_sight[t.id] = self._sight(srd, caster, t)
-        hp_before = {t.id: t.hp for t in resolved}
+        lines = self._spell_lines(srd, caster, p, resolved, reach, within_5ft) if not area_mode else SpellLines()
         kind = "bonus_action" if "quickened" in mm_keys else p.casting
         self.use(kind, caster.id)  # raises before anything is spent if the action is gone
         if "quickened" in mm_keys:
@@ -1058,38 +1044,83 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         elif slot and not again:
             caster.character = ch = expend_slot(srd, ch, slot)
             self._slot_spent.add(caster.id)
-        notes: list[str] = ([*area_cast.notes, *area_cover_notes, *(x for x in (self.teach("area"),) if x)]
-                            if area_cast else [])
-        for tid, found in spell_cover.items():
-            notes += self._cover_notes(caster, self.combatants[tid], found)
-        if any(adv or dis for adv, dis in spell_sight.values()):
-            notes += [x for x in (self.teach("unseen"),) if x]
+        paid: list[str] = []
         if mm_cost:
             for key in mm_keys:
                 caster.character = ch = spend(srd, ch, "sorcery-points", METAMAGIC[key].cost)
                 left = uses_left(srd, ch)["sorcery-points"]
                 cost = METAMAGIC[key].cost
-                notes.append(f"🔮 {METAMAGIC[key].name} (-{cost} Sorcery Point{'s' if cost > 1 else ''}, {left} left).")
-        notes += [MM_NOTES[k] for k in mm_keys if k in MM_NOTES]
-        ended = None
-        if p.concentration and caster.id in self.concentration and not again:  # starting another ends the first
-            ended = self.concentration[caster.id].spell
-            notes += self.end_concentration(caster.id, f"{caster.name} starts concentrating on {p.name}.")
-        outcomes, shared, spell_notes, dc = ([], None, [p.rules_text], None) if area_mode and not resolved else resolve_spell(
-            srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=within_5ft,
-            dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
-            with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
-            dc_bonus=1 if caster.id in self.innate else 0,
-            advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
-            disadvantage_from=spell_disadvantage,
-            cover_bonus={tid: COVER_BONUS[c.level] for tid, c in spell_cover.items()},
-            target_advantage={tid: adv for tid, (adv, _) in spell_sight.items()},
-            target_disadvantage={tid: dis for tid, (_, dis) in spell_sight.items()},
-            save_bonus=area_bonus if area_mode else None, hexed=self.hexes.get(caster.id),
+                paid.append(f"🔮 {METAMAGIC[key].name} (-{cost} Sorcery Point{'s' if cost > 1 else ''}, {left} left).")
+        paid += [MM_NOTES[k] for k in mm_keys if k in MM_NOTES]
+        area = (area_cast, area_bonus, area_cover_notes) if area_mode else None
+        return self._spell_lands(
+            srd, caster, p, resolved, slot, lines, area=area, zone=zone_place, light=light_place, paid=paid,
+            again=again, free=free, extended="extended" in mm_keys,
             careful=frozenset(mm.get("careful", ()) if "careful" in mm_keys else ()),
             heightened=mm.get("heightened") if "heightened" in mm_keys else None,
             empowered=max(1, modifier(ch.ability_scores["cha"])) if "empowered" in mm_keys else 0,
             seeking="seeking" in mm_keys, transmute=mm.get("transmuted") if "transmuted" in mm_keys else None)
+
+    def _spell_lines(self, srd: Srd, caster: Combatant, p: SpellProfile, resolved: list[Combatant], reach: int | None,
+                     within_5ft: bool) -> SpellLines:
+        """What stands between the caster and each target it names: range, cover and sight, from the board. A target
+        it can't reach raises SpellError."""
+        if self.board is None:
+            return SpellLines(within_5ft)
+        disadvantage: tuple[str, ...] = ()
+        covers: dict = {}
+        sight: dict = {}
+        for t in resolved:  # checked first, so no later refusal gives away where it is
+            if t.id in self.hide_totals and t.side != caster.side:
+                raise SpellError(f"You can't see {t.name}; it's hidden.")
+        if reach:
+            for t in resolved:
+                d = self.board.distance_between(caster.id, t.id)
+                if d > reach:
+                    raise SpellError(f"{t.name} is {d} ft away, out of {p.name}'s range ({reach} ft).")
+        within_5ft = bool(resolved) and all(self.board.distance_between(caster.id, t.id) <= 5 for t in resolved)
+        if p.attack == "ranged" and not within_5ft and self._threatened(caster):
+            disadvantage = (f"an enemy is within 5 feet of {caster.name}",)
+        for t in resolved:  # total cover: a spell can't target what it has no line to
+            if t.id != caster.id:
+                found = self._cover(caster, t)
+                if found.level == "total":
+                    raise SpellError(f"{t.name} has total cover from {caster.name}.")
+                if p.kind == "attack":
+                    covers[t.id] = found
+                    sight[t.id] = self._sight(srd, caster, t)
+        return SpellLines(within_5ft, disadvantage, covers, sight)
+
+    def _spell_lands(self, srd: Srd, caster: Combatant, p: SpellProfile, resolved: list[Combatant], slot: int,
+                     lines: SpellLines, *, area: tuple | None = None, zone: tuple | None = None, light=None,
+                     paid: list[str] | None = None, again: bool = False, free: bool = False, extended: bool = False,
+                     innate: bool = False, **options) -> SpellResult:
+        """A spell that has been paid for takes effect: rolls, damage, conditions and concentration. The same for a
+        character and a monster. `area`: (AreaCast, save bonuses, cover notes); `options` go to resolve_spell."""
+        hp_before = {t.id: t.hp for t in resolved}
+        area_cast, area_bonus, area_cover_notes = area or (None, None, [])
+        notes: list[str] = ([*area_cast.notes, *area_cover_notes, *(x for x in (self.teach("area"),) if x)]
+                            if area_cast else [])
+        for tid, found in lines.cover.items():
+            notes += self._cover_notes(caster, self.combatants[tid], found)
+        if any(adv or dis for adv, dis in lines.sight.values()):
+            notes += [x for x in (self.teach("unseen"),) if x]
+        notes += paid or []
+        ended = None
+        if p.concentration and caster.id in self.concentration and not again:  # starting another ends the first
+            ended = self.concentration[caster.id].spell
+            notes += self.end_concentration(caster.id, f"{caster.name} starts concentrating on {p.name}.")
+        outcomes, shared, spell_notes, dc = ([], None, [p.rules_text], None) if area and not resolved else resolve_spell(
+            srd, caster, p, resolved, slot=slot, rng=self.rng, within_5ft=lines.within_5ft,
+            dodging={t.id: self.turns[t.id].dodging for t in resolved}, nonlethal=self.nonlethal,
+            with_slot=bool(slot) and not free, rescue_die=self._held_die(caster.id) if p.kind == "attack" else None,
+            dc_bonus=1 if caster.id in self.innate else 0,
+            advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
+            disadvantage_from=lines.disadvantage,
+            cover_bonus={tid: COVER_BONUS[c.level] for tid, c in lines.cover.items()},
+            target_advantage={tid: adv for tid, (adv, _) in lines.sight.items()},
+            target_disadvantage={tid: dis for tid, (_, dis) in lines.sight.items()},
+            save_bonus=area_bonus, hexed=self.hexes.get(caster.id), **options)
         notes += spell_notes
         held, held_notes = self._hold(p, outcomes)
         notes += held_notes + self._drain(caster, p, outcomes)
@@ -1102,8 +1133,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                                                if n.endswith(" is pushed 10 feet away.") else n for n in o.notes))
                         for o in outcomes]
         if self.board is not None and p.index == "light":
-            notes += self._shine_light(caster, p, light_place)
-        if area_mode and "pushed 10 feet away from you" in p.rules_text:  # Thunderwave
+            notes += self._shine_light(caster, p, light)
+        if area and "pushed 10 feet away from you" in p.rules_text:  # Thunderwave
             outcomes = [replace(o, notes=(*o.notes, self.push(o.target_id, caster.id, 10)))
                         if o.save is not None and not o.save.success and not self.combatants[o.target_id].dead
                         else o for o in outcomes]
@@ -1116,11 +1147,11 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         if started:
             self.concentration[caster.id] = Concentration(
                 caster.id, p.index, p.name, [(o.target_id, c) for o in outcomes for c in o.conditions] + held,
-                p.save_ability, spell_save_dc(srd, ch, p.index) if p.index == SPIRITS else dc, p.repeat_save, slot=slot,
-                extended="extended" in mm_keys)
+                p.save_ability, casting_numbers(srd, caster, p.index).dc if p.index == SPIRITS else dc, p.repeat_save, slot=slot,
+                extended=extended)
             notes.append(f"🔮 {caster.name} is concentrating on {p.name}.")
-            if zone_place is not None:
-                notes += self._open_zone(srd, caster, p, zone_place[0], zone_place[1])
+            if zone is not None:
+                notes += self._open_zone(srd, caster, p, zone[0], zone[1])
             if p.index == "hunters-mark" and resolved:
                 notes += self._place_mark(srd, caster, resolved[0])
             if p.index == HEX:
@@ -1139,7 +1170,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
                 notes += self._grave_dirt(caster, t)
         notes += self._drain_gifts()
         notes += self._grapple_lapses()
-        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc, again, free)
+        return SpellResult(caster.id, p, slot, tuple(outcomes), shared, started, ended, tuple(notes), dc, again, free, innate)
 
     def end_concentration(self, caster_id: str, reason: str = "") -> list[str]:
         """End a concentration spell and the conditions it imposed."""
