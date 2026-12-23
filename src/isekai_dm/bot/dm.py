@@ -34,6 +34,7 @@ from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.rests import party_rest, rest_refusal
+from isekai_dm.bot.senpai import Senpai, assigned, prompt_text, teaching
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.shops import open_shop
 from isekai_dm.bot.store import DUEL_MARK
@@ -75,6 +76,7 @@ class DM:
     primer: str
     clock: Callable[[], float]
     rng: object
+    senpai: tuple[Senpai, ...] = ()
     private: list[tuple[str, str]] = field(default_factory=list)   # (player, text) for single players
 
     # --- public -------------------------------------------------------------------------------
@@ -129,13 +131,15 @@ class DM:
             tools.append(MILESTONE_TOOL)
         if tournament_refusal(self.store, server, party_name) is None:
             tools.append(TOURNAMENT_TOOL)
+        senpai = assigned(party, self.senpai)
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
                                 tools=tools, party=party_lines(members),
                                 log=story, batch=batch,
                                 opening=opening,
                                 bible=bible_text(self.store.entries(server), self.settings.bible_max_chars),
-                                spotlight=spotlight_nudge(here_now), lesson=lesson_nudge(here_now))
+                                spotlight=spotlight_nudge(here_now), lesson=teaching(senpai, lesson_nudge(here_now)),
+                                senpai=prompt_text(senpai) if senpai else None)
 
         posts: list[str] = []
         if opening and summaries:

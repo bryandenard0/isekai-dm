@@ -160,6 +160,17 @@ def swap(store, server: str, player: str, cast: tuple[Senpai, ...]) -> Senpai:
         return new
 
 
+def prompt_text(s: Senpai) -> str:
+    """The Senpai as the DM reads of them."""
+    return (f"{s.title} ({s.style}) looks after this party until everyone in it has graduated.\n"
+            f"  Personality: {s.personality}\n  Voice: {s.voice}")
+
+
+def teaching(s: Senpai | None, lesson: str | None) -> str | None:
+    """The DM's nudge toward a missing lesson, with the Senpai to explain it."""
+    return f"{lesson} {s.title} can explain the rule, in character." if s and lesson else lesson
+
+
 def senpai_text(store, server: str, player: str, cast: tuple[Senpai, ...]) -> str:
     party = party_of(store, server, player)
     if party is None:

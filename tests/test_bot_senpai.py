@@ -216,3 +216,59 @@ def test_the_command():
 def test_the_setting():
     assert Settings().senpai_file == "lore/senpai.md"
     assert Settings.from_env({"SENPAI_FILE": "x.md"}).senpai_file == "x.md"
+
+
+# --- in the story --------------------------------------------------------------------------------------
+class Listening:
+    """A DM client that keeps what it was asked."""
+    offline = False
+
+    def __init__(self):
+        self.asked = []
+
+    def respond(self, request):
+        from isekai_dm.ai.client import Usage, text_result
+        self.asked.append(request)
+        return text_result("The road bends north.", Usage(10, 5))
+
+
+def told(store, **kw):
+    """The opening's request, as the DM model gets it."""
+    client = Listening()
+    set_thread(store, "g", "Lanterns", "t1")
+    core = BotCore(store, SRD, Settings(), clock=lambda: 10.0, rng=random.Random(5), client=client, primer="A world.",
+                   **kw)
+    start(core)
+    core.tick(["g"])
+    return client.asked[0]
+
+
+def test_the_dm_hears_of_them():
+    store = lanterns()
+    text = told(store).messages[0]["content"]
+    s = assigned(party(store), CAST)
+    section = text.split("## The Senpai\n")[1].split("\n## ")[0]
+    for part in (s.title, s.style, s.personality, s.voice):
+        assert part in section
+
+
+def test_they_teach_the_missing_lesson():
+    store = lanterns()
+    text = told(store).messages[0]["content"]
+    lesson = text.split("## Lessons still to learn\n")[1].split("\n\n## ")[0]
+    assert lesson.endswith(f"{assigned(party(store), CAST).title} can explain the rule, in character.")
+
+
+def test_no_senpai_no_section():
+    text = told(lanterns(), senpai=()).messages[0]["content"]
+    assert "## The Senpai" not in text and "senpai" not in text.lower()
+
+
+def test_the_cache_holds():
+    assert told(lanterns()).system == told(lanterns(), senpai=()).system
+
+
+def test_the_rules_say_how_to_play_them():
+    from isekai_dm.ai.primer import dm_rules
+    rules = dm_rules().split("## The Senpai\n")[1].split("\n## ")[0]
+    assert "never" in rules and "engine" in rules

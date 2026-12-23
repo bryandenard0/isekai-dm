@@ -308,7 +308,7 @@ class BotCore:
         check_model(settings.dm_model)                   # an unpriced model is a startup error
         self.dm = DM(client=client or make_client(settings), srd=srd, store=store, settings=settings,
                      rules=dm_rules(), primer=primer if primer is not None else load_primer(settings.world_primer),
-                     clock=clock, rng=self.rng)
+                     clock=clock, rng=self.rng, senpai=self.senpai)
 
     def _beat(self, now: float) -> None:
         """Touch the heartbeat file on every tick, and log `heartbeat` every few minutes for the CloudWatch alarm."""
