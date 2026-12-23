@@ -7,7 +7,7 @@ import re
 from functools import cache
 from pathlib import Path
 
-from isekai_dm.srd.errata import apply_class_errata, apply_equipment_errata
+from isekai_dm.srd.errata import apply_class_errata, apply_equipment_errata, apply_magic_item_errata
 
 DATA_DIR = Path(__file__).parent / "data"
 HOMEBREW_DIR = Path(__file__).parent.parent / "homebrew"   # classes that aren't in the SRD (see its SOURCE.md)
@@ -84,6 +84,7 @@ class Srd:
         self._subclasses = _Table("subclass", read("Subclasses") + homebrew("subclasses"))
         self._features = _Table("feature", read("Features") + homebrew("features"))
         self._feats = table("feat", "Feats")
+        self._magic_items = _Table("magic item", apply_magic_item_errata(read("Magic-Items")))
 
     def cls(self, name: str) -> dict:
         return self._classes.get(name)
@@ -135,6 +136,9 @@ class Srd:
 
     def feat(self, name: str) -> dict:
         return self._feats.get(name)
+
+    def magic_item(self, name: str) -> dict:
+        return self._magic_items.get(name)
 
     def level(self, class_index: str, level: int) -> dict:
         return self._levels.get(f"{self.cls(class_index)['index']}-{level}")

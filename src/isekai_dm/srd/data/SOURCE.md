@@ -40,3 +40,5 @@ loaded, checked against the Core Traits tables of SRD 5.2.1, and `tests/test_err
 - Rogue and Monk martial-weapon training is computed from the rule, not listed: Rogue = Martial weapons with the
   Finesse or Light property (this removes Longsword); Monk = Martial weapons with the Light property.
 - Hide Armor is Medium armor, not Light.
+- Potions of Healing and Potion of Heroism get back the text the conversion scrambled (checked against the official
+  SRD 5.2.1 PDF).

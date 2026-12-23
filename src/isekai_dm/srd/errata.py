@@ -13,6 +13,16 @@ SKILL_OPTIONS_REMOVE = {"rogue": ["performance"]}
 MARTIAL_BY_PROPERTY = {"rogue": {"finesse", "light"}, "monk": {"light"}}
 CATEGORY_REPLACE = {"hide-armor": ("light-armor", "medium-armor")}
 
+MAGIC_ITEM_TEXT = {     # records whose text was scrambled when the document was converted
+    "potions-of-healing": (
+        "Potion\n\nYou regain Hit Points when you drink this potion. The number of Hit Points depends on the potion's "
+        "rarity.\n\nPotion of Healing: 2d4 + 2, Common\nPotion of Healing (greater): 4d4 + 4, Uncommon\n"
+        "Potion of Healing (superior): 8d4 + 8, Rare\nPotion of Healing (supreme): 10d4 + 20, Very Rare"),
+    "potion-of-heroism": (
+        "Potion\n\nWhen you drink this potion, you gain 10 Temporary Hit Points that last for 1 hour. For the same "
+        "duration, you are under the effect of the Bless spell (no Concentration required)."),
+}
+
 
 def _skill_ref(skill: str) -> dict:
     return {"option_type": "reference",
@@ -62,3 +72,7 @@ def apply_equipment_errata(equipment: list[dict]) -> list[dict]:
                 if cat["index"] == old:
                     cat.update(index=new, name=new.replace("-", " ").title())
     return equipment
+
+
+def apply_magic_item_errata(items: list[dict]) -> list[dict]:
+    return [{**i, "desc": MAGIC_ITEM_TEXT.get(i["index"], i["desc"])} for i in items]
