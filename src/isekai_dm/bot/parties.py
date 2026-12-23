@@ -4,6 +4,7 @@ A party is a JSON record: name, leader, members (player ids in join order), invi
 from __future__ import annotations
 
 from isekai_dm.bot import BotError
+from isekai_dm.bot.store import DUEL_MARK
 
 PARTY_CAP = 8
 NAME_MAX = 40
@@ -35,6 +36,8 @@ def create_party(store, server: str, player: str, name: str) -> dict:
     name = " ".join(name.split())
     if not name or len(name) > NAME_MAX:
         raise BotError(f"A party name needs 1 to {NAME_MAX} characters.")
+    if name.startswith(DUEL_MARK):
+        raise BotError(f"A party name can't start with {DUEL_MARK}: that marks a duel.")
     _character(store, server, player)
     current = party_of(store, server, player)
     if current is not None:

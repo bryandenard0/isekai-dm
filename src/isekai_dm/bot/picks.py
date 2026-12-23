@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from dataclasses import fields, replace
 
+from isekai_dm.bot.fights import fighting
 from isekai_dm.bot.hound import free_name
 from isekai_dm.bot.levelups import LORE_SKILLS, new_spell_count, pick_name, suggested_choices
 from isekai_dm.bot.parties import party_of
@@ -312,7 +313,7 @@ def _hit_points(now: Character, change: int, owed: int) -> tuple[int, int, int]:
 def change_pick(srd: Srd, store, server: str, player: str, choice: str, value: str) -> tuple[Character, list[str]]:
     """Change one pick of the level just reached. Raises CreationError and changes nothing if it isn't allowed."""
     party = party_of(store, server, player)
-    if party is not None and store.load_fight(server, party["name"]) is not None:
+    if (party is not None and store.load_fight(server, party["name"]) is not None) or fighting(store, server, player):
         raise CreationError(IN_A_FIGHT)
     found = _recorded(store, server, player)
     if found is None:

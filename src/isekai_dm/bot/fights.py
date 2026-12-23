@@ -95,6 +95,13 @@ class Fight:
     ready_at: float = 0.0    # after a command adds a step, the round waits until then for more steps
     notes: list[str] = field(default_factory=list)               # what happened as initiative was rolled (not saved)
     kind: str = "tutorial"   # tutorial: characters fall and wake, monsters die; tournament: everyone is knocked out
+    duel: str | None = None  # the duel this fight belongs to; its id then stands where the party's name would
+    practice: bool = False   # fresh copies fight, and the real characters never change
+
+    @property
+    def secret(self) -> bool:
+        """Players against each other: their plans are private, and what they type is only talk."""
+        return self.duel is not None or self.practice
 
     @property
     def names(self) -> dict[str, str]:
@@ -110,7 +117,7 @@ class Fight:
                 "announced": self.announced, "deadline": self.deadline,
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
                 "hurt": sorted(self.hurt), "saved": sorted(self.saved), "kind": self.kind, "used": self.used, "hinted": self.hinted,
-                "ready_at": self.ready_at}
+                "ready_at": self.ready_at, "duel": self.duel, "practice": self.practice}
 
     @classmethod
     def from_doc(cls, doc: dict) -> Fight:
@@ -120,7 +127,8 @@ class Fight:
         return cls(doc["party"], doc["thread"], enc, doc["fighters"], doc["reason"], doc["round"], doc["announced"],
                    doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
                    saved=set(doc.get("saved", ())), used=doc.get("used", {}), hinted=doc.get("hinted", {}),
-                   ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"))
+                   ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"),
+                   duel=doc.get("duel"), practice=doc.get("practice", False))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -140,23 +148,37 @@ def load_fight(store, server: str, party: str, now: float = 0.0) -> Fight | None
         return None
 
 
-def fights_for(store, server: str, fighters: dict[str, str], party_name: str, player: str) -> bool:
-    """Whether this fight still has a say over the player's character: not once they have left the party or retired."""
-    party, ch = store.load_party(server, party_name), store.character_of(server, player)
-    return (party is not None and player in party["members"] and ch is not None
-            and fighters.get(player) == ch.name)
+def fights_for(store, server: str, fighters: dict[str, str], party_name: str, player: str, duel: str | None = None) -> bool:
+    """Whether this fight still has a say over the player's character: not once they have retired, or left the party
+    (a duel needs no party)."""
+    ch = store.character_of(server, player)
+    if ch is None or fighters.get(player) != ch.name:
+        return False
+    party = None if duel else store.load_party(server, party_name)
+    return duel is not None or (party is not None and player in party["members"])
 
 
 def fighting(store, server: str, player: str) -> bool:
     """In a fight that will save their character, as it knows them, when it ends."""
-    return any(fights_for(store, server, doc["fighters"], doc["party"], player) for doc in store.fights(server))
+    return any(not doc.get("practice") and _has_say(store, server, doc, player) for doc in store.fights(server))
+
+
+def _has_say(store, server: str, doc: dict, player: str) -> bool:
+    return fights_for(store, server, doc["fighters"], doc["party"], player, doc.get("duel"))
+
+
+def fight_of(store, server: str, player: str, now: float) -> Fight | None:
+    """The fight this player is in: a duel that is on, else their party's."""
+    docs = [doc for doc in store.fights(server) if player in doc["fighters"] and _has_say(store, server, doc, player)]
+    doc = min(docs, key=lambda d: d.get("duel") is None, default=None)
+    return load_fight(store, server, doc["party"], now) if doc else None
 
 
 def step_out(store, server: str, player: str, party_name: str, now: float) -> None:
     """The player is leaving the party in the middle of its fight: their character is saved as it stands. Call it under
     the store's lock, just before they leave; from then on the fight has no say over them. Raises FightError."""
     fight = load_fight(store, server, party_name, now)
-    if fight is None or not fights_for(store, server, fight.fighters, party_name, player):
+    if fight is None or fight.practice or not fights_for(store, server, fight.fighters, party_name, player):
         return
     c = fight.enc.combatants[fight.fighters[player]]
     if c.dead or fight.enc.dying(c):
@@ -272,35 +294,47 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
     # Protection belongs to the character: only graduates can be dying, or die (Plan 10)
     party_side = [from_character(srd, characters[p], protected=kind == "tournament" or not graduated[p]) for p in fighters]
-    combatants = [*party_side, *enemies]
     layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
               "party_start": list(spec.get("party_start") or [])}
+    surprise = spec.get("surprise", "none")
+    surprised = ({c.id for c in party_side} if surprise == "party"
+                 else {c.id for c in enemies} if surprise == "enemies" else set())
+    fight = open_fight(srd, store, server, party_name, party.get("thread") or "", party_side, enemies, layout, light,
+                       fighters, str(spec.get("reason", "")), rng, now, kind=kind, nonlethal=kind == "tournament",
+                       surprised=surprised)
+    store.update_session(server, party_name, lambda s: s.pop("shop", None))
+    return fight
+
+
+def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list[Combatant], enemies: list[Combatant],
+               layout: dict, light: str, fighters: dict[str, str], reason: str, rng: random.Random, now: float, *,
+               kind: str, nonlethal: bool, surprised=(), duel: str | None = None, practice: bool = False) -> Fight:
+    """Set the board, roll initiative and save the fight under `key`: a party's name, or a duel's id. Raises
+    FightError."""
+    combatants = [*people, *enemies]
     try:
         board = board_from_layout(layout, combatants, ambient=light)
     except BoardError as e:
         raise FightError(str(e)) from e
-    for c in party_side:                     # each hound beside its owner
+    for c in people:                         # each hound beside its owner
         if has_hound(c.character):
-            dog = from_hound(srd, c.character, protected=c.protected)
+            dog = from_hound(srd, c.character, protected=c.protected, side=c.side)
             if any(dog.name.casefold() == x.name.casefold() for x in combatants):      # two owners, one name
                 dog = replace(dog, name=f"{c.name}'s {dog.name}")
             if place_hound(board, combatants, c, dog):
                 combatants.append(dog)
-    surprise = spec.get("surprise", "none")
-    surprised = ({c.id for c in party_side} if surprise == "party"
-                 else {c.id for c in enemies} if surprise == "enemies" else set())
     # Tutorial fights: the characters are protected (they fall, stable, and wake after the fight); monsters die.
     # Adventure fights (any graduate): graduates are dying at 0 HP; newcomers stay protected. Tournament matches
     # knock everyone out.
     enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board,
-                    nonlethal=kind == "tournament")
-    fight = Fight(party_name, party.get("thread") or "", enc, fighters, str(spec.get("reason", "")),
-                  deadline=now + ROUND_SECONDS, kind=kind)
+                    nonlethal=nonlethal)
+    fight = Fight(key, thread, enc, dict(fighters), reason, deadline=now + ROUND_SECONDS, kind=kind, duel=duel,
+                  practice=practice)
+    from isekai_dm.bot.profiles import load_profile
     off = {n: load_profile(store, server, n).get("reactions_off", []) for n in fighters.values()}
     fight.notes = start_reactions(enc, srd, off)
     _note_reactions(fight)
     save_fight(store, server, fight)
-    store.update_session(server, party_name, lambda s: s.pop("shop", None))
     return fight
 
 
@@ -338,6 +372,11 @@ def round_prompt(fight: Fight) -> str:
             if why_idle(c) and GROVELING not in c.effects]
     if held:
         idle.append(f"{_names(held)} can still post a plan, in case someone frees them first.")
+    if fight.secret:
+        return "".join(f"{why}\n" for why in idle) + (
+            f"Round {fight.round}. Plan in secret: /move, /attack, /cast, /ability, /item use and /do, or /plan in your own "
+            "words. What you type here is only talk. The round plays out when everyone has a plan, or "
+            f"<t:{int(fight.deadline)}:R>.")
     return "".join(f"{why}\n" for why in idle) + (f"Round {fight.round}. Post what you do, in any order: move, attack, cast, hide… (A message starting with "
             f"( is table talk.) The round plays out when everyone has posted, or <t:{int(fight.deadline)}:R>.")
 
@@ -362,8 +401,11 @@ def end_fight(store, server: str, fight: Fight,
 
 def _end_fight(store, server: str, fight: Fight, spoils) -> list[str]:
     knocked, after = [], {}
+    if fight.practice:                       # the copies go, and nothing is written back
+        store.delete_fight(server, fight.party)
+        return [n for n in fight.fighters.values() if not fight.enc.combatants[n].in_fight]
     for player, name in fight.fighters.items():
-        if not fights_for(store, server, fight.fighters, fight.party, player):
+        if not fights_for(store, server, fight.fighters, fight.party, player, fight.duel):
             continue
         c = fight.enc.combatants[name]
         if not c.dead and not c.in_fight:
@@ -1136,7 +1178,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         dead |= {me.name} if me.dead else set()
         if me.in_fight and enc.is_over() is None:            # the start of a turn can end the fight
             lines += _enemy_turn(fight, srd, me) if me.side == "enemy" else _fighter_turn(fight, srd, me, gripped)
-        if me.side == "party" and enc.is_over() is None:
+        if me.side != "enemy" and enc.is_over() is None:
             lines += _hound_turn(fight, srd)
         lines += enc._drain_gifts()
         enc.end_turn()

@@ -40,13 +40,16 @@ CREATE TABLE IF NOT EXISTS fights (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 CREATE TABLE IF NOT EXISTS tournaments (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
+CREATE TABLE IF NOT EXISTS duels (
+    server TEXT NOT NULL, duel_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, duel_id));
 CREATE TABLE IF NOT EXISTS creations (
     server TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, player));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
+DUEL_MARK = "⚔"                    # starts a duel's id, and so never a party's name
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
-          "journals", "wrapups", "profiles", "creations", "fights", "tournaments")
+          "journals", "wrapups", "profiles", "creations", "fights", "tournaments", "duels")
 
 
 @dataclass(frozen=True)
@@ -364,6 +367,36 @@ class SqlStore:
 
     def delete_fight(self, server: str, party: str) -> None:
         self._exec("DELETE FROM fights WHERE server = ? AND party_key = ?", (server, _key(party)))
+
+    # --- duels (Plan 14) --------------------------------------------------------------------
+    _DUEL_COUNT = "#"                 # the row that remembers the last number given out
+
+    def save_duel(self, server: str, duel: dict) -> None:
+        self._put_duel(server, duel["id"], duel)
+
+    def _put_duel(self, server: str, duel_id: str, data: dict) -> None:
+        self._exec("INSERT INTO duels (server, duel_id, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, duel_id) DO UPDATE SET data = excluded.data",
+                   (server, duel_id, json.dumps(data)))
+
+    def load_duel(self, server: str, duel_id: str) -> dict | None:
+        rows = self._exec("SELECT data FROM duels WHERE server = ? AND duel_id = ?", (server, duel_id))
+        return json.loads(rows[0][0]) if rows else None
+
+    def duels(self, server: str) -> list[dict]:
+        rows = self._exec("SELECT data FROM duels WHERE server = ? AND duel_id <> ? ORDER BY duel_id",
+                          (server, self._DUEL_COUNT))
+        return [json.loads(r[0]) for r in rows]
+
+    def delete_duel(self, server: str, duel_id: str) -> None:
+        self._exec("DELETE FROM duels WHERE server = ? AND duel_id = ?", (server, duel_id))
+
+    def next_duel_id(self, server: str) -> str:
+        """⚔1, ⚔2, …: a number is never given out twice, so an old button can't reach a new duel."""
+        with self._lock:
+            n = (self.load_duel(server, self._DUEL_COUNT) or {"last": 0})["last"] + 1
+            self._put_duel(server, self._DUEL_COUNT, {"last": n})
+            return f"{DUEL_MARK}{n}"
 
     # --- tournaments (Plan 8c) --------------------------------------------------------------
     def save_tournament(self, server: str, party: str, data: dict) -> None:

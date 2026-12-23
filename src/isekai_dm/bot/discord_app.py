@@ -391,6 +391,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def move(interaction: discord.Interaction, square: str) -> None:
         await run(interaction, "move", square=square)
 
+    @app_commands.command(name="plan", description="In a fight: say your turn in your own words (only you see it)")
+    async def plan(interaction: discord.Interaction, text: app_commands.Range[str, 1, 500]) -> None:
+        await run(interaction, "plan", text=text)
+
     @app_commands.command(name="attack", description="In a fight: add an attack to your plan this round")
     async def attack(interaction: discord.Interaction, target: str, weapon: str | None = None) -> None:
         await run(interaction, "attack", target=target, weapon=weapon)
@@ -577,7 +581,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await run(interaction, "admin_lore_show", name=name)
 
     for cmd in (character, party, session, here, status, inventory, item_group, shop, buy, sell, hound, credits, journal,
-                tips, lessons, reincarnate, admin, move, attack, cast, ability, do, board, bracket):
+                tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket):
         tree.add_command(cmd)
     return tree
 

@@ -147,7 +147,7 @@ def test_the_command_tree(core):
         "party join", "party leave", "party roster", "session start", "session end", "here", "credits",
         "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
         "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
-        "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "attack", "cast", "do",
+        "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
         "board", "bracket", "admin setup", "ability", "hound", "inventory", "item wear", "item remove",
         "item attune", "item use", "item give", "item pay", "shop", "buy", "sell"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
