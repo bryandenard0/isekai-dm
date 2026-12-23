@@ -100,11 +100,15 @@ The Pugilist's other two subclasses. Each needs something the engine doesn't hav
 
 ### Plan 12: Monsters that cast spells
 
+Written: [the plan](plans/2027-01-07-monster-spells.md).
+
 - **The enemy AI casts spells:**
   - it chooses between a spell and an attack, by fixed rules: what it has left, how many targets an area would hit, whether a save suits the target;
   - it tracks concentration;
   - every number is the engine's, as now.
-- **SRD casters at the right levels:** cultists, acolytes, mages and others whose stat blocks have spells, checked by a test as the tournament roster was.
+- **SRD casters at the right levels:** acolytes, priests, cultist fanatics, druids, dryads and others whose stat blocks have spells, checked by a test as the tournament roster was. Mages are CR 6, above what a level 5 party can face, so they wait for raids (Plan 18).
+- **Spells players already have, repaired:** Bless and Invisibility do nothing in a fight today, and Sleep, Entangle, Command and Spiritual Weapon only do part of what they should.
+- **Counterspell** works by itself against a foe's spell.
 - **The tournament's fourth challenger,** ledgered in 8c: a caster who forces saving throws. It comes with a lesson on saving throws, which the design's intent names ("understands saving throws").
 
 ### Plan 13: Treasure and magic items
