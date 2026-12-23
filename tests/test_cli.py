@@ -467,3 +467,25 @@ def test_treasure_dry_run(capsys):
         assert found >= 0, step
         at = found + len(step)
     assert "⛔" not in out
+
+
+def test_duels_dry_run(capsys):
+    assert main(["bot", "--dry-run", "duels"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "duels"])
+    assert capsys.readouterr().out == out
+    steps = ["=== Four friends and a sandpit ===", "/duel challenge", "[Accept]", "Mira presses [Accept]",
+             "Sora presses [Accept]", "/attack", "(only the player sees this)", "has a plan", "wins the duel",
+             "exactly as before the duel",
+             "=== A fight to the death, and mercy ===", "/duel lethal", "[#admins]", "/duel answer", "It was my sword first",
+             "presses [Approve]", "Kaito presses [Ready]", "Mira presses [Ready]", "is down and dying", "presses [Spare",
+             "wakes with 1 HP", "own character: 1 HP",
+             "=== The second time ===", "presses [Finish", "finishes", "has died", "killed by",
+             "=== Against each other ===", "one champion", "The final of the Ember Cup: Rin against Sora",
+             " beat ", "Hall of Champions", "prize:", "has finished the tutorial"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + len(step)
+    assert "⛔" not in out and "CHANGED" not in out

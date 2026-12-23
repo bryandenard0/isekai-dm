@@ -603,13 +603,13 @@ def main(argv: list[str] | None = None) -> int:
     bot.add_argument("--dry-run", action="store_true", help="Play a scripted session offline and print it.")
     bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
                                                         "tournament", "death", "abilities", "levels", "classes", "hound",
-                                                        "casters", "treasure"),
+                                                        "casters", "treasure", "duels"),
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
                           "story memory across two sessions, teaching, the White Void, a fight, or levelling up "
                           "and the tournament, death for graduates, class abilities, levels 4 and 5, the two "
-                          "homebrew classes, a Pugilist's hound and the Dread Hand, enemies that cast spells, or treasure, "
-                          "shops and prizes.")
+                          "homebrew classes, a Pugilist's hound and the Dread Hand, enemies that cast spells, treasure, "
+                          "shops and prizes, or duels between players.")
     bot.add_argument("--boards", default=None, metavar="DIR",
                      help="With --dry-run fight: save every board image the fight posts into this folder.")
     bot.add_argument("--live-check", action="store_true",
@@ -673,6 +673,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bot" and args.dry_run and args.scene == "treasure":
         from isekai_dm.cli_treasure import treasure_dry_run
         treasure_dry_run()
+    elif args.command == "bot" and args.dry_run and args.scene == "duels":
+        from isekai_dm.cli_duels import duels_dry_run
+        duels_dry_run()
     elif args.command == "bot" and args.dry_run and args.scene == "death":
         from isekai_dm.cli_bot import death_dry_run
         death_dry_run()
