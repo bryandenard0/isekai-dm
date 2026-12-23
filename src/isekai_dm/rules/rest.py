@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import Rng
 from isekai_dm.rules.features import short_rest_resources
 from isekai_dm.rules.gift_uses import GIFT_KEY, character_gift, gift_recharge
 from isekai_dm.rules.hound import new_hound, rest_hound
-from isekai_dm.srd import Srd
+from isekai_dm.srd import Srd, load_srd
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng, *, keep_below: int 
             break
         roll = rng.randint(1, die)
         rolls.append(roll)
-        hp = min(ch.max_hp, hp + max(0, roll + con))
+        hp = min(ch.max_hp, hp + max(0, roll + con) * (2 if gear.PERIAPT in gear.active(ch) else 1))
         spent += 1
     notes = (f"Spent {len(rolls)} Hit Point Dice (d{die}); {available - len(rolls)} left.",)
     slots = ch.slots_expended
@@ -56,6 +57,9 @@ def short_rest(srd: Srd, ch: Character, dice: int, rng: Rng, *, keep_below: int 
     new = replace(ch, hound=dog, current_hp=hp, hit_dice_spent=spent, slots_expended=slots, resources_spent=resources)
     if ch.class_index == "pugilist":        # Brace Up lasts 10 minutes, Bloodied But Unbowed until a Short Rest
         new = replace(new, temp_hp=0)
+    new, attuned = gear.finish_focus(srd, new)
+    if attuned:
+        notes += (attuned,)
     return RestResult(new, hp - ch.current_hp, tuple(rolls), notes)
 
 
@@ -79,4 +83,7 @@ def long_rest(ch: Character) -> RestResult:
         notes += (f"A new dog has found {ch.name}, and answers to {ch.hound['name']}.",)
     if ch.exhaustion:
         notes += (f"Exhaustion drops to level {new.exhaustion}.",)
+    new, attuned = gear.finish_focus(load_srd(), new)
+    if attuned:
+        notes += (attuned,)
     return RestResult(new, ch.max_hp - ch.current_hp, (), notes)

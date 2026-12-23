@@ -9,6 +9,7 @@ from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import add_condition, remove_condition
 from isekai_dm.gifts.library import holds
 from isekai_dm.gifts.model import growth_steps
+from isekai_dm.rules import gear
 from isekai_dm.rules.dice import Rng
 
 
@@ -183,6 +184,8 @@ def death_save(c: Combatant, rng: Rng) -> DeathSaveResult:
     if c.dead or c.hp > 0 or c.stable or c.protected or c.kind != "character":
         raise ValueError(f"{c.name} doesn't need to make a death saving throw.")
     roll = rng.randint(1, 20)
+    if roll <= 9 and gear.PERIAPT in gear.active(c.character):
+        roll = 10
     grace = rng.randint(1, 4) if "street-grace" in c.effects else 0       # Street Blessing helps every save
     grace += bless_roll(c, rng)
     c.last_d20 = roll

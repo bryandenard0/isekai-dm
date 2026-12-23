@@ -256,11 +256,13 @@ def kind_of(srd: Srd, item: Item) -> str | None:
 
 
 def usable_by(srd: Srd, ch: Character, item: Item) -> bool:
+    from isekai_dm.rules.gear import bow_bonus
     from isekai_dm.rules.resolve import _is_proficient
     from isekai_dm.rules.spellcasting import casting_ability
     kind, made_of = kind_of(srd, item), item.base or item.key
     if kind == "weapon":
-        return _is_proficient(ch, srd.equipment(resolve_weapon(srd, made_of).rules_index))
+        index = resolve_weapon(srd, made_of).rules_index
+        return _is_proficient(ch, srd.equipment(index)) or bow_bonus(ch, index)
     if kind == "armor":
         return trained(srd, ch, made_of)
     if kind == "shield":

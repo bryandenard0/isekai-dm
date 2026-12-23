@@ -8,6 +8,7 @@ from isekai_dm.combat.attack import require_can_act
 from isekai_dm.combat.bard import spend_a_slot
 from isekai_dm.combat.combatant import Combatant, _speed, combatant_save
 from isekai_dm.combat.hp import apply_hit, heal
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.dice import DiceExpr, roll
 from isekai_dm.rules.features import spend, uses_left
@@ -72,8 +73,9 @@ class DruidFeatures:
         for a in PHYSICAL:
             druid.ability_scores[a] = beast[{"str": "strength", "dex": "dexterity", "con": "constitution"}[a]]
             own = modifier(druid.ability_scores[a]) + (pb if a in ch.save_proficiencies else 0)
-            druid.save_bonuses[a] = max(own, beast_saves.get(a, modifier(druid.ability_scores[a])))
-        druid.ac = beast["armor_class"][0]["value"]
+            druid.save_bonuses[a] = (max(own, beast_saves.get(a, modifier(druid.ability_scores[a])))
+                                     + sum(v for _, v in gear.save_parts(ch)))      # worn gear goes on working
+        druid.ac = beast["armor_class"][0]["value"] + sum(v for _, v in gear.protection(ch))
         druid.speed = _speed(beast["speed"])
         druid.temp_hp = max(druid.temp_hp, ch.level)
         left = uses_left(srd, ch)["wild-shape"]

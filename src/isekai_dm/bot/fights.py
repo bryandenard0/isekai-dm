@@ -42,6 +42,7 @@ from isekai_dm.present.board_text import render_board_text
 from isekai_dm.present.combat_explain import explain_initiative
 from isekai_dm.present.spell_explain import explain_spell
 from isekai_dm.rules.features import free_cast, uses_left
+from isekai_dm.rules.gear import weapon_in_hand
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, slots_left
 from isekai_dm.srd import Srd, load_srd
@@ -389,6 +390,9 @@ def check_steps(fight: Fight, player: str, raw: list[dict]) -> list[dict]:
             holding = _holding(me, out) and me.id not in enc.wild_forms
             weapon = step.get("weapon") or (one_handed(srd, me) if holding else weapons[0])
             found = next((w for w in weapons if w.lower() == weapon.lower()), None)
+            if found is None and me.id not in enc.wild_forms:
+                held = weapon_in_hand(srd, ch, weapon)              # "my longsword" is the Longsword +1 they hold
+                found = held if held in weapons else None
             if found is None:
                 raise FightError(f"{me.name} has no {weapon}. Weapons: {', '.join(weapons)}.")
             if holding and me.grappling and two_handed(srd, found):

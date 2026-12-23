@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier, normalize_ability, proficiency_bonus
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, RollResult, best_roll, parse, roll
-from isekai_dm.rules.reskins import WeaponRef, resolve_weapon
+from isekai_dm.rules.items import item_name, plus
+from isekai_dm.rules.reskins import WeaponRef, base_weapon, resolve_weapon
 from isekai_dm.srd import Srd, normalize
 
 EXPERTISE = "Expertise"
@@ -31,7 +33,7 @@ def _check_feature_parts(ch: Character, ability: str, skill_index: str | None) -
         parts.append(("Magician", max(1, modifier(ch.ability_scores["wis"]))))
     if ch.subclass == "piss-and-vinegar" and skill_index == "intimidation":
         parts.append(("Bad Attitude", max(1, modifier(ch.ability_scores["str"]))))
-    return parts
+    return parts + list(gear.luck(ch))
 
 PROFICIENCY = "Proficiency"
 
@@ -99,6 +101,7 @@ def saving_throw(ch: Character, ability: str, *, dc: int, rng: Rng, mode: RollMo
     parts = [(ABILITY_NAMES[ability], modifier(ch.ability_scores[ability]))]
     if ability in ch.save_proficiencies:
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
+    parts.extend(gear.save_parts(ch))
     parts.extend(extra_parts)
     return _resolve("save", ability, None, dc, parts, rng, mode)
 
@@ -173,17 +176,28 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
                   martial_arts: str | None = None, damage_type: str | None = None,
                   rescue_die: str | None = None, attack_hook=None, weapon_die: str | None = None,
                   max_damage: bool = False, d20_hook=None, crit_hook=None,
-                  sure: frozenset[int] = frozenset()) -> AttackResult:
+                  sure: frozenset[int] = frozenset(), no_crit: bool = False) -> AttackResult:
     """One weapon attack. `extra_damage` (label, dice, type or None for the weapon's type) and `flat_damage`
     (label, n, the weapon's type) are added on a hit; extra dice double on a Critical Hit. `weapon_die` replaces the
     weapon's own damage die if it's better (an Iai Blade, a Pugilist's fists). `max_damage`: every damage die shows its
     highest number (a Haymaker), the doubled ones too. `sure`: d20 numbers that always hit. `d20_hook(d20, lands, again)`
-    may change the roll; `crit_hook()` may make a Critical Hit an ordinary one."""
+    may change the roll; `crit_hook()` may make a Critical Hit an ordinary one, and `no_crit` (Adamantine Armor) always
+    does. A magic weapon's bonus counts only while the character holds it."""
     def cast(e: DiceExpr, extra_dice: int) -> RollResult:
         return best_roll(e, extra_dice) if max_damage else roll(e, rng, extra_dice=extra_dice)
 
+    held = gear.wielded(srd, ch, weapon)
+    weapon = item_name(srd, held) if held else base_weapon(weapon)
     ref = resolve_weapon(srd, weapon)
     record = srd.equipment(ref.rules_index)
+    magic = plus(held) if held else 0
+    archer = gear.bow_bonus(ch, ref.rules_index)
+    if magic:
+        extra_parts, flat_damage = (*extra_parts, (gear.MAGIC_WEAPON, magic)), (*flat_damage, (gear.MAGIC_WEAPON, magic))
+    if archer:
+        flat_damage = (*flat_damage, ("Bracers of Archery", 2))
+    if held and held.key == "vicious-weapon":
+        extra_damage = (*extra_damage, ("Vicious", "2d6", None))
     ability = _attack_ability(ch, record)
     if martial_arts:  # Dexterous Attacks: Dexterity instead of Strength
         ability = max(("str", "dex"), key=lambda a: ch.ability_scores[a])
@@ -192,7 +206,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         ability = "cha"
     ability_mod = modifier(ch.ability_scores[ability])
     parts = [(ABILITY_NAMES[ability], ability_mod)]
-    if pact or _is_proficient(ch, record):
+    if pact or archer or _is_proficient(ch, record):
         parts.append((PROFICIENCY, proficiency_bonus(ch.level)))
     parts.extend(extra_parts)
     attack_bonus = sum(v for _, v in parts)
@@ -215,7 +229,7 @@ def weapon_attack(srd: Srd, ch: Character, weapon: str, *, target_ac: int, rng: 
         new_total = attack_hook(d20.total + attack_bonus)
         attack_bonus += new_total - (d20.total + attack_bonus)
         hit = natural >= crit_on or d20.total + attack_bonus >= target_ac
-    critical = hit and (natural >= crit_on or auto_crit)
+    critical = hit and (natural >= crit_on or auto_crit) and not no_crit
     undone = critical and crit_hook is not None and crit_hook()
     critical = critical and not undone
     mirrored = 0

@@ -36,11 +36,12 @@ from isekai_dm.combat.lasting import EFFECT_WORDS, SLOW, SPIRITS, LastingSpellFe
 from isekai_dm.combat.pugilist import UNARMED
 from isekai_dm.combat.sight import LightFeatures
 from isekai_dm.combat.spells import SpellResult, resolve_spell
-from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures
+from isekai_dm.combat.stealth import NoiseFeatures, StealthFeatures, hard_to_spot
 from isekai_dm.combat.teaching import TeachingFeatures
 from isekai_dm.gifts.tricks.hooks import FROZEN, STATUE, TrickFeatures
 from isekai_dm.gifts.tricks.strikes import FUMBLE
 from isekai_dm.gifts.use import SLOW_START, GiftFeatures
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import ABILITY_NAMES, modifier
 from isekai_dm.rules.derived import skill_bonus
 from isekai_dm.rules.dice import DiceExpr, Rng, RollMode, combine_modes, roll
@@ -840,8 +841,10 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         mode = check_context(c, ability).mode
         gift_adv, gift_dis, gift_bonus, gift_notes = self._gift_check(c, skill)
         disadvantage = disadvantage or (ability == HEXED_CHECK and c.id in self.hexes.values())
-        mode = combine_modes(mode is RollMode.ADVANTAGE or gift_adv,
-                             mode is RollMode.DISADVANTAGE or disadvantage or gift_dis)
+        helps, hinders = gear.check_edge(srd, c.character, skill) if c.character is not None else ((), ())
+        mode = combine_modes(mode is RollMode.ADVANTAGE or gift_adv or bool(helps),
+                             mode is RollMode.DISADVANTAGE or disadvantage or gift_dis or bool(hinders))
+        gift_notes = [*gift_notes, *(f"Advantage: {n}." for n in helps), *(f"Disadvantage: {n}." for n in hinders)]
         penalty = d20_penalty(c)
         extra = (("Exhaustion", penalty),) if penalty else ()
         if gift_bonus:
@@ -921,7 +924,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         dim = self._search_in_dim(srd, self.current, hidden_id)
         self.use("action")
         dc = self.hide_totals.get(hidden_id, 10)
-        result = self._skill_check(srd, self.actor, "wis", "perception", dc, disadvantage=dim)
+        result = self._skill_check(srd, self.actor, "wis", "perception", dc,
+                                   disadvantage=dim or hard_to_spot(hidden) > 0)
         if result.success and hidden_id in self.hide_totals:
             self._end_hiding(hidden.id)
         tip = self.teach("dim") if dim else ""
@@ -1116,7 +1120,10 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         area_cast, area_bonus, area_cover_notes = area or (None, None, [])
         notes: list[str] = ([*area_cast.notes, *area_cover_notes, *(x for x in (self.teach("area"),) if x)]
                             if area_cast else [])
+        wand = caster.character is not None and gear.spell_attack_bonus(caster.character)
         for tid, found in lines.cover.items():
+            if wand and found.level == "half":
+                continue                                  # the Wand of the War Mage ignores it
             notes += self._cover_notes(caster, self.combatants[tid], found)
         if any(adv or dis for adv, dis in lines.sight.values()):
             notes += [x for x in (self.teach("unseen"),) if x]
@@ -1132,7 +1139,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             dc_bonus=1 if caster.id in self.innate else 0,
             advantage_from=(f"{caster.name}'s Innate Sorcery",) if caster.id in self.innate else (),
             disadvantage_from=lines.disadvantage,
-            cover_bonus={tid: COVER_BONUS[c.level] for tid, c in lines.cover.items()},
+            cover_bonus={tid: 0 if wand and c.level == "half" else COVER_BONUS[c.level]
+                         for tid, c in lines.cover.items()},
             target_advantage={tid: adv for tid, (adv, _) in lines.sight.items()},
             target_disadvantage={tid: dis for tid, (_, dis) in lines.sight.items()},
             save_bonus=area_bonus, hexed=self.hexes.get(caster.id),

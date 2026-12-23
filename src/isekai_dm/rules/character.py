@@ -63,6 +63,9 @@ class Character:
     hound: dict | None = None  # the Dog and Hound Pugilist's dog (rules/hound.py)
     gift_unsteady: bool = False    # a Gift's price, still to pay: Disadvantage on the next ability check
     gift_quest_done: bool = False  # the A or S Gift quest is complete: its drawback is lessened (never removed)
+    copper: int = 0                         # money, in copper pieces
+    pack: tuple[dict, ...] | None = None    # everything carried (rules/gear.py); None: only the gear above
+    focus: str | None = None                # the pack item to attune to, or let go, at the next rest
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -72,6 +75,7 @@ class Character:
             d[key] = list(d[key])
         for key in ("slots_expended", "created_slots"):
             d[key] = {str(k): v for k, v in d[key].items()}
+        d["pack"] = None if self.pack is None else list(d["pack"])
         return d
 
     @classmethod
@@ -88,6 +92,7 @@ class Character:
             d[key] = tuple(d.get(key, ()))
         for key in ("slots_expended", "created_slots"):
             d[key] = {int(k): v for k, v in d.get(key, {}).items()}
+        d["pack"] = None if d.get("pack") is None else tuple(d["pack"])
         return cls(**d)
 
 

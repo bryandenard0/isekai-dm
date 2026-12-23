@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from isekai_dm.combat.blessings import BOONS
 from isekai_dm.combat.combatant import Combatant, stat_block
 from isekai_dm.combat.reach import possessive
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import modifier, proficiency_bonus
 from isekai_dm.rules.spellcasting import SpellError, casting_ability, spell_ability
 from isekai_dm.srd import Srd
@@ -79,7 +80,7 @@ def casting_numbers(srd: Srd, caster: Combatant, spell: str) -> CastingNumbers:
         if ability is None:
             raise SpellError(f"{ch.name} can't cast spells.")
         mod, pb = modifier(ch.ability_scores[ability]), proficiency_bonus(ch.level)
-        return CastingNumbers(8 + mod + pb, mod + pb, mod, ch.level)
+        return CastingNumbers(8 + mod + pb, mod + pb + gear.spell_attack_bonus(ch), mod, ch.level)
     for _, casting, _, s in _entries(srd, caster):
         if _index(srd, s["name"]) == spell:
             mod = modifier(caster.ability_scores[casting["ability"]["index"]])

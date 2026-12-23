@@ -9,6 +9,7 @@ from isekai_dm.combat.combatant import Combatant, SaveResult, combatant_save
 from isekai_dm.combat.conditions import add_condition, attack_context, d20_penalty
 from isekai_dm.combat.hex import HEX_DICE, HEX_TYPE
 from isekai_dm.combat.hp import DamageReport, apply_hit, heal
+from isekai_dm.rules import gear
 from isekai_dm.rules.abilities import modifier
 from isekai_dm.rules.dice import DiceExpr, Rng, RollResult, parse, roll
 from isekai_dm.rules.invocations import has_invocation
@@ -141,9 +142,13 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
                 rescue_die = None
                 hit = d20.total + bonus + rescue >= ac
             target.effects.discard("staggered")  # Stunning Strike, resisted: only the next attack roll
-            critical = hit and (d20.natural == 20 or ctx.auto_crit)
+            critical = (hit and (d20.natural == 20 or ctx.auto_crit)
+                        and gear.ADAMANTINE not in gear.active(target.character))
             report = None
             reasons = ctx.reasons + bless_reason(blessed)
+            wand = gear.spell_attack_bonus(ch) if ch else 0
+            if wand:
+                reasons = (*reasons, f"Wand of the War Mage: +{wand} to hit.")
             if hit:
                 dmg = damage(critical)
                 parts = [(max(0, dmg.total), damage_type)]
@@ -218,6 +223,10 @@ def resolve_spell(srd: Srd, caster: Combatant, p: SpellProfile, targets: list[Co
     elif p.kind == "auto_damage":
         for i in range(projectile_count(p, slot_level=slot, character_level=numbers.level)):
             target = targets[i % len(targets)]
+            if p.index == "magic-missile" and gear.BROOCH in gear.active(target.character):
+                outcomes.append(TargetOutcome(target.id, False, False, None, None, 0, (),
+                                              (f"{target.name}'s Brooch of Shielding stops the dart.",)))
+                continue
             dmg = _damage_roll(srd, caster, p, slot, rng)
             report = apply_hit(target, [(max(0, dmg.total), damage_type)], nonlethal=nonlethal)
             outcomes.append(TargetOutcome(target.id, True, False, None, report, 0, (), ()))

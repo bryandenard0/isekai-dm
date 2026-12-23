@@ -10,8 +10,10 @@ from isekai_dm.rules.character import Character
 from isekai_dm.rules.derived import armor_class, blade_sheathed, carries_iai_blade, save_bonus, speed
 from isekai_dm.rules.feats import feat_names
 from isekai_dm.rules.features import RESOURCES, max_uses, uses_left
+from isekai_dm.rules.gear import items_of
 from isekai_dm.rules.gift_uses import character_gift, gift_max_uses, gift_recharge, gift_uses_left
 from isekai_dm.rules.hound import hound_max_hp
+from isekai_dm.rules.items import coins, item_name
 from isekai_dm.rules.reskins import resolve_weapon
 from isekai_dm.srd import Srd
 
@@ -52,6 +54,10 @@ def status_lines(srd: Srd, ch: Character, *, fighter: Combatant | None = None) -
     ]
     if ch.weapons:
         lines.append("Weapons: " + ", ".join(resolve_weapon(srd, w).display_name for w in ch.weapons))
+    lines.append(f"Gold: {coins(ch.copper)}")
+    bound = [item_name(srd, i) for i in items_of(srd, ch) if i.attuned]
+    if bound:
+        lines.append(f"Attuned: {', '.join(bound)}")
     if ch.class_index == "iaijutsu-practitioner":
         lines.append(f"Iai Blade: {_blade(srd, ch, fighter)}")
     feats = feat_names(srd, ch)
