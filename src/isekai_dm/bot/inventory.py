@@ -93,12 +93,18 @@ def _ally(store, server: str, player: str, party: dict | None, name: str) -> str
     raise BotError(f"{name.strip()} isn't in your party.")
 
 
-def _other(store, server: str, player: str, party: dict | None, name: str) -> str:
+def _patient(store, server: str, player: str, party: dict | None, name: str) -> str:
+    """Whom an item is used on. Not someone in a duel: its end would undo it."""
     who = _ally(store, server, player, party, name)
+    if who != player and fighting(store, server, who):
+        raise BotError(f"{store.character_of(server, who).name} is still in a fight. Wait until it's over.")
+    return who
+
+
+def _other(store, server: str, player: str, party: dict | None, name: str) -> str:
+    who = _patient(store, server, player, party, name)
     if who == player:
         raise BotError("That's yourself.")
-    if fighting(store, server, who):
-        raise BotError(f"{store.character_of(server, who).name} is still in a fight. Wait until it's over.")
     return who
 
 
@@ -180,14 +186,14 @@ def use(srd: Srd, store, server: str, player: str, text: str, target: str | None
             return _read(srd, store, server, player, party, ch, item, target, rng)
         name = item_name(srd, item)
         if item.key in HEALING:
-            who = _ally(store, server, player, party, target) if target else player
+            who = _patient(store, server, player, party, target) if target else player
             line = _heal(store, server, [who], roll(parse(HEALING[item.key]), rng).total)
             _spend(srd, store, server, player, item)
             drinker = store.character_of(server, who).name
             did = f"drinks {counted(name)}" if who == player else f"gives {drinker} {counted(name)}"
             return Done(f"🧪 {ch.name} {did}. {line}")
         if item.key == "potion-of-invisibility":
-            who = store.character_of(server, _ally(store, server, player, party, target)) if target else ch
+            who = store.character_of(server, _patient(store, server, player, party, target)) if target else ch
             _spend(srd, store, server, player, item)
             did = "drinks" if who.name == ch.name else f"gives {who.name}"
             line = f"🧪 {ch.name} {did} {counted(name)}. {who.name} turns Invisible."
@@ -235,11 +241,12 @@ def _read(srd: Srd, store, server: str, player: str, party: dict | None, ch: Cha
     heals = p.kind == "heal"
     if heals and (p.max_targets or 1) > 1:
         everyone = [q for q in (party or {}).get("members", [player])
-                    if (c := store.character_of(server, q)) is not None and not c.dead]
+                    if (c := store.character_of(server, q)) is not None and not c.dead
+                    and (q == player or not fighting(store, server, q))]
         everyone.sort(key=lambda q: (c := store.character_of(server, q)).current_hp / c.max_hp)
         who = everyone[:p.max_targets]
     elif heals:
-        who = [_ally(store, server, player, party, target) if target else player]
+        who = [_patient(store, server, player, party, target) if target else player]
     if heals and all((c := store.character_of(server, q)).current_hp >= c.max_hp for q in who):
         raise BotError("Nobody there is hurt.")
     head, check = f"📜 {ch.name} reads a {name}.", scroll_check(srd, ch, item.spell)

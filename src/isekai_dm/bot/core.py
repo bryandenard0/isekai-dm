@@ -134,6 +134,7 @@ from isekai_dm.bot.tournament import (
     TournamentError,
     bracket_text,
     champion_players,
+    entered_as,
     entry_and_foe,
     graduates,
     hall_entry,
@@ -950,6 +951,12 @@ class BotCore:
             deciding = {d["id"] for d in self.store.duels(server) if d["status"] != "on"}
             for doc in self.store.fights(server):
                 key = (server, doc["party"])
+                if doc.get("duel") and key not in self._rounds:       # never a fight without its duel: it couldn't end
+                    with self.store.locked():
+                        if self.store.load_duel(server, doc["duel"]) is None:
+                            log.warning("Cleared away a fight without its duel: %s on %s", doc["duel"], server)
+                            self.store.delete_fight(server, doc["party"])
+                            continue
                 if doc["party"] in deciding:         # the rounds are over: the winner chooses
                     continue
                 if key in self._rounds or (not doc.get("duel") and active_session(self.store, server, doc["party"]) is None):
@@ -1037,17 +1044,30 @@ class BotCore:
             about_gift = None if raw else gift_answer(self.srd, ch, turn.lines[0])
             if about_gift:
                 return _replies(about_gift, **to)
-            steps = check_steps(fight, turn.plan, raw)
-        except FightError as e:
+            with self.store.locked():                # the model took seconds: this may be another round, or no fight
+                now = load_fight(self.store, turn.server, turn.party, self.clock())
+                self._still_planning(turn.server, now)
+                if (now.round, now.enc.round) != (fight.round, fight.enc.round) or turn.plan not in now.fighters:
+                    raise FightError("The round played before I had read your plan. Plan again for this one.")
+                fight = now
+                steps = check_steps(fight, turn.plan, raw)
+                first = me.name not in fight.plans
+                set_plan(self.store, turn.server, fight, turn.plan, steps)
+        except BotError as e:
             return _replies(str(e), **to)
         except (DMClientError, ValueError):
             return _replies(UNREADABLE, **to)
-        first = me.name not in fight.plans
-        set_plan(self.store, turn.server, fight, turn.plan, steps)
         if "dm" in to or hidden(fight, turn.plan):    # a hidden fighter's plan names squares: only they see it
             return [*self._has_a_plan(fight, me.name, first),
                     self._echo(turn.server, fight, turn.plan, steps, dm=turn.plan)]
         return [self._echo(turn.server, fight, turn.plan, steps, channel=turn.thread)]
+
+    def _still_planning(self, server: str, fight) -> None:
+        """Refuse a plan for a fight that is over, or for a duel whose rounds are."""
+        if fight is None:
+            raise BotError("That fight is over.")
+        if fight.duel and (self.store.load_duel(server, fight.duel) or {"status": "over"})["status"] != "on":
+            raise BotError("The rounds are over.")
 
     def _round_turn(self, turn: Turn) -> list[Reply]:
         """Play out the round: the engine's lines, the DM's narration, then the board and the next prompt. Hidden
@@ -1202,6 +1222,11 @@ class BotCore:
         save_tournament(self.store, server, t)
         return lines + more, note + ending
 
+    def _entrant(self, server: str, t, player: str):
+        """The character this player entered with. None if they have gone since: a new one didn't enter, and stays safe."""
+        ch = self.store.character_of(server, player)
+        return ch if ch is not None and ch.level >= 3 and entered_as(t, player) in (None, ch.name) else None
+
     def _tournament_over(self, server: str, t, now: float) -> tuple[list[str], str]:
         """Once the last match is played: the champions' prizes and their place in the Hall, and graduation."""
         lines, note = [], ""
@@ -1211,16 +1236,17 @@ class BotCore:
         if hall:
             won = {self._name(server, p): award(self.srd, self.store, server, p, t.name, self.rng)
                    for p in champion_players(t)
-                   if self.store.character_of(server, p) is not None and not fighting(self.store, server, p)}
+                   if self._entrant(server, t, p) is not None and not fighting(self.store, server, p)}
             prizes = "Prizes: " + "; ".join(f"{who}, {counted(what)}" for who, what in won.items()) + "."
             record_fact(self.store, server, "event", hall[0], f"{hall[1]} {prizes}", "tournament", now)
             lines.append(f"🏆 {hall[1]} Their names go into the Hall of Champions.")
             lines += [prize_line(who, what) for who, what in won.items()]
             note += f" {hall[1]} {prizes} Celebrate the champion."
-        for player in graduates(t):
-            if self.store.character_of(server, player) is None:
+        for player, _entered in graduates(t):
+            ch = self._entrant(server, t, player)
+            if ch is None:
                 continue
-            name = self._name(server, player)
+            name = ch.name
             change_profile(self.store, server, name, lambda p: p.__setitem__("graduated", True))
             lines.append(f"🎓 {name} has finished the tutorial.")
         return lines, note + " The tournament is over, and with it the tutorial: they live in this world now."
@@ -1316,10 +1342,12 @@ class BotCore:
         if action == "anyway":
             return [Reply(f"{echo(fight, self.srd, player, steps)}\n👍 {name} moves anyway.", edit=True)]
         try:
-            steps = check_steps(fight, player, disengage_first(steps))
-        except FightError as e:
+            with self.store.locked():
+                fight = self._fight_to_plan(server, player)
+                steps = check_steps(fight, player, disengage_first(steps))
+                set_plan(self.store, server, fight, player, steps)
+        except BotError as e:
             return [Reply(str(e), ephemeral=True)]
-        set_plan(self.store, server, fight, player, steps)
         return [Reply(echo(fight, self.srd, player, steps), edit=True)]
 
     # --- duels ----------------------------------------------------------------------------------------
@@ -1693,12 +1721,21 @@ class BotCore:
             raise BotError("You're not in a fight.")
         return fight
 
-    def _add_step(self, server, player, step: dict) -> list[Reply]:
+    def _fight_to_plan(self, server: str, player: str):
+        """The player's fight, if it takes plans now: one given while a round plays out would be lost with it."""
         fight = self._my_fight(server, player)
+        self._still_planning(server, fight)
+        if (server, fight.party) in self._rounds:
+            raise BotError("The round is playing out. Plan again when the next one is posted.")
+        return fight
+
+    def _add_step(self, server, player, step: dict) -> list[Reply]:
         ready_at = self.clock() + self.command_grace if self.command_grace else 0.0
-        name = fight.fighters[player]
-        first = name not in fight.plans
-        steps = add_step(self.store, server, fight, player, step, ready_at)
+        with self.store.locked():
+            fight = self._fight_to_plan(server, player)
+            name = fight.fighters[player]
+            first = name not in fight.plans
+            steps = add_step(self.store, server, fight, player, step, ready_at)
         if fight.secret or hidden(fight, player):
             return [*self._has_a_plan(fight, name, first),
                     self._echo(server, fight, player, steps, ephemeral=True)]
@@ -1711,7 +1748,7 @@ class BotCore:
 
     def _cmd_plan(self, server, player, text: str):
         """A plan in the player's own words, which nobody else sees."""
-        fight = self._my_fight(server, player)
+        fight = self._fight_to_plan(server, player)
         fighter_of(fight, player)
         words = " ".join(text.split())
         if not words:

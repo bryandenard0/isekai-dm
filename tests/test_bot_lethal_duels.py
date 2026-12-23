@@ -472,3 +472,100 @@ def test_it_is_narrated(core):
     core.dm.client = ScriptedClient([])
     record_spend(core.store, "g", "ai", 10**6, "test", core.clock())
     assert public(dodge_all(core)) and core.dm.client.requests == []
+
+
+# --- the whole-branch review --------------------------------------------------------------------------------
+
+class Meddler:
+    """A client that lets something happen while the model is thinking."""
+    offline = False
+
+    def __init__(self):
+        self.hook, self.calls = None, 0
+
+    def respond(self, request):
+        import json
+        self.calls += 1
+        hook, self.hook = self.hook, None
+        if hook:
+            hook()
+        return text_result(json.dumps({"steps": [{"kind": "dodge"}]}), Usage(10, 5))
+
+
+def test_a_plan_read_too_late_cannot_bring_the_fight_back(core):
+    begin(core)
+    core.dm.client = client = Meddler()
+    core.command("g", "u1", "plan", text="I attack again")
+    turns, _ = core.due(["g"])
+    client.hook = lambda: (felled(core, "Mira"), press(core, "u1", "finish"))
+    out = [r for t in turns for r in core.run(t)]
+    assert core.store.fights("g") == [] == core.store.duels("g") and not fighting(core.store, "g", "u1")
+    assert [r.dm for r in out] == ["u1"] and "over" in out[0].text
+    calls = client.calls
+    for _ in range(3):
+        core.clock_.now += 5
+        core.tick(["g"])
+    assert client.calls == calls
+
+
+def test_no_plans_while_the_winner_chooses(core):
+    begin(core)
+    core.dm.client = Meddler()
+    felled(core, "Mira")
+    for command, args in (("plan", {"text": "I attack"}), ("do", {"action": "dodge"})):
+        [r] = core.command("g", "u1", command, **args)
+        assert r.ephemeral and "over" in r.text
+
+
+def test_reading_a_plan_keeps_the_other_ones_plan(core):
+    begin(core)
+    core.dm.client = client = Meddler()
+    core.command("g", "u1", "plan", text="I dodge")
+    turns, _ = core.due(["g"])
+    client.hook = lambda: core.command("g", "u2", "do", action="dash")
+    for t in turns:
+        core.run(t)
+    assert set(load_fight(core.store, "g", "⚔1").plans) == {"Kaito", "Mira"}
+
+
+def test_no_plan_is_taken_and_lost_while_a_round_plays(core):
+    begin(core)
+    core.dm.client = client = Meddler()
+    for p in ("u1", "u2"):
+        core.command("g", p, "do", action="dodge")
+    said = []
+    client.hook = lambda: said.extend(core.command("g", "u2", "do", action="dash"))
+    core.tick(["g"])
+    assert [r.ephemeral for r in said] == [True] and "round is playing" in said[0].text
+    assert core.command("g", "u2", "do", action="dash")[-1].text.startswith("📝")
+
+
+def test_a_fight_whose_duel_is_gone_is_cleared_away(core):
+    begin(core)
+    core.store.delete_duel("g", "⚔1")
+    core.tick(["g"])
+    assert core.store.fights("g") == [] and not fighting(core.store, "g", "u1")
+
+
+def test_no_healing_someone_in_a_duel_from_outside(core):
+    from isekai_dm.rules.gear import add, items_of
+    from isekai_dm.rules.items import Item
+    begin(core)
+    people(core, "u3", "u4")
+    core.command("g", "u1", "party_create", name="Lanterns")
+    for p in ("u3", "u4"):
+        core.command("g", "u1", "party_invite", invitee=p)
+        core.command("g", p, "party_join", name="Lanterns")
+    for p in ("u1", "u3"):
+        core.store.update_character("g", p, lambda ch: replace(ch, current_hp=1))
+    for item in (Item("", "potion-of-healing"), Item("", "potion-of-invisibility"),
+                 Item("", "spell-scroll", spell="cure-wounds"), Item("", "spell-scroll", spell="mass-healing-word")):
+        core.store.update_character("g", "u4", lambda ch, item=item: add(SRD, ch, item))
+    before = items_of(SRD, core.store.character_of("g", "u4"))
+    for item in ("potion of healing", "potion of invisibility", "cure wounds"):
+        [r] = core.command("g", "u4", "item_use", item=item, target="Kaito")
+        assert r.ephemeral and "still in a fight" in r.text
+    assert items_of(SRD, core.store.character_of("g", "u4")) == before
+    core.command("g", "u4", "item_use", item="mass healing word")
+    assert core.store.character_of("g", "u1").current_hp == 1
+    assert len(items_of(SRD, core.store.character_of("g", "u4"))) == len(before) - 1

@@ -65,6 +65,7 @@ class Division:
     winners: list[list[int]] = field(default_factory=list)   # per round, the seats that won, in bracket order
     out: bool = False                   # the entry lost (every one of them, with `entries`)
     entries: dict[str, str] = field(default_factory=dict)    # rivals: a seat's number -> the player in it
+    names: dict[str, str] = field(default_factory=dict)      # a team's players -> the characters they entered with
     results: dict[str, int] = field(default_factory=dict)    # the round so far: a match's first seat -> who won
 
     def alive(self, rnd: int) -> list[int]:
@@ -168,6 +169,7 @@ def make_divisions(t: Tournament, members: list[tuple[str, str]]) -> None:
     draw = _Draw(random.Random(t.seed))
     if t.fmt == "team":
         t.divisions = [_division(t.party, [p for p, _ in members], draw)]
+        t.divisions[0].names = dict(members)
     elif t.fmt == "rivals":
         t.divisions = [_shared_division(t.party, members, draw)]
     else:
@@ -381,6 +383,15 @@ def hall_entry(t: Tournament) -> tuple[str, str] | None:
     return f"Hall of Champions: {t.name}", f"{who} won {t.name} at {t.place}."
 
 
-def graduates(t: Tournament) -> list[str]:
-    """The players who finished the tutorial: everyone who entered, once the tournament is over."""
-    return [p for d in t.divisions for p in d.players] if t.done else []
+def entered_as(t: Tournament, player: str) -> str | None:
+    """The character this player entered with; None for a team from before names were kept."""
+    for d in t.divisions:
+        if player in d.players:
+            seat = next((int(s) for s, p in d.entries.items() if p == player), 0)
+            return d.names.get(player) if t.fmt == "team" else d.seats[seat]
+    return None
+
+
+def graduates(t: Tournament) -> list[tuple[str, str | None]]:
+    """Who finished the tutorial, as (player, character): everyone who entered, once the tournament is over."""
+    return [(p, entered_as(t, p)) for d in t.divisions for p in d.players] if t.done else []

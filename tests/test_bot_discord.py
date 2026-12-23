@@ -532,3 +532,17 @@ def test_the_targets_answer_keeps_the_buttons(core):
     asyncio.run(run_command(core, i, "duel_answer", text="so be it"))
     message = asyncio.run(admins.fetch_message(int(request["message"])))
     assert "so be it" in message.content and message.view is not None
+
+
+def test_a_notice_that_fails_doesnt_stop_the_turns(caplog):
+    from isekai_dm.bot.discord_app import tick_once
+    t9 = FakeChannel(9)
+
+    async def fetch(cid):
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "gone")
+    notices = [Reply("🏁 a duel's result", channel="5"), Reply("🌙 paused", channel="9")]
+    client = SimpleNamespace(core=SimpleNamespace(due=lambda ids: (["good"], notices),
+                                                  run=lambda turn: [Reply("Round 2", channel="9")]),
+                             get_channel=lambda cid: {9: t9}.get(cid), fetch_channel=fetch)
+    asyncio.run(tick_once(client, ["7"]))
+    assert t9.sent == ["🌙 paused", "Round 2"] and "gone" in caplog.text

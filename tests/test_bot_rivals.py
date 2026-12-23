@@ -122,8 +122,9 @@ def test_old_tournaments(fmt):
     doc = t.to_doc()
     del doc["draws"]
     for d in doc["divisions"]:
-        del d["entries"], d["results"]
+        del d["entries"], d["results"], d["names"]
     old = Tournament.from_doc(doc)
+    old.divisions[0].names = t.divisions[0].names
     assert old == t
     while not old.done:
         match_over(old, True)
@@ -265,3 +266,40 @@ def test_a_match_cannot_last_for_ever(core):
     for _ in range(20):
         out = round_of(core)
     assert "fight it again" in "\n".join(r.text for r in out)
+
+
+def test_a_new_character_doesnt_graduate_for_the_old_one(core):
+    final(core)
+    for fmt in ("rivals", "alone", "team"):
+        t = Tournament("Lanterns", f"the {fmt} Cup", "Saltmere", fmt=fmt, seed=3)
+        make_divisions(t, [("u1", "Kaito"), ("u2", "Mira")])
+        assert graduates(t) == []
+        while not t.done:
+            match_over(t, True) if len(next_match(t).players) == 1 or fmt == "team" else match_over(t, winner=0)
+        assert graduates(Tournament.from_doc(t.to_doc())) == [("u1", "Kaito"), ("u2", "Mira")]
+
+
+def _swap_mira_for_rin(core):
+    from isekai_dm.bot.void import retire
+    retire(core.store, "g", "u2", "Mira", 1.0)
+    core.command("g", "u2", "pregen", name="Rin")
+    assert core.store.character_of("g", "u2").name == "Rin"
+
+
+def test_the_newcomer_stays_a_newcomer(core):
+    final(core, here=("u1",))
+    _swap_mira_for_rin(core)
+    text = "\n".join(r.text for r in core._tournament_step("g", "Lanterns", "t9"))
+    assert "Mira is gone" in text and "🎓 Kaito" in text and "🎓 Rin" not in text
+    assert not load_profile(core.store, "g", "Rin").get("graduated")
+
+
+def test_an_old_team_tournament_only_graduates_level_3(core):
+    t = Tournament("Lanterns", "the Ember Cup", "Saltmere", fmt="team", seed=3)
+    make_divisions(t, [("u1", "Kaito"), ("u2", "Mira")])
+    t.divisions[0].names = {}                                               # saved before names were kept
+    _swap_mira_for_rin(core)
+    while not t.done:
+        match_over(t, True)
+    lines, _ = core._tournament_over("g", t, 0.0)
+    assert "🎓 Kaito has finished the tutorial." in lines and not any("Rin" in x for x in lines)

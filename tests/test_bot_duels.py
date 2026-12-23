@@ -537,3 +537,13 @@ def test_the_duels_log_stays_out_of_every_party(core):
     begin(core, "u2")
     play(core)
     assert core.store.read_log("g", "⚔1") == []
+
+
+def test_a_target_who_has_yielded(core, caplog):
+    begin(core, "u2", "u3")
+    core.command("g", "u3", "cast", spell="Magic Missile", target="Mira")
+    core.command("g", "u1", "do", action="dodge")
+    core.command("g", "u2", "do", action="dodge")
+    core.command("g", "u2", "duel_yield")
+    text = "\n".join(public(core.tick(["g"])))
+    assert "Mira has left the fight" in text and "went wrong" not in text and "KeyError" not in caplog.text

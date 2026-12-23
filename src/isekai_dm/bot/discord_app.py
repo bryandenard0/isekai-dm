@@ -145,7 +145,11 @@ async def tick_once(client, server_ids: list[str]) -> None:
     """One timer tick: post pause notices, then run each due DM turn in a worker thread (a model call takes seconds
     and must not block Discord's event loop) and post its replies."""
     turns, notices = client.core.due(server_ids)
-    await post_replies(client, notices)
+    for notice in notices:
+        try:
+            await post_replies(client, [notice])
+        except Exception:  # a deleted thread must not drop the turns: their fights would wait for ever
+            log.exception("A notice couldn't be posted in %s", notice.channel)
     for turn in turns:
         try:
             await post_replies(client, await asyncio.to_thread(client.core.run, turn))

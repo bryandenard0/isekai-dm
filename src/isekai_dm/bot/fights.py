@@ -1033,6 +1033,10 @@ def _fighter_turn(fight: Fight, srd: Srd, me: Combatant, gripped: str | None = N
             if s["target"] == gripped and fight.enc.combatants[gripped].down:
                 lines.append(_refusal(fight, me, s, f"{fight.names[s['target']]} is already down."))
                 continue
+        target = fight.enc.combatants.get(s["target"]) if isinstance(s.get("target"), str) else None
+        if target is not None and target.left:
+            lines.append(_refusal(fight, me, s, f"{target.name} has left the fight."))
+            continue
         try:
             lines += _step(fight, srd, me, s, changes)
         except (ActionError, BoardError, SpellError, SrdLookupError) as e:
