@@ -18,6 +18,7 @@ log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
 # One painting at a time, in a thread of its own: friends waiting for portraits never take the threads DM turns need.
 ARTIST = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artist")
+PAINTINGS: set[asyncio.Task] = set()        # scenes a DM turn asked for, held on to until they're posted
 POSTED = "✅ Posted in the thread."
 DO_ACTIONS = ("dodge", "dash", "disengage", "hide", "search", "help", "grapple", "shove", "knock down", "escape", "let go")
 
@@ -129,8 +130,28 @@ async def send_replies(interaction, replies: list[Reply]) -> None:
 
 
 async def post_replies(client, replies: list[Reply]) -> None:
-    """Unprompted posts (batch replies, pauses, the White Void's steps, fight rounds) into their threads, and private
-    boards to hidden fighters."""
+    """Unprompted posts, then any painting they ask for, which nobody waits for. It's made even if sending failed: it's
+    been counted."""
+    try:
+        await _post(client, replies)
+    finally:
+        for r in replies:
+            if r.job:
+                task = asyncio.create_task(_paint_and_post(client, r.job))
+                PAINTINGS.add(task)
+                task.add_done_callback(PAINTINGS.discard)
+
+
+async def _paint_and_post(client, job) -> None:
+    try:
+        await _post(client, await asyncio.get_running_loop().run_in_executor(ARTIST, client.core.paint, job))
+    except Exception:  # nobody waits for this task, so its trouble is only logged
+        log.exception("A scene couldn't be painted or shown")
+
+
+async def _post(client, replies: list[Reply]) -> None:
+    """Batch replies, pauses, the White Void's steps and fight rounds into their threads, and private boards to hidden
+    fighters."""
     for r in replies:
         if r.dm:
             await send_dm(client, r.dm, r)
@@ -550,6 +571,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         found = core.map_choices(str(interaction.guild_id), str(interaction.user.id), current)
         return [app_commands.Choice(name=n, value=n) for n in found]
 
+    @app_commands.command(name="look", description="What's around your party (only you see it)")
+    async def look(interaction: discord.Interaction) -> None:
+        await run(interaction, "look")
+
     @app_commands.command(name="map", description="The places your party knows, and how they lie (only you see it)")
     @app_commands.describe(place="See the inside of a place; leave it out for the wide world", view="In words instead")
     @app_commands.choices(view=[app_commands.Choice(name="text", value="text")])
@@ -667,6 +692,24 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def portrait_delete(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_portrait_delete", name=name)
 
+    sites = app_commands.Group(name="place", description="The places on the players' maps", parent=admin)
+
+    @sites.command(name="edit", description="Rewrite how a place looks")
+    async def place_edit(interaction: discord.Interaction, name: str, look: str) -> None:
+        await run(interaction, "admin_place_edit", name=name, look=look)
+
+    @sites.command(name="repaint", description="Paint a place again (counts toward the month's limit)")
+    async def place_repaint(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_place_repaint", name=name)
+
+    @sites.command(name="undo", description="Take back the last change the story made to a place")
+    async def place_undo(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_place_undo", name=name)
+
+    @sites.command(name="remove", description="Take a place off every map, and delete its pictures")
+    async def place_remove(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_place_remove", name=name)
+
     lore = app_commands.Group(name="lore", description="The world bible: what play has established", parent=admin)
     kinds = [app_commands.Choice(name=k, value=k) for k in KINDS]
 
@@ -692,7 +735,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, duel, here, status, inventory, item_group, map_, shop, buy, sell, hound, credits, journal,
+    for cmd in (character, party, session, duel, here, status, inventory, item_group, look, map_, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
                 senpai, portrait):
         tree.add_command(cmd)

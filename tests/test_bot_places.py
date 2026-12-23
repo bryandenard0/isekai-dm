@@ -313,3 +313,18 @@ def test_party_disbands(store):
     go(store)
     store.delete_party("g", "Lanterns")
     assert store.load_travels("g", "Lanterns")["here"] is None and store.load_place("g", "saltmere")
+
+
+def test_what_stands_inside_a_changed_place(store):
+    go(store)
+    go(store, 2.0, name="Gull Inn", kind="building", look="Low beams.", inside="Saltmere")
+    go(store, 2.5, nearby=[near("Shrine")])
+    store.save_place("g", "shrine", {**store.load_place("g", "shrine"), "inside": "saltmere"})
+    go(store, 3.0)
+    assert go(store, 4.0, name="Gull Inn").outside == []
+    change(store, "g", "Lanterns", burn(), 5.0)
+    assert go(store, 6.0, name="Gull Inn").outside == ["Saltmere: Raiders burned it to the ground."]
+    assert "Raiders burned it to the ground." in around(store, "g", "Lanterns")
+    assert go(store, 7.0, name="Shrine", look="An altar among the ashes.").outside == []      # first seen afterwards
+    change(store, "g", "Lanterns", burn("Gull Inn", "It burned with the town."), 8.0)
+    assert go(store, 9.0, name="Gull Inn").outside == []

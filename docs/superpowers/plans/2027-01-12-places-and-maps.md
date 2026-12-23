@@ -17,6 +17,7 @@
 - **The DM records a place on arrival** with a new tool, `set_scene`: its name, its kind, what it looks like, and which way it lies from a known place. It can also name up to 3 places the party can see or has just heard of.
 - **A place stays as recorded until the story changes it.** A later visit gets the saved look back, and the DM describes that. When an event or a quest changes a place, the DM calls a second tool, `change_place`, with what happened and what it looks like now. That works for any place the party knows, near or far.
 - **A change hides the old picture.** The next scene shows the new look and counts as a new painting. The old look and picture are kept as history, so an admin can undo a change.
+- **What stands inside a changed place** (an inn in a town that burned) keeps its own record, and the DM is reminded to say what became of it when a party goes there.
 - **Everyone hears of it.** A line is posted in the party's thread. The world bible gets one event entry for each changed place, "What became of <place>", so other parties' DMs know; admins' and wrap-ups' own entries are never touched. A party that returns is told what changed since its last visit.
 - **Places belong to the server, knowledge to the party.** Two parties can visit the same town, but `/map` shows only what yours has seen or heard of.
 - **Pictures come in two ways.** The DM can show a place when the party arrives or asks what's around. Any party member can use `/look`.
@@ -76,7 +77,7 @@
 **Interfaces:**
 - Produces the tables `places (server, name_key, data)` and `travels (server, party, data)`, in `TABLES`, with `store.load_place / save_place / delete_place / places` and `store.load_travels / update_travels`. `delete_party` also deletes the party's travels.
 - Produces a place: `{"name", "kind", "look", "inside": key | None, "links": [{"to": key, "direction", "steps"}], "picture": id | None, "painting": id | None, "at", "changes": [{"at", "party", "what", "kind", "look", "picture"}]}`. A change keeps the kind, look and picture from before it. A link is stored once, on the place recorded second.
-- Produces travels: `{"here": key | None, "known": {key: "been" | "heard"}, "seen": {key: how many changes they know of}}`.
+- Produces travels: `{"here": key | None, "known": {key: "been" | "heard"}, "seen": {key: when they last knew how it stood}}`.
 - Produces: `KINDS = ("settlement", "building", "room", "road", "forest", "field", "hills", "mountain", "water", "cave", "ruin", "other")`; `DIRECTIONS`, the eight compass points; `DISTANCES = {"near": 1, "far": 2, "very far": 3}`.
 - Produces: `arrive(store, server, party, call: dict, now) -> Arrived(place: dict, new: bool, news: list[str], error: str)`; `change(store, server, party, call: dict, now) -> Changed(place: dict, line: str, error: str)`; `undo_change(store, server, name, now) -> dict`; `find_place(store, server, text) -> dict | None`; `around(store, server, party) -> str`.
 - Consumes: `bible.name_key`.
@@ -90,7 +91,7 @@
 - A direction from inside one place to somewhere outside it counts from the outer place: leaving the inn for the mill north of town links the town to the mill.
 - A `from` nobody has recorded is refused, and the answer lists up to 8 known names.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `test_arrive`: a new place is saved, the party is there and has been there.
   - `test_again`: a second visit returns the first look and changes nothing but `here`.
   - `test_one_place_two_names`: "Saltmere", "the town of Saltmere" and "SALTMERE" are one; "Saltmere Docks" is another.
@@ -107,9 +108,9 @@
   - `test_undo`: the last change goes, with its look, kind and picture back, and the bible entry goes or returns to the change before.
   - `test_the_bible_is_safe`: an admin's own entry with that name is never overwritten.
   - `test_party_disbands`: its travels go, the places stay.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** `arrive` checks everything first and then writes, all under `store.locked()`. Travels have their own table because `/here` saves the whole party record, and could undo a move made at the same moment.
-- [ ] **Step 4: Run pytest and ruff.** Commit: `feat: places, and where a party is`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** `arrive` checks everything first and then writes, all under `store.locked()`. Travels have their own table because `/here` saves the whole party record, and could undo a move made at the same moment.
+- [x] **Step 4: Run pytest and ruff.** Commit: `feat: places, and where a party is`.
 
 ### Task 2: From directions to positions
 
@@ -127,7 +128,7 @@
 4. Places with no path to the start are laid out the same way, and put to the right of the rest with one empty column between.
 5. Past `most`, the places fewest links away are kept, and `hidden` counts the others.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `test_directions`: all eight, at each distance, and backwards.
   - `test_contradiction`: a loop that can't be drawn still gives every place one cell of its own.
   - `test_taken`: two places north of one get different cells, and the same ones every time.
@@ -136,9 +137,9 @@
   - `test_only_what_they_know`: a path through an unknown place doesn't show that place or give away that it exists.
   - `test_forty_places`: 25 are shown, the party's own among them, and `hidden == 15`.
   - `test_nothing_yet`: an empty layout.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Positions are worked out each time and never saved, so a link added later joins two groups by itself.
-- [ ] **Step 4: Run pytest and ruff.** Commit: `feat: from directions to a map`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Positions are worked out each time and never saved, so a link added later joins two groups by itself.
+- [x] **Step 4: Run pytest and ruff.** Commit: `feat: from directions to a map`.
 
 ### Task 3: `/map`
 
@@ -151,16 +152,16 @@
 
 **What it looks like:** parchment, with north up and a small compass. Each kind has a simple icon drawn by code on a 16 × 16 pixel grid. The party's place has a gold ring. A place only heard of is faded, with a dashed path. Names go under the icons, through `fit`.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `test_every_kind_has_an_icon`; `test_the_same_bytes_twice`.
   - `test_names_fit`: 25 places with 40-letter names: none overlaps another or leaves the picture, which stays under 2,000 pixels a side and 8 MB.
   - `test_here_and_heard`: the ring, and the faded icon.
   - `test_map_text`: one line for each place, such as "Saltmere (you are here): the old mill lies north, near." It fits Discord's limit with 25 places.
   - `test_the_command`: private; works between sessions and in a fight; an unknown `place` names the ones there are; before any place is recorded it says "No places on your map yet. They appear as you travel."
   - `test_without_pillow`: the text map.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Make one world map and one town, look at both, and fix what's hard to read before committing.
-- [ ] **Step 4: Run pytest and ruff.** Commit: `feat: /map`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Make one world map and one town, look at both, and fix what's hard to read before committing.
+- [x] **Step 4: Run pytest and ruff.** Commit: `feat: /map`.
 
 ### Task 4: Painting a place
 
@@ -173,7 +174,7 @@
 - Produces: `SCENES = 3`; `SceneJob(id, server, party, place: str, prompt, thread)`; `scenes_left(session) -> int`; `ask_scene(store, server, party, key, settings, now) -> SceneJob | None`; `paint_scene(store, gallery, painter, settings, job, now) -> bytes`; `forget_unfinished_scenes(store, server, running: set[str])`.
 - The session record gains `scenes` (how many were painted) and `shown` (the places whose picture the DM has posted).
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `test_the_prompt`: `STYLE`, the kind, the look between marks as a description and not instructions, no people and no text. The place's and characters' names aren't sent.
   - `test_once`: a painted place gives no job.
   - `test_three_a_session`: the fourth is refused; a new session has 3 again.
@@ -185,9 +186,9 @@
   - `test_after_a_restart`: an unfinished painting is cleared and its count given back.
   - `test_the_limit_is_shared`: scenes and portraits together stop at the monthly limit.
   - Plan 16's portrait tests pass unchanged after `buy` is taken out.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** `ask_scene` checks and counts in one step under the store's lock; the model is never called under it.
-- [ ] **Step 4: Run pytest and ruff.** Commit: `feat: a painted scene for a place`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** `ask_scene` checks and counts in one step under the store's lock; the model is never called under it.
+- [x] **Step 4: Run pytest and ruff.** Commit: `feat: a painted scene for a place`.
 
 ### Task 5: The DM's tool, and `/look`
 
@@ -208,7 +209,7 @@
 >
 > When the story changes a place for good (it burns, falls, is rebuilt or grows), call change_place with what happened and its new look. Only for lasting change, and only what the players' story has earned.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `test_the_tool`: a scripted DM call records the place, and the next turn's prompt says where they are. The cached blocks are the same bytes before and after.
   - `test_refused`: a bad call gets an answer the DM can fix, and the turn goes on.
   - `test_a_change`: the thread gets "🗺️ Saltmere has changed: …", and the next prompt has the new look.
@@ -219,9 +220,9 @@
   - `test_a_failed_scene_is_quiet`: asked for by the DM, nothing is posted; asked for by `/look`, the player is told privately.
   - `test_look`: with a picture, without one, without a key, with no scenes left ("The artist has painted 3 places this session. Ask again next time."), between sessions, with no place yet, and without a party.
   - `test_the_word_cap`: the DM rules stay under 1,200 words, up from 1,075. `test_the_command_tree` gains `look` and `map`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Today only button presses run a `Reply.job`. The timer's replies need the same: start it as a task the client holds on to, so the tick returns at once.
-- [ ] **Step 4: Run pytest and ruff.** Commit: `feat: the dm knows where the party is, and /look`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Today only button presses run a `Reply.job`. The timer's replies need the same: start it as a task the client holds on to, so the tick returns at once.
+- [x] **Step 4: Run pytest and ruff.** Commit: `feat: the dm knows where the party is, and /look`.
 
 ### Task 6: Admin tools, dry run and README
 
@@ -231,16 +232,16 @@
 - Produces: `/admin place edit <name> <look>`, `/admin place repaint <name>`, `/admin place undo <name>` (the last change), `/admin place remove <name>`.
 - Produces: `isekai-dm bot --dry-run places`, with `--boards DIR` to save the pictures.
 
-- [ ] **Step 1: Write failing tests.**
+- [x] **Step 1: Write failing tests.**
   - `test_edit`: the DM reads the new look at once; the picture stays until it's repainted.
   - `test_repaint`: counts toward the month, not a session. The old picture stays until the new one is saved, then is deleted.
   - `test_remove`: the place, its links and its pictures go, those in its history too. What was inside it moves out to the wider map. A party that was there has no place until the DM records one.
   - `test_admins_only`, `test_close_names` (a mistyped name suggests the right one).
   - `test_places_dry_run`: reproducible, free, and shows in order: an arrival recorded, the first scene, a place heard of, `/look` nearby, a return with no new painting, a fourth scene refused, a second party reusing the first picture, both maps, a town that burns down with its new picture, and the other party hearing of it.
-- [ ] **Step 2: Implement.**
-- [ ] **Step 3: README and roadmap.** The README's Pictures section gains places and maps, and says that the DM's description of a place goes to OpenAI. The roadmap marks 16b built and 17 next.
-- [ ] **Step 4: Run** `python -m pytest -q` and ruff. Read the dry run's output. Commit: `feat: admin places, the dry run and readme`.
-- [ ] **Step 5: One fresh review of the whole branch,** then fix what it finds, each fix with a test seen failing first.
+- [x] **Step 2: Implement.**
+- [x] **Step 3: README and roadmap.** The README's Pictures section gains places and maps, and says that the DM's description of a place goes to OpenAI. The roadmap marks 16b built and 17 next.
+- [x] **Step 4: Run** `python -m pytest -q` and ruff. Read the dry run's output. Commit: `feat: admin places, the dry run and readme`.
+- [x] **Step 5: One fresh review of the whole branch,** then fix what it finds, each fix with a test seen failing first.
 - [ ] **Step 6: Push and open one PR, with the owner's go-ahead.**
 
 ## What it costs

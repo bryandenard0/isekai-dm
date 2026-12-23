@@ -21,6 +21,7 @@ from isekai_dm.ai.fight_ai import (
     round_request,
 )
 from isekai_dm.ai.gift_tool import GIFT_TOOL
+from isekai_dm.ai.place_tool import CHANGE_TOOL, CHANGED, NO_PLACE, PLACE_TOOL, arrived_text, did_it_reach
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
@@ -32,6 +33,7 @@ from isekai_dm.bot.gifts import gift_note, story_gift, story_use, told
 from isekai_dm.bot.hound import hound_note
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
+from isekai_dm.bot.places import around, arrive, change, other_names, overtaken_here, place_key
 from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
 from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.senpai import Senpai, assigned, prompt_text, teaching
@@ -78,6 +80,7 @@ class DM:
     rng: object
     senpai: tuple[Senpai, ...] = ()
     private: list[tuple[str, str]] = field(default_factory=list)   # (player, text) for single players
+    scenes: dict[tuple[str, str], str] = field(default_factory=dict)   # (server, party) -> a place to show them
 
     # --- public -------------------------------------------------------------------------------
     def turn(self, server: str, party_name: str, batch: list[str], *, since: float | None = None) -> list[str]:
@@ -122,7 +125,7 @@ class DM:
         fighting = self.store.load_fight(server, party_name) is not None
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
         if not fighting:
-            tools.append(SHOP_TOOL)
+            tools += [SHOP_TOOL, PLACE_TOOL, CHANGE_TOOL]
         if not fighting and any(story_gift(ch) for p, ch in chars.items() if ch and p in present):
             tools.append(GIFT_TOOL)
         if any(rest_refusal(self.store, server, party_name, k) is None for k in ("short", "long")):
@@ -139,7 +142,8 @@ class DM:
                                 opening=opening,
                                 bible=bible_text(self.store.entries(server), self.settings.bible_max_chars),
                                 spotlight=spotlight_nudge(here_now), lesson=teaching(senpai, lesson_nudge(here_now)),
-                                senpai=prompt_text(senpai) if senpai else None)
+                                senpai=prompt_text(senpai) if senpai else None,
+                                where=self._where(server, party_name, fighting))
 
         posts: list[str] = []
         if opening and summaries:
@@ -202,6 +206,10 @@ class DM:
                         posts += self._post(server, party_name, ["shop"], [shop.line])
                     answers.append(_tool_answer(call["id"], shop.answer, shop.is_error))
                     continue
+                if call.get("name") in (PLACE_TOOL["name"], CHANGE_TOOL["name"]):
+                    text, is_error = self._place(server, party_name, call["name"], call.get("input", {}), posts)
+                    answers.append(_tool_answer(call["id"], text, is_error))
+                    continue
                 if call.get("name") == FIGHT_TOOL["name"]:
                     text, is_error = self._start_fight(server, party_name, call.get("input", {}), session, now)
                     if not is_error:
@@ -222,6 +230,35 @@ class DM:
                 answers.append(_tool_answer(call["id"], outcome.result, outcome.is_error))
             request.messages = [*request.messages, {"role": "assistant", "content": result.content},
                                 {"role": "user", "content": answers}]
+
+    def _where(self, server: str, party_name: str, fighting: bool) -> str:
+        where = around(self.store, server, party_name)
+        if not where:
+            return "" if fighting else NO_PLACE
+        if not fighting and (name := overtaken_here(self.store, server, party_name)):
+            where += f"\n{did_it_reach(name)}"
+        others = other_names(self.store, server, party_name)
+        return f"{where}\nOther places they know: {', '.join(others)}." if others else where
+
+    def _place(self, server: str, party_name: str, tool: str, call: dict, posts: list[str]) -> tuple[str, bool]:
+        """One set_scene or change_place call. What it asks to show waits in `self.scenes`."""
+        now = self.clock()
+        if tool == PLACE_TOOL["name"]:
+            done = arrive(self.store, server, party_name, call, now)
+            answer = "" if done.error else arrived_text(done.place, done.new, done.news, done.outside)
+        else:
+            done, answer = change(self.store, server, party_name, call, now), CHANGED
+            if done.line:
+                posts += self._post(server, party_name, ["place"], [done.line])
+        if done.error:
+            return done.error, True
+        if call.get("show") is True:
+            self.scenes[server, party_name] = place_key(done.place["name"])
+        return answer, False
+
+    def take_scene(self, server: str, party_name: str) -> str | None:
+        """The key of the place the last turn wants shown, once."""
+        return self.scenes.pop((server, party_name), None)
 
     def _milestone(self, server: str, party_name: str, posts: list[str]) -> tuple[str, bool]:
         """Level the party up; the thread lines go into `posts`, the Status Updates wait in `self.private`."""

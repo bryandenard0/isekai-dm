@@ -71,7 +71,7 @@ def ask_scene(store, server: str, party: str, key: str, settings: Settings, now:
         return _start(store, server, place, key, party, session, thread, asker)
 
 
-def ask_repaint(store, server: str, key: str, settings: Settings, now: float) -> SceneJob:
+def ask_repaint(store, server: str, key: str, settings: Settings, now: float, asker: str = "") -> SceneJob:
     """An admin wants another picture of a place. The old one stays until the new one is here."""
     with store.locked():
         place = store.load_place(server, key)
@@ -81,7 +81,7 @@ def ask_repaint(store, server: str, key: str, settings: Settings, now: float) ->
             raise BotError(BEING_PAINTED)
         if not can_paint(store, server, settings, now):
             raise BotError(OUT_OF_PAINT)
-        return _start(store, server, place, key, "", None, "", "")
+        return _start(store, server, place, key, "", None, "", asker)
 
 
 def _give_back(store, server: str, mark: dict) -> None:

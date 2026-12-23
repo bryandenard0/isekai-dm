@@ -424,7 +424,7 @@ def test_the_dm_starts_a_fight(srd, world):
     fight = world.load_fight("g", "Lanterns")
     assert set(fight["fighters"]) == {"u1", "u2"}         # the session's players, not Goro
     tools = [t["name"] for t in client.requests[0].tools]
-    assert tools == ["request_check", "start_fight", "open_shop", "rest", "milestone"]
+    assert tools == ["request_check", "start_fight", "open_shop", "set_scene", "change_place", "rest", "milestone"]
     answer = client.requests[1].messages[-1]["content"][0]
     assert answer["is_error"] is False and "The fight has started" in answer["content"]
 

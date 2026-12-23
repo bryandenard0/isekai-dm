@@ -46,4 +46,4 @@ def test_dm_rules_say_rules_are_code():
     assert "Never state the result of a roll" in rules
     assert "romance can be implied, never explicit" in rules.lower()
     assert "under 180 words" in rules
-    assert len(rules.split()) < 1075         # raised for death (Plan 10), rests (11), story Gifts (11d), shops (13), friends (14), Senpai (15)
+    assert len(rules.split()) < 1200         # raised for places (Plan 16b), death (Plan 10), rests (11), story Gifts (11d), shops (13), friends (14), Senpai (15)

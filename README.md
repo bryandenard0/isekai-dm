@@ -209,6 +209,19 @@ The 106 pictures every game shares are painted once, by the owner: `isekai-dm ar
 
 `isekai-dm bot --dry-run art` shows a portrait's whole life offline, and `--boards DIR` saves its pictures.
 
+### Places and maps
+
+The DM records each place as the party arrives: what it looks like, which way it lies from the last one, and what can be seen from there. The game remembers it from then on.
+
+- **`/look`** tells you, privately, where you are and what lies nearby, with a picture of the place. If it has none yet, one is painted and posted for the whole party. The DM can also show a place when you arrive or ask what's around you.
+- **`/map`** draws the places your party has been to, and in faded ink the ones it has only heard of. `place:` shows the inside of a town or a dungeon, and `view:text` is the map in words. It's drawn by code and costs nothing.
+- **Places change.** When a town burns down or a village grows into a city, the DM records what happened. The map, the description and the next painting follow, and a party that returns later is told what happened while it was away.
+- **Places are shared, maps aren't.** Two parties can visit the same town and see the same picture, but your map shows only what your party knows.
+- **Scenes** are painted once for each look a place has, then reused free, with at most 3 new ones a session. Each costs about 1.3 cents, counted as 2 toward the same `MONTHLY_IMAGE_CAP_USD` as portraits. The DM's description of the place goes to OpenAI; your character isn't in it. Scenes are kept until an admin removes them.
+- **Admins** have `/admin place edit|repaint|undo|remove`. `undo` takes back the last change the story made.
+
+`isekai-dm bot --dry-run places` shows it all offline, and `--boards DIR` saves the pictures and maps.
+
 ### Rests
 
 - **Between sessions:** everyone takes a Long Rest when a session starts, unless a fight is still on: hit points, spell slots and abilities come back.

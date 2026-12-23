@@ -4,6 +4,7 @@ where each party is. Places belong to the server; what's known of them belongs t
 A place keeps its look until the story changes it. Nothing here draws or paints."""
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, field
 
@@ -34,6 +35,7 @@ class Arrived:
     place: dict | None = None
     new: bool = False                                  # nothing was written about it before
     news: list[str] = field(default_factory=list)      # what happened here since the party last knew it
+    outside: list[str] = field(default_factory=list)   # what happened to the places it's inside, after it was described
     error: str = ""                                    # for the DM, who can call again
 
 
@@ -91,7 +93,7 @@ def _way(call: dict) -> tuple[str, int]:
 # --- how places lie --------------------------------------------------------------------------------------
 def _new(name: str, kind: str, look: str, inside: str | None, now: float) -> dict:
     return {"name": name, "kind": kind, "look": look, "inside": inside, "links": [], "picture": None, "painting": None,
-            "at": now, "changes": []}
+            "at": now, "as_of": now, "changes": []}
 
 
 def holders(places: dict[str, dict], key: str) -> list[str]:
@@ -101,6 +103,13 @@ def holders(places: dict[str, dict], key: str) -> list[str]:
         out.append(key)
         key = places[key]["inside"]
     return out
+
+
+def overtaken(places: dict[str, dict], key: str) -> list[str]:
+    """What the story has done to the places this one is inside since its own look was written: an inn in a town that
+    burned. Only the DM can say what that did to the inn."""
+    return [f"{places[h]['name']}: {places[h]['changes'][-1]['what']}" for h in holders(places, key)[1:]
+            if places[h]["changes"] and places[h]["changes"][-1]["at"] > places[key]["as_of"]]
 
 
 def neighbors(places: dict[str, dict], key: str) -> list[tuple[str, str, int]]:
@@ -165,7 +174,7 @@ def _arrive(store, server: str, party: str, call: dict, now: float) -> Arrived:
             touched.add(within)
         if within and key in holders(places, within):      # not inside itself
             within = None
-        places[key].update(kind=kind, look=look, inside=within or places[key]["inside"])
+        places[key].update(kind=kind, look=look, inside=within or places[key]["inside"], as_of=now)
         touched.add(key)
     if way and start in places:
         _join(places, key, start, *way, touched)
@@ -193,7 +202,7 @@ def _arrive(store, server: str, party: str, call: dict, now: float) -> Arrived:
             t["known"].setdefault(place_key(other), "heard")
             t["seen"].setdefault(place_key(other), now)
     store.update_travels(server, party, move)
-    return Arrived(places[key], new, news)
+    return Arrived(places[key], new, news, overtaken(places, key))
 
 
 # --- when the story changes a place -----------------------------------------------------------------------
@@ -229,7 +238,8 @@ def change(store, server: str, party: str, call: dict, now: float) -> Changed:
                     f"They know: {', '.join(known)}." if known else "Record it with set_scene first."))
             before = {"at": now, "party": party, "what": what, "kind": place["kind"], "look": place["look"],
                       "picture": place["picture"]}
-            place.update(kind=kind, look=look, picture=None, painting=None, changes=[*place["changes"], before])
+            place.update(kind=kind, look=look, as_of=now, picture=None, painting=None,
+                         changes=[*place["changes"], before])
             store.save_place(server, key, place)
             store.update_travels(server, party, lambda t: t["seen"].update({key: now}))
             _tell_the_bible(store, server, key, place, now)
@@ -241,17 +251,61 @@ def change(store, server: str, party: str, call: dict, now: float) -> Changed:
 def undo_change(store, server: str, name: str, now: float) -> tuple[dict, str | None]:
     """The place as it was before its last change, and the picture that no longer belongs to it."""
     with store.locked():
-        place = find_place(store, server, name)
-        if place is None:
-            raise PlaceError(f"There's no place called {name.strip()}.")
+        place = place_named(store, server, name)
         if not place["changes"]:
             raise PlaceError(f"{place['name']} hasn't changed since it was recorded.")
         *earlier, last = place["changes"]
         dropped = place["picture"]
-        place.update(kind=last["kind"], look=last["look"], picture=last["picture"], painting=None, changes=earlier)
+        place.update(kind=last["kind"], look=last["look"], as_of=now, picture=last["picture"], painting=None,
+                     changes=earlier)
         store.save_place(server, place_key(place["name"]), place)
         _tell_the_bible(store, server, place_key(place["name"]), place, now)
         return place, dropped
+
+
+# --- for admins -------------------------------------------------------------------------------------------
+def place_named(store, server: str, name: str) -> dict:
+    place = find_place(store, server, name)
+    if place is not None:
+        return place
+    names = {k: p["name"] for k, p in store.places(server).items()}
+    close = difflib.get_close_matches(place_key(name), names, n=1, cutoff=0.6)
+    hint = f" Did you mean {names[close[0]]}?" if close else ""
+    raise PlaceError(f"There's no place called {name.strip()}.{hint}")
+
+
+def edit_look(store, server: str, name: str, look: str, now: float) -> dict:
+    look = " ".join(look.split())
+    if not look or len(look.split()) > LOOK_WORDS:
+        raise PlaceError(f"Say how it looks in at most {LOOK_WORDS} words.")
+    with store.locked():
+        place = place_named(store, server, name)
+        place.update(look=look, as_of=now)
+        store.save_place(server, place_key(place["name"]), place)
+        return place
+
+
+def remove_place(store, server: str, name: str, now: float) -> tuple[dict, list[str]]:
+    """Take a place off every map. What was inside it moves out to where it stood. Returns it, and every picture it had."""
+    with store.locked():
+        place = place_named(store, server, name)
+        key = place_key(place["name"])
+        store.delete_place(server, key)
+        for other, p in store.places(server).items():
+            links = [k for k in p["links"] if k["to"] != key]
+            if p["inside"] == key or links != p["links"]:
+                store.save_place(server, other, {**p, "links": links,
+                                                 "inside": place["inside"] if p["inside"] == key else p["inside"]})
+
+        def forget(t: dict) -> None:
+            t["here"] = None if t["here"] == key else t["here"]
+            t["known"].pop(key, None)
+            t["seen"].pop(key, None)
+        for party in store.parties(server):
+            if key in store.load_travels(server, party["name"])["known"]:
+                store.update_travels(server, party["name"], forget)
+        _tell_the_bible(store, server, key, {**place, "changes": []}, now)
+        return place, [p for p in (place["picture"], *(c["picture"] for c in place["changes"])) if p]
 
 
 # --- what's around -----------------------------------------------------------------------------------------
@@ -272,9 +326,25 @@ def around(store, server: str, party: str) -> str:
     lines = [f"{place['name']} ({place['kind']}){inside}: {place['look']}"]
     if place["changes"]:
         lines.append(f"What happened here: {place['changes'][-1]['what']}")
+    lines += [f"What happened to {text}" for text in overtaken(places, here)]
     lines += [f"{places[k]['name']} lies {direction}, {_far(steps)}."
               for k, direction, steps in neighbors(places, here) if k in known]
     within = [p["name"] for k, p in places.items() if p["inside"] == here and k in known]
     if within:
         lines.append(f"Inside it: {', '.join(within)}.")
     return "\n".join(lines)
+
+
+def other_names(store, server: str, party: str, most: int = 20) -> list[str]:
+    """Known places that `around` doesn't mention, the last recorded first: so the DM keeps calling them the same."""
+    travels, places = store.load_travels(server, party), store.places(server)
+    here = travels["here"]
+    named = {here, *holders(places, here)[:2], *(n[0] for n in neighbors(places, here)),
+             *(k for k, p in places.items() if p["inside"] == here)} if here in places else set()
+    return [p["name"] for k, p in reversed(places.items()) if k in travels["known"] and k not in named][:most]
+
+
+def overtaken_here(store, server: str, party: str) -> str | None:
+    """The name of the party's place, if what it stands in has changed since it was described."""
+    here, places = store.load_travels(server, party)["here"], store.places(server)
+    return places[here]["name"] if here in places and overtaken(places, here) else None
