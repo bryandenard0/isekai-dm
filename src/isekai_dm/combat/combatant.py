@@ -164,20 +164,25 @@ class SaveResult:
     reasons: tuple[str, ...]
     rescue: int = 0  # Bardic Inspiration added after a failure
     blessed: int = 0  # Bless added to the roll
+    resolve: bool = False  # it failed, and a boss's Resolve made it a success
 
     @property
     def shown(self) -> str:
         """The total, with Bless named: "14 (Bless +3)"."""
-        return f"{self.total} (Bless +{self.blessed})" if self.blessed else str(self.total)
+        return (f"{self.total} (Bless +{self.blessed})" if self.blessed else str(self.total)) + (
+            " (Resolve)" if self.resolve else "")
 
 
 def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bool = False,
                    rescue_die: str | None = None, advantage_from: tuple[str, ...] = (),
                    disadvantage_from: tuple[str, ...] = (), bonus: int = 0,
-                   bonus_from: tuple[str, ...] = (), damage_type: str | None = None) -> SaveResult:
+                   bonus_from: tuple[str, ...] = (), damage_type: str | None = None,
+                   harm: bool = False) -> SaveResult:
     """A saving throw by any combatant: its save bonus, condition effects and the Exhaustion penalty.
-    `bonus`: a flat addition such as cover against an area (`bonus_from` names it for the reasons)."""
+    `bonus`: a flat addition such as cover against an area (`bonus_from` names it for the reasons). `harm`: only damage
+    is at stake, or a spell's Concentration, so a boss doesn't spend its Resolve (nor when there's a `damage_type`)."""
     from isekai_dm.combat.blessings import bless_roll
+    from isekai_dm.combat.boss import resolves
     from isekai_dm.combat.conditions import d20_penalty, save_context  # both import this module
 
     ability = normalize_ability(ability)
@@ -185,7 +190,10 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
         disadvantage_from = (*disadvantage_from, f"{c.name}'s Gift drawback ({damage_type})")
     ctx = save_context(c, ability, dodging=dodging, advantage_from=advantage_from,
                        disadvantage_from=disadvantage_from)
+    spares = harm or damage_type is not None
     if ctx.auto_fail:
+        if not spares and resolves(c):
+            return SaveResult(c.id, ability, dc, None, 0, True, False, ctx.reasons, resolve=True)
         return SaveResult(c.id, ability, dc, None, 0, False, True, ctx.reasons)
     d20 = roll(DiceExpr(1, 20), rng, ctx.mode)
     total = d20.total + c.save_bonuses[ability] + d20_penalty(c) + bonus
@@ -204,4 +212,5 @@ def combatant_save(c: Combatant, ability: str, dc: int, rng: Rng, *, dodging: bo
     c.last_d20, c.made_save = d20.natural, True
     if total < dc and c.fight is not None:
         total += c.fight._lend(c, ability, dc, total)
-    return SaveResult(c.id, ability, dc, d20, total, total >= dc, False, reasons, rescue, blessed)
+    resolve = total < dc and not spares and resolves(c)
+    return SaveResult(c.id, ability, dc, d20, total, total >= dc or resolve, False, reasons, rescue, blessed, resolve)

@@ -27,11 +27,11 @@ About two hours is a good evening. A very long one can use up its share of the A
 You keep up. If the party gains a level, so do you. A summary is posted in your party's thread, and `/journal` tells each character's story so far.
 
 **What's the difference between a quest and a campaign?**
-The campaign is your party's long story, and the only way to gain levels. A quest is a short adventure for graduates, about your own character: it pays gold and items, and often leaves you a lead or a rival.
+The campaign is your party's long story, and the only way to gain levels. A quest is a short adventure for graduates, about your own character: it pays gold and items, and often leaves you a lead or a rival. A raid is a bigger one, where five to eight graduates face a boss.
 
 ## Danger
 **Can my character die?**
-Not before you graduate at the tournament. After that, yes: in the campaign, on adventures with others and on Deadly solo quests. Other solo quests can't kill you.
+Not before you graduate at the tournament. After that, yes: in the campaign, on adventures with others and on Deadly solo quests. In a raid, only if everyone falls. Other solo quests can't kill you.
 
 **What happens then?**
 Death is final, unless a friend has the magic to bring you back before the fight ends. Your Gift returns to the world, your journal stays, and you can make a new character at once with `/reincarnate`.

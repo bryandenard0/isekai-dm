@@ -246,7 +246,7 @@ def deflect_hook(enc: Encounter, srd: Srd, monk: Combatant, *, redirect_to: str 
             return cut, notes + [refusal]
         monk.character = spend(srd, ch, "focus")
         dc = focus_dc(srd, ch)
-        save = combatant_save(foe, "dex", dc, enc.rng)
+        save = combatant_save(foe, "dex", dc, enc.rng, harm=True)
         shown = "automatically fails" if save.auto_fail else f"saves {save.shown} vs DC {dc}"
         kind = next(k for _, k in parts if k in BPS)
         if save.success:

@@ -232,6 +232,46 @@ def _fight(enc, srd: Srd, me) -> list[str]:
     return lines
 
 
+def strike(enc, srd: Srd, me) -> list[str]:
+    """One attack on the nearest foe it can see and get at with the movement it has, or [] without moving if there is
+    none. For a boss, between turns."""
+    board, (melee, ranged), reach = enc.board, _actions(srd, me), reach_of(srd, me)
+    only = enc.drawn_to(me.id)
+    foes = [c for c in enc.combatants.values() if c.side != me.side and c.in_fight and c.id in board.positions
+            and only in (None, c.id) and can_see(enc, srd, me.id, c.id)]
+    held = bool(enc.grapplers_of(me.id))
+    foes.sort(key=lambda c: (not c.conscious, held and c.grappling != me.id, board.distance_between(me.id, c.id), c.hp,
+                             c.name))
+    for target in foes:
+        dist, lines = board.distance_between(me.id, target.id), []
+        if melee and dist <= reach:
+            name = melee[0]
+        elif ranged and dist <= ranged[0][2]:
+            name = ranged[0][0]
+        elif melee and not held and (spot := _step_to(enc, me, board.positions[target.id], reach)) is not None:
+            lines, name = _walk(enc, srd, str(spot)), melee[0]
+            if not me.conscious or not target.in_fight or not _in_reach(enc, me, target, reach):
+                return lines
+        else:
+            continue
+        try:
+            return lines + attack_text(enc, attack_with_reactions(enc, srd, target.id, name))
+        except ActionError:                        # behind total cover, say
+            if lines:
+                return lines
+    return []
+
+
+def _step_to(enc, me, center: Square, reach: int) -> Square | None:
+    """The cheapest open square within `reach` of `center` that this turn's movement gets to."""
+    board = enc.board
+    open_to = [sq for sq in _squares_near(board, center, reach)
+               if board.terrain_at(sq) != "wall" and board.occupant(sq) is None]
+    best = cheapest_path(board, board.positions[me.id], open_to, blocked=enc._enemy_squares(me),
+                         extra=enc._drag_cost(me))
+    return best[1][-1] if best and best[1] and best[0] <= enc.turns[me.id].movement else None
+
+
 def _flee(enc, srd: Srd, me, source: str) -> list[str]:
     """Fear: Dash, and get as far from the caster as this turn's movement allows."""
     board = enc.board

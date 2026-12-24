@@ -55,7 +55,7 @@ class ClericFeatures:
         if mode == "heal":
             return f"{head} regains {heal(target, amount)} HP."
         dc = spell_save_dc(srd, cleric.character)
-        save = combatant_save(target, "con", dc, self.rng, dodging=self.turns[target.id].dodging)
+        save = combatant_save(target, "con", dc, self.rng, dodging=self.turns[target.id].dodging, harm=True)
         if save.success:
             amount //= 2
         report = apply_hit(target, [(amount, mode)], nonlethal=self.nonlethal)

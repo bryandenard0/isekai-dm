@@ -16,14 +16,26 @@ def party_of(store, server: str, player: str) -> dict | None:
     return next((p for p in store.parties(server) if player in p["members"] and "quest" not in p), None)
 
 
-def quest_group(store, server: str, player: str) -> dict | None:
-    """The group of the quest they wait for or are on, until the quest has ended."""
+def _quest_groups(store, server: str, player: str) -> list[tuple[dict, bool]]:
+    """(group, whether it's a raid that hasn't started) for each quest of theirs that hasn't ended."""
+    out = []
     for p in store.parties(server):
         if "quest" in p and player in p["members"]:
             quest = store.load_quest(server, p["quest"])
             if quest is not None and quest["status"] != "ended":
-                return p
-    return None
+                out.append((p, quest["kind"] == "raid" and quest["status"] == "open"))
+    return out
+
+
+def quest_group(store, server: str, player: str) -> dict | None:
+    """The group of the quest they wait for or are on, until the quest has ended. A raid counts once it starts: a seat
+    in one keeps nobody from other quests."""
+    return next((g for g, seat in _quest_groups(store, server, player) if not seat), None)
+
+
+def raid_seat(store, server: str, player: str) -> dict | None:
+    """The group of the raid they wait for."""
+    return next((g for g, seat in _quest_groups(store, server, player) if seat), None)
 
 
 def on_quest(store, server: str, player: str) -> dict | None:

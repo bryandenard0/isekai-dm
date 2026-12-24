@@ -137,7 +137,7 @@ class DruidFeatures:
         damage = roll(DiceExpr(2, 6), self.rng).total
         notes: list[str] = []
         for t in targets:
-            save = combatant_save(t, "con", dc, self.rng, dodging=self.turns[t.id].dodging)
+            save = combatant_save(t, "con", dc, self.rng, dodging=self.turns[t.id].dodging, harm=True)
             report = apply_hit(t, [(damage // 2 if save.success else damage, "necrotic")], nonlethal=self.nonlethal)
             verb, shown = ("saves" if save.success else "fails"), ("automatic failure" if save.auto_fail
                                                                     else save.shown)

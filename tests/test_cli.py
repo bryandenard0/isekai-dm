@@ -572,6 +572,26 @@ def test_quests_dry_run(capsys):
     assert "Wen's daughter signals" not in out and "own lost dog" not in out        # the secrets stay secret
 
 
+def test_raids_dry_run(capsys):
+    assert main(["bot", "--dry-run", "raids"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "raids"])
+    assert capsys.readouterr().out == out
+    steps = ["=== A raid goes up ===", "0 of 8 here", "whole raid falls, Kaito can die", "[I'm sure]", "6 of 8",
+             "[Call everyone]", "=== The call ===", "@Mira @Sora @Rin @Goro @Mei", "(5 of 6)", "without Mei",
+             "=== Guards ===", "⏰ @Goro", "the party wins", "=== The boss ===", "Short Rest", "acts out of turn", "Kaito falls", "Kaito regains",
+             "the party wins", "=== What it wins ===", "Reward for The Quarry King", "✅ Done",
+             "=== What the world remembers ===", "brought down Old Grist at Saltmere", "=== A raid that is lost ===",
+             "whole raid has fallen", "death saving throw", "the party falls", "It ended badly",
+             "threw back a raid on Saltmere", "never give a level"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + 1
+    assert "let him in" not in out and "Tess's mother" not in out                  # the secrets stay secret
+
+
 def test_welcome_dry_run(capsys):
     pytest.importorskip("discord")
     assert main(["bot", "--dry-run", "welcome"]) == 0

@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, quests, scenes, shops, tickets
+from isekai_dm.bot import BotError, duels, inventory, portraits, quests, raids, scenes, shops, tickets
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -56,6 +56,7 @@ from isekai_dm.bot.fights import (
     TABLE_TALK,
     UNREADABLE,
     FightError,
+    abandoned,
     add_step,
     attack_names,
     board_image,
@@ -64,6 +65,7 @@ from isekai_dm.bot.fights import (
     castable,
     check_steps,
     disengage_first,
+    drop_leavers,
     echo,
     end_fight,
     everyone_planned,
@@ -87,6 +89,7 @@ from isekai_dm.bot.fights import (
     set_plan,
     start_fight,
     step_out,
+    to_remind,
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
@@ -114,6 +117,7 @@ from isekai_dm.bot.parties import (
     party_of,
     playing_with,
     quest_group,
+    raid_seat,
     roster_lines,
     set_thread,
 )
@@ -245,6 +249,7 @@ class Reply:
     archive: bool = False        # with channel: archive the thread after posting
     quest: str | None = None     # with thread: it's this quest's, so call BotCore.quest_thread_created instead
     board: str | None = None     # with server: this quest's post in the guild's channel, new or edited
+    call: str | None = None      # with server: the call for this raid, a post of its own there, new or edited
     form: str | None = None      # ask for a ticket of this kind with a form, then call BotCore.ticket_sent
     ticket: str | None = None    # with private_thread: it's this ticket's, so put the player's words in it and call
                                  # BotCore.ticket_thread_created instead; with admin: call BotCore.ticket_noticed
@@ -812,7 +817,7 @@ class BotCore:
 
     def _waited_for(self, server: str, players: list[str]) -> list[dict]:
         """The open quests these players wait for: their posts change when the players are gone."""
-        ids = {g["quest"] for p in players if (g := quest_group(self.store, server, p))}
+        ids = {g["quest"] for p in players for find in (quest_group, raid_seat) if (g := find(self.store, server, p))}
         return [q for i in sorted(ids) if (q := self.store.load_quest(server, i))["status"] == "open"]
 
     def _void_message(self, server: str, player: str, c: dict, text: str) -> list[Reply]:
@@ -913,7 +918,7 @@ class BotCore:
             self._openings.append(Turn(server, party["name"], party["thread"], opening=True))
         fight = load_fight(self.store, server, party["name"], self.clock())
         if fight is not None:                         # the fight resumes, with a fresh deadline
-            fight.announced = False
+            fight.announced = fight.reminded = False
             fight.deadline = self.clock() + ROUND_SECONDS
             save_fight(self.store, server, fight)
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
@@ -1289,11 +1294,15 @@ class BotCore:
                 if key in self._rounds or (not doc.get("duel") and active_session(self.store, server, doc["party"]) is None):
                     continue
                 fight = load_fight(self.store, server, doc["party"], now)
+                if fight is not None:
+                    drop_leavers(self.store, server, fight)
                 if fight is not None and round_due(fight, now):
                     self._rounds.add(key)
                     turns.append(Turn(server, doc["party"], fight.thread, fight_round=True))
                 elif fight is not None and fight.duel:         # its first prompt; no DM turn comes before it
                     out += self._round_prompt(server, doc["party"], fight.thread)
+                elif fight is not None and to_remind(fight, now):
+                    out += self._remind(server, doc["party"], now)
         for server in servers:                       # questions waiting in a White Void
             for c in self.store.creations(server):
                 if not c.get("thread"):
@@ -1414,6 +1423,9 @@ class BotCore:
         fight = load_fight(self.store, server, party, self.clock())
         if fight is None:
             return []
+        drop_leavers(self.store, server, fight)
+        if abandoned(fight):
+            return self._break_off(server, fight)
         fight.enc.auto_reactions = {n: list(load_profile(self.store, server, n)["reactions_off"])
                                     for n in fight.fighters.values()}        # switches flipped since last round
         idle = [p for p, n in fight.fighters.items() if can_plan(fight, n) and n not in fight.plans]
@@ -1454,9 +1466,9 @@ class BotCore:
 
     def _death_save_lessons(self, server: str, fight, dying: list[str]) -> list[Reply]:
         """The first time a graduate is dying, the death-save lesson: learned, and explained privately (if tips are
-        on)."""
+        on). Not in a raid's fight: there, whoever is dying has lost already, and nobody can help (all_fall)."""
         out = []
-        for name in dying:
+        for name in dying if not fight.firm else ():
             profile = load_profile(self.store, server, name)
             if DEATH_SAVES in profile.get("learned", []):
                 continue
@@ -1464,6 +1476,15 @@ class BotCore:
             if tips_on(profile):
                 out.append(Reply(DEATH_SAVE_TIP.format(name=name), dm=fight.player_of(name)))
         return out
+
+    def _break_off(self, server: str, fight) -> list[Reply]:
+        """Nobody is playing a raid's fight any more. It ends here, with no reward and no deaths, before the monsters
+        can kill people who aren't looking."""
+        quest = quests.quest_on(self.store, server, fight.party)
+        if quest is not None:
+            quests.end_quest(self.srd, self.store, server, quest["id"], "unfinished", self.clock(), self.rng)
+        return [Reply("🌙 Nobody has acted for three rounds, so the raid breaks off. Everyone gets away.",
+                      channel=fight.thread), *self._fight_over(server, fight, "enemy")]
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
@@ -1507,6 +1528,8 @@ class BotCore:
         if quest is not None and winner != "party":
             quests.end_quest(self.srd, self.store, server, quest["id"], "failure", now, self.rng)
             note += " The quest has failed with it: narrate how it ends."
+        elif quest is not None and fight.enc.boss is not None:
+            self.store.save_quest(server, {**quest, "boss_fight": "won"})
         party = self.store.load_party(server, fight.party)
         if dead and not (party and party["members"]):     # the last ones out: no one to narrate to
             epitaph = f"🕯️ No one of {quest['title'] if quest else fight.party} is left. Their names are in the world's history."
@@ -2042,10 +2065,23 @@ class BotCore:
         fight.announced = True
         hints = self._ability_hints(server, fight)
         save_fight(self.store, server, fight)
-        more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
+        more = () if fight.firm else (Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more"),)
         image = board_image(fight, faces=self._faces(server, fight))
         text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
-        return [*hints, Reply(text, channel=thread or fight.thread, buttons=(more,), image=image)]
+        return [*hints, Reply(text, channel=thread or fight.thread, buttons=more, image=image)]
+
+    def _remind(self, server: str, party: str, now: float) -> list[Reply]:
+        """A raid's round is about to end: call those who haven't planned."""
+        with self.store.locked():                    # a plan may be on its way in
+            fight = load_fight(self.store, server, party, now)
+            players = to_remind(fight, now) if fight else []
+            if not players:
+                return []
+            fight.reminded = True
+            save_fight(self.store, server, fight)
+        who = " ".join(f"<@{p}>" for p in players)
+        return [Reply(f"⏰ {who} The round ends <t:{int(fight.deadline)}:R>. What do you do? Without a plan you take "
+                      "the Dodge action.", channel=fight.thread)]
 
     def _ability_hints(self, server: str, fight) -> list[Reply]:
         """At most one ability per fighter this round that they haven't tried, as a direct message (/tips off stops
@@ -2194,10 +2230,15 @@ class BotCore:
     def _tend_quests(self, server: str, now: float) -> list[Reply]:
         """Quests that end by themselves: decided before a restart, everyone gone, or 30 minutes of silence. Threads that
         never came are given up on, and ended groups forgotten."""
-        out = [self._quest_post(server, q) for q in quests.lapse_starting(self.store, server, now)]
+        out = [r for q in quests.lapse_starting(self.store, server, now)
+               for r in (*self._call_post(server, q), self._quest_post(server, q))]
         waiting = {t.party for t in (*self._plans, *self._openings) if t.server == server}
         for quest in self.store.quests(server):
             name = quests.quest_name(quest["id"])
+            if quest["kind"] == quests.RAID and quest["status"] == "open":
+                if raids.call_ran_out(quests.group_of(self.store, server, quest["id"]) or {}, now):
+                    out += self._settle_call(server, quest)
+                continue
             if quest["status"] != "on" or name in waiting:
                 continue
             group = quests.group_of(self.store, server, quest["id"]) or {"members": [], "thread": None}
@@ -2206,7 +2247,9 @@ class BotCore:
                 gone = not group["members"] or session is None
                 if not gone and (now - session["last"] < self.settings.pause_minutes * 60 or (server, name) in self._rounds):
                     continue
-                quests.end_quest(self.srd, self.store, server, quest["id"], "unfinished", now, self.rng)
+                beaten = quest["kind"] == quests.RAID and quest.get("boss_fight") == "won"
+                quests.end_quest(self.srd, self.store, server, quest["id"], "success" if beaten else "unfinished", now,
+                                 self.rng)
                 fight = load_fight(self.store, server, name, now)
                 if fight is not None and not gone:               # it's lost, and the dying still roll
                     out += self._fight_over(server, fight, "enemy")
@@ -2229,7 +2272,8 @@ class BotCore:
         if lines is None:
             quest = self.store.load_quest(server, quest_id)
             return [Reply("This quest can't start now: it was given up, or someone has begun something else. See /quest "
-                          "board.", channel=thread_id, archive=True), *([self._quest_post(server, quest)] if quest else [])]
+                          "board.", channel=thread_id, archive=True),
+                    *([*self._call_post(server, quest), self._quest_post(server, quest)] if quest else [])]
         group = quests.group_of(self.store, server, quest_id)
         for name in member_names(self.store, server, group):
             portraits.touch(self.store, server, name, now)
@@ -2240,8 +2284,9 @@ class BotCore:
     def quest_abandoned(self, server: str, quest_id: str) -> list[Reply]:
         """Its thread couldn't be made."""
         quests.quest_abandoned(self.store, server, quest_id)
+        quest = self.store.load_quest(server, quest_id)
         return [Reply("The quest couldn't start: I couldn't open a thread for it. Ask an admin to run /admin setup, then "
-                      "try again.", ephemeral=True), self._quest_post(server, self.store.load_quest(server, quest_id))]
+                      "try again.", ephemeral=True), *self._call_post(server, quest), self._quest_post(server, quest)]
 
     def quest_posted(self, server: str, quest_id: str, message_id: str) -> None:
         """The adapter put the quest's post up: remember it, to edit it later."""
@@ -2255,17 +2300,87 @@ class BotCore:
         quest = self.store.load_quest(server, quest_id)
         return self._quest_post(server, quest) if quest is not None else None
 
+    # --- calling a raid together (Plan 18)
+    def _call_raid(self, server: str, player: str) -> list[Reply]:
+        group = raids.call_raid(self.store, server, player, self.clock(), self._no_new_quests(server))
+        quest = self.store.load_quest(server, group["quest"])
+        return [Reply("You've called the raid together, and you're marked as here.", ephemeral=True),
+                *self._call_post(server, quest)]
+
+    def _answer_call(self, server: str, player: str, quest_id: str) -> list[Reply]:
+        _, everyone = raids.answer_call(self.store, server, player, quest_id, self.clock())
+        quest = self.store.load_quest(server, quest_id)
+        said = Reply("You're here. Stay close: it starts soon.", ephemeral=True)
+        return [said, *(self._settle_call(server, quest) if everyone else self._call_post(server, quest))]
+
+    def _settle_call(self, server: str, quest: dict) -> list[Reply]:
+        """The call is over: the raid sets out, or is called off. Nothing if another press has just settled it."""
+        group = quests.group_of(self.store, server, quest["id"]) or {"members": []}
+        elsewhere = {g["quest"] for p in group["members"] if (g := quest_group(self.store, server, p))}
+        going = raids.settle_call(self.store, server, quest["id"], self.clock())
+        if going == []:
+            return []
+        quest = self.store.load_quest(server, quest["id"])
+        out = self._call_post(server, quest)
+        if going:
+            others = [q for i in sorted(elsewhere) if (q := self.store.load_quest(server, i))["status"] == "open"]
+            out += [self._begin_now(server, quest, ephemeral=True), self._quest_post(server, quest),
+                    *(self._quest_post(server, q) for q in others)]
+        return out
+
+    def _call_post(self, server: str, quest: dict) -> list[Reply]:
+        """The post of the raid's call as it should read now, if there was one."""
+        group = quests.group_of(self.store, server, quest["id"]) or {}
+        if group.get("call"):
+            return [Reply(raids.call_text(self.store, server, group), call=quest["id"], server=server,
+                          buttons=(Button("I'm here", f"isekai:quest:{server}:{quest['id']}:here", "success"),),
+                          message_id=group["call"]["message"])]
+        over = group.get("call_over")
+        return [Reply(over["text"], call=quest["id"], server=server, message_id=over["message"])] if over else []
+
+    def call_post(self, server: str, quest_id: str) -> Reply | None:
+        """The call's post as it should read now, for the adapter: presses can cross. None once the group is gone."""
+        quest = self.store.load_quest(server, quest_id)
+        return next(iter(self._call_post(server, quest)), None) if quest else None
+
+    def call_posted(self, server: str, quest_id: str, message_id: str) -> None:
+        raids.call_posted(self.store, server, quest_id, message_id)
+
+    def _call_gone(self, server: str, quest: dict, group: dict | None, why: str) -> list[Reply]:
+        """The raid's group is gone while it was being called: say so in the call's post."""
+        call = (group or {}).get("call")
+        return [Reply(f"📣 The call for **{quest['title']}** is over: {why}.", call=quest["id"], server=server,
+                      message_id=call["message"])] if call and call["message"] else []
+
+    def _leave_raid(self, server: str, player: str) -> list[Reply]:
+        """Give up a seat. If the others were only waiting for this one, the call is settled."""
+        before = raid_seat(self.store, server, player)
+        raid = quests.leave_raid(self.store, server, player)
+        out = [Reply(f"You've left {raid['title']}.", ephemeral=True), self._quest_post(server, raid)]
+        group = quests.group_of(self.store, server, raid["id"])
+        if group is None:
+            return [*out, *self._call_gone(server, raid, before, "everyone has left")]
+        if raids.everyone_here(group):
+            return [*out, *self._settle_call(server, raid)]
+        return [*out, *(self._call_post(server, raid) if group.get("call") else [])]
+
     def _begin_now(self, server: str, quest: dict, **kw) -> Reply:
-        return Reply(f"📜 {quest['title']} begins. Its thread is opening now.", thread=quest["title"], quest=quest["id"], **kw)
+        return Reply(f"📜 {quest['title']} begins. Its thread is opening now.", thread=quest["title"], quest=quest["id"],
+                     server=server, **kw)
 
     def _join_quest(self, server: str, player: str, quest_id: str, *, sure: bool = False) -> list[Reply]:
         """A Join press or /quest take. A Deadly one asks first."""
         quest = quests.may_join(self.store, server, player, quest_id)
         who = self._name(server, player)
-        if quest["difficulty"] == "deadly" and not sure:
+        if (quest["difficulty"] == "deadly" or quest["kind"] == quests.RAID) and not sure:
             key = f"isekai:quest:{server}:{quest_id}"
-            return [Reply(f"☠ **{quest['title']}** is Deadly. If {who} falls and doesn't get up, {who} dies for good, items and "
-                          "all. Leaving a fight while still standing saves them, but gives up the quest and its reward.",
+            warning = (f"⚔️ **{quest['title']}** is a raid. Whoever falls is out cold until someone heals them or the "
+                       f"fight is won. If the whole raid falls, {who} can die for good, items and all. (That's a "
+                       "house rule.)"
+                       if quest["kind"] == quests.RAID else
+                       f"☠ **{quest['title']}** is Deadly. If {who} falls and doesn't get up, {who} dies for good, items "
+                       "and all. Leaving a fight while still standing saves them, but gives up the quest and its reward.")
+            return [Reply(warning,
                           ephemeral=True, buttons=(Button("I'm sure", f"{key}:sure:{player}", "danger"),
                                                    Button("Not today", f"{key}:no:{player}")))]
         group, starts = quests.join_quest(self.store, server, player, quest_id, self.clock(), self._no_new_quests(server))
@@ -2273,9 +2388,13 @@ class BotCore:
         if starts:
             return [self._begin_now(server, quest, ephemeral=not sure, edit=sure), post]
         n, (fewest, most) = len(group["members"]), quests.SEATS[quest["kind"]]
-        ready = "Anyone in it can press Start." if n >= fewest else f"It can start with {fewest}."
+        if quest["kind"] == quests.RAID:
+            ready = ("Anyone in it can press Call everyone." if n >= fewest else
+                     f"It can be called together once {fewest} are in.")
+        else:
+            ready = "Anyone in it can press Start." if n >= fewest else f"It can start with {fewest}."
         return [Reply(f"You're in for {quest['title']}: {n} of {most}. {ready} /quest leave gives up your place.",
-                      ephemeral=True), post]
+                      ephemeral=True, edit=sure), post]
 
     def _quest_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target, _, rest = custom_id.removeprefix("isekai:quest:").partition(":")
@@ -2291,6 +2410,18 @@ class BotCore:
                 if mine is None or mine["quest"] != quest_id:
                     raise BotError("Only someone who has joined can start it. Press Join first.")
                 return self._cmd_quest_start(server, player)
+            if choice == "leave":
+                seat = raid_seat(self.store, server, player)
+                if seat is None or seat["quest"] != quest_id:
+                    raise BotError("You haven't joined this raid.")
+                return self._leave_raid(server, player)
+            if choice == "here":
+                return self._answer_call(server, player, quest_id)
+            if choice == "call":
+                seat = raid_seat(self.store, server, player)
+                if seat is None or seat["quest"] != quest_id:
+                    raise BotError("Only someone who has joined the raid can call it. Press Join first.")
+                return self._call_raid(server, player)
             return self._join_quest(server, player, quest_id, sure=choice == "sure")
         except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
@@ -2299,11 +2430,15 @@ class BotCore:
         return self._join_quest(server, player, quests.named(self.store, server, name)["id"])
 
     def _cmd_quest_start(self, server, player):
+        if quest_group(self.store, server, player) is None and raid_seat(self.store, server, player) is not None:
+            return self._call_raid(server, player)
         group = quests.start_group(self.store, server, player, self.clock(), self._no_new_quests(server))
         quest = self.store.load_quest(server, group["quest"])
         return [self._begin_now(server, quest, ephemeral=True), self._quest_post(server, quest)]
 
     def _cmd_quest_leave(self, server, player):
+        if quest_group(self.store, server, player) is None and raid_seat(self.store, server, player) is not None:
+            return self._leave_raid(server, player)
         quest = quests.leave_quest(self.store, server, player, self.clock())
         out = [Reply(f"You've left {quest['title']}.", ephemeral=True)]
         group = quests.group_of(self.store, server, quest["id"])
@@ -2316,8 +2451,10 @@ class BotCore:
         return [Reply(f"📜 {made['title']} is on the board.", ephemeral=True), self._quest_post(server, made)]
 
     def _cmd_admin_quest_remove(self, server, player, name: str):
+        groups = {p["quest"]: p for p in self.store.parties(server) if "quest" in p}
         gone = quests.remove_quest(self.store, server, name, self.clock())
-        return [Reply(f"📜 {gone['title']} is off the board.", ephemeral=True), self._quest_post(server, gone)]
+        return [Reply(f"📜 {gone['title']} is off the board.", ephemeral=True), self._quest_post(server, gone),
+                *self._call_gone(server, gone, groups.get(gone["id"]), "it was taken down")]
 
     def quest_choices(self, server: str, current: str) -> list[str]:
         """The titles on the board that hold what's been typed."""
@@ -2337,7 +2474,11 @@ class BotCore:
         if quest["status"] == "open":
             buttons = (Button("Join", f"{key}:join", "success"),)
             group = quests.group_of(self.store, server, quest["id"])
-            if group and len(group["members"]) >= quests.SEATS["adventure"][0]:
+            if quest["kind"] == quests.RAID:
+                buttons += (Button("Leave", f"{key}:leave"),) if group else ()
+                if group and len(group["members"]) >= raids.FEWEST:
+                    buttons += (Button("Call everyone", f"{key}:call"),)
+            elif group and len(group["members"]) >= quests.SEATS["adventure"][0]:
                 buttons += (Button("Start", f"{key}:start"),)
         return Reply(quests.post_text(self.store, server, quest), board=quest["id"], server=server, buttons=buttons,
                      message_id=quest["message"])
@@ -2352,13 +2493,17 @@ class BotCore:
             on = self.store.load_quest(server, mine["quest"])["status"] == "on"
             lines.append(f"Your quest: **{mine['title']}**, " + (f"under way in <#{mine['thread']}>." if on else
                                                                  "waiting to start.") + " /quest leave gives it up.")
+        seat = raid_seat(self.store, server, player)
+        if seat is not None:
+            lines.append(f"You have a seat in the raid **{seat['title']}**. " +
+                         ("/quest leave gives it up." if mine is None else "Its Leave button gives it up."))
         shown = len(lines)
         for q in quests.on_board(self.store, server):
             lines.append(f"• **{q['title']}** · {quests.headline(q)} · {quests.seats_text(self.store, server, q)}\n  "
                          f"{q['hook']} {quests.danger(q)}")
         if len(lines) == shown:
             lines.append("The board is empty.")
-        if quests.wanted(self.store, server):
+        if quests.wanted(self.store, server, now):
             why = self._no_new_quests(server)
             if why:
                 lines.append(f"No new quests are being written: {why}.")
@@ -2374,7 +2519,8 @@ class BotCore:
         if not places:
             return []
         try:
-            written = self.dm.write_quests(server, places, quests.titles(self.store, server))
+            written = self.dm.write_quests(server, places, quests.titles(self.store, server),
+                                           quests.next_boss(self.store, server))
         except (DMClientError, ValueError) as e:
             log.warning("No quests were written on %s: %s", server, e)
             written = None

@@ -1179,8 +1179,8 @@ def death_dry_run(seed: int = DEATH_SEED) -> None:
     show(core.void_thread_created(SERVER, "u1", "void-u1"))
 
 
-def _next_to(fight, me, foe) -> str | None:
-    """A free square next to `foe`, as close to `me` as the board allows, within this turn's walk."""
+def _next_to(fight, me, foe, taken=()) -> str | None:
+    """A free square next to `foe`, as close to `me` as the board allows, within this turn's walk, and not `taken`."""
     from isekai_dm.combat.board import Square, shortest_path
     board = fight.enc.board
     best = None
@@ -1190,7 +1190,7 @@ def _next_to(fight, me, foe) -> str | None:
             if not (0 <= col < board.width and 0 <= row < board.height):
                 continue
             sq = Square(col, row)
-            if board.occupant(sq) is not None or board.terrain_at(sq) == "wall":
+            if board.occupant(sq) is not None or board.terrain_at(sq) == "wall" or str(sq) in taken:
                 continue
             found = shortest_path(board, board.positions[me.id], sq, blocked=fight.enc._enemy_squares(me))
             if found and found[0] <= me.speed and (best is None or found[0] < best[0]):

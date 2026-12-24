@@ -48,6 +48,7 @@ class Settings:
     dm_max_tokens: int = 1500
     session_token_budget: int = 1_000_000
     quest_token_budget: int = 700_000      # a quest's, in place of the session's
+    raid_token_budget: int = 1_000_000     # a raid's
     dm_log_lines: int = 40
     bible_max_chars: int = 12_000
     log_level: str = "INFO"
@@ -96,6 +97,7 @@ class Settings:
             dm_max_tokens=int(env.get("DM_MAX_TOKENS") or d.dm_max_tokens),
             session_token_budget=int(env.get("SESSION_TOKEN_BUDGET") or d.session_token_budget),
             quest_token_budget=int(env.get("QUEST_TOKEN_BUDGET") or d.quest_token_budget),
+            raid_token_budget=int(env.get("RAID_TOKEN_BUDGET") or d.raid_token_budget),
             dm_log_lines=int(env.get("DM_LOG_LINES") or d.dm_log_lines),
             bible_max_chars=int(env.get("BIBLE_MAX_CHARS") or d.bible_max_chars),
             log_level=env.get("LOG_LEVEL", "").strip().upper() or d.log_level,

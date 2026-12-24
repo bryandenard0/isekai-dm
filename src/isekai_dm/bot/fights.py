@@ -29,6 +29,7 @@ from isekai_dm.combat.abilities import (
 )
 from isekai_dm.combat.blessings import _names
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
+from isekai_dm.combat.boss import boss_moment, make_boss
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
@@ -52,7 +53,8 @@ from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gear import weapon_in_hand
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.items import item_name
-from isekai_dm.rules.quests import can_die, limits
+from isekai_dm.rules.quests import limits, protects
+from isekai_dm.rules.raids import FOLLOWERS, boss_for, boss_numbers, boss_speed, followers
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, expend_slot, slots_left
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, load_srd
@@ -65,6 +67,9 @@ EXTEND_SECONDS = 120.0
 XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP for each fighter, by their own level
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
+REMIND_AT = 30.0             # a raid's round: seconds before its end when those without a plan are called
+AWAY_AFTER = 2               # rounds missed in a row before a raid stops waiting for someone
+BOSS, BOSS_BOARD = "boss", [12, 12]                   # a raid's boss, and the board it's fought on
 LAST_STAND = 3               # rounds a Senpai fights on once every character is down
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
 FIGHT_WON = "🏁 The fight is over: the party wins."
@@ -101,6 +106,10 @@ class Fight:
     duel: str | None = None  # the duel this fight belongs to; its id then stands where the party's name would
     practice: bool = False   # fresh copies fight, and the real characters never change
     last_stand: int = 0      # rounds the Senpai has ended as the only one of the party still up
+    firm: bool = False       # a raid's: no more time, a reminder, and no waiting for those who have gone
+    missed: dict[str, int] = field(default_factory=dict)         # fighter -> rounds in a row without a plan
+    reminded: bool = False   # this round's reminder has been posted
+    lost: bool = False       # a raid's: everyone fell and has rolled for their life; only the ending is left
 
     @property
     def secret(self) -> bool:
@@ -122,7 +131,8 @@ class Fight:
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
                 "hurt": sorted(self.hurt), "saved": sorted(self.saved), "kind": self.kind, "used": self.used, "hinted": self.hinted,
                 "ready_at": self.ready_at, "duel": self.duel, "practice": self.practice,
-                "last_stand": self.last_stand}
+                "last_stand": self.last_stand, "firm": self.firm, "missed": self.missed, "reminded": self.reminded,
+                "lost": self.lost}
 
     @classmethod
     def from_doc(cls, doc: dict) -> Fight:
@@ -133,7 +143,9 @@ class Fight:
                    doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
                    saved=set(doc.get("saved", ())), used=doc.get("used", {}), hinted=doc.get("hinted", {}),
                    ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"),
-                   duel=doc.get("duel"), practice=doc.get("practice", False), last_stand=doc.get("last_stand", 0))
+                   duel=doc.get("duel"), practice=doc.get("practice", False), last_stand=doc.get("last_stand", 0),
+                   firm=doc.get("firm", False), missed=doc.get("missed", {}), reminded=doc.get("reminded", False),
+                   lost=doc.get("lost", False))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -192,9 +204,20 @@ def step_out(store, server: str, player: str, party_name: str, now: float) -> No
     if fight is None or fight.practice or not fights_for(store, server, fight.fighters, party_name, player):
         return
     c = fight.enc.combatants[fight.fighters[player]]
-    if c.dead or fight.enc.dying(c):
-        raise FightError(f"{c.name} is {'dead' if c.dead else 'dying'}. Stay until the fight is over.")
+    if c.dead or fight.enc.dying(c) or (fight.firm and c.down):          # a raid's fallen share its fate
+        raise FightError(f"{c.name} is {'dead' if c.dead else 'dying' if fight.enc.dying(c) else 'down'}. "
+                         "Stay until the fight is over.")
     store.save_character(server, player, _as_the_fight_leaves(fight, c))
+
+
+def drop_leavers(store, server: str, fight: Fight) -> None:
+    """In a raid, those who have left walk off the board, so that the others don't wait for them, nor win or lose by
+    them. The caller saves the fight."""
+    for player, name in list(fight.fighters.items()) if fight.firm else []:
+        if not fights_for(store, server, fight.fighters, fight.party, player):
+            del fight.fighters[player]
+            fight.plans.pop(name, None)
+            fight.enc.leave(name)
 
 
 def _as_the_fight_leaves(fight: Fight, c: Combatant) -> Character:
@@ -308,7 +331,8 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     if not enemies:
         raise FightError("A fight needs at least one enemy.")
     if allowed and allowed.enemies and len(enemies) > allowed.enemies:
-        raise FightError("Someone alone can only face one enemy at a time.")
+        raise FightError("Someone alone can only face one enemy at a time." if allowed.enemies == 1 else
+                         f"At most {allowed.enemies} enemies here, one for each raider, not {len(enemies)}.")
     if kind in ("tutorial", "adventure") and xp > budget:
         raise FightError(f"Those enemies are worth {xp} XP; this party can face {budget} at most.")
     if kind in ("tutorial", "adventure"):
@@ -316,7 +340,7 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     light = LIGHT.get(spec.get("light", "bright"))
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
-    safe = bool(quest) and not can_die(quest)
+    safe = bool(quest) and protects(quest)
     # Protection belongs to the character: only graduates can be dying, or die (Plan 10)
     party_side = [from_character(srd, characters[p], protected=safe or kind == "tournament" or not graduated[p]) for p in fighters]
     layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
@@ -330,17 +354,66 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
                  else {c.id for c in enemies} if surprise == "enemies" else set())
     fight = open_fight(srd, store, server, party_name, party.get("thread") or "", party_side, enemies, layout, light,
                        fighters, str(spec.get("reason", "")), rng, now, kind=kind, nonlethal=kind == "tournament",
-                       surprised=surprised, senpai=senpai)
+                       surprised=surprised, senpai=senpai, firm=bool(quest) and quest["kind"] == "raid")
     store.update_session(server, party_name, lambda s: s.pop("shop", None))
     if quest:
         store.save_quest(server, {**quest, "fights": quest["fights"] + 1})
     return fight
 
 
+def start_boss_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: random.Random, now: float,
+                     players=None) -> Fight:
+    """A raid meets its boss. The DM's `spec` says where everyone stands; the monsters and their numbers are fixed by
+    the raid's kind, levels and size. Raises FightError."""
+    with store.locked():
+        if store.load_fight(server, party_name) is not None:
+            raise FightError("A fight is already on.")
+        party = store.load_party(server, party_name) or {}
+        quest = store.load_quest(server, party["quest"]) if party.get("quest") else None
+        if quest is None or quest["kind"] != "raid":
+            raise FightError("Only a raid has a boss.")
+        if quest.get("boss_fight") == "won":      # one that was lost with an update may begin again
+            raise FightError("The raid has already met its boss.")
+        fighters = _present_fighters(store, server, party, now, players)
+        if not fighters:
+            raise FightError("No one in the raid is here to fight.")
+        light = LIGHT.get(spec.get("light", "bright"))
+        if light is None:
+            raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
+        characters = {p: store.character_of(server, p) for p in fighters}
+        people = [from_character(srd, ch, protected=protects(quest)) for ch in characters.values()]
+        uses, hp = boss_numbers(len(people))
+        monster = boss_for(quest["boss"], [ch.level for ch in characters.values()])
+        boss, quick = from_monster(srd, monster, combatant_id=BOSS), boss_speed(srd, monster)
+        name, tough = quest["boss_name"], round(boss.max_hp * hp)
+        if any(name.casefold() == c.name.casefold() for c in people):
+            name = f"{name} the Boss"
+        kind = FOLLOWERS[quest["boss"]]
+        count = followers(srd, quest["boss"], full_budget(characters.values()), len(people))
+        squares = list(spec.get("follower_squares") or [])[:count]
+        if len(squares) < count:
+            raise FightError(f"{count} {kind} need {count} squares; follower_squares gives {len(squares)}.")
+        band = [from_monster(srd, kind, combatant_id=f"{srd.monster(kind)['index']}-{i}") for i in range(1, count + 1)]
+        band = [replace(c, name=f"{kind} {i}") for i, c in enumerate(band, 1)]
+        layout = {"size": BOSS_BOARD, "terrain": _terrain(spec.get("terrain")),
+                  "positions": {BOSS: spec.get("boss_square"),
+                                **{c.id: sq for c, sq in zip(band, squares, strict=True)}},
+                  "party_start": list(spec.get("party_start") or [])}
+        fight = open_fight(srd, store, server, party_name, party.get("thread") or "", people,
+                           [replace(boss, name=name, max_hp=tough, hp=tough, speed=quick), *band], layout, light,
+                           fighters, str(spec.get("reason", "")), rng, now, kind="adventure", nonlethal=False,
+                           firm=True)
+        make_boss(fight.enc, BOSS, uses)
+        save_fight(store, server, fight)
+        store.update_session(server, party_name, lambda s: s.pop("shop", None))
+        store.save_quest(server, {**quest, "boss_fight": "on"})
+        return fight
+
+
 def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list[Combatant], enemies: list[Combatant],
                layout: dict, light: str, fighters: dict[str, str], reason: str, rng: random.Random, now: float, *,
                kind: str, nonlethal: bool, surprised=(), duel: str | None = None, practice: bool = False,
-               senpai: Combatant | None = None) -> Fight:
+               senpai: Combatant | None = None, firm: bool = False) -> Fight:
     """Set the board, roll initiative and save the fight under `key`: a party's name, or a duel's id. `senpai` stands
     near the first of `people`, or sits it out if there's no room. Raises FightError."""
     combatants = [*people, *enemies]
@@ -363,7 +436,7 @@ def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list
     enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board,
                     nonlethal=nonlethal)
     fight = Fight(key, thread, enc, dict(fighters), reason, deadline=now + ROUND_SECONDS, kind=kind, duel=duel,
-                  practice=practice)
+                  practice=practice, firm=firm)
     from isekai_dm.bot.profiles import load_profile
     off = {n: load_profile(store, server, n).get("reactions_off", []) for n in fighters.values()}
     fight.notes = start_reactions(enc, srd, off)
@@ -397,7 +470,11 @@ def board_image(fight: Fight, viewer: str | None = None, *, glow: bool = True, o
 
 def opening_text(fight: Fight) -> str:
     """The fight's first post: the board comes with the round's prompt."""
-    return f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}" + "".join(
+    boss = getattr(fight.enc, "boss", None)
+    rules = (f"\n👑 House rules for a raid's boss: {fight.enc.combatants[boss.id].name} also acts between your turns, "
+             "can turn two failed saves into successes (Resolve), and has Hit Points to match the raid's size."
+             if boss else "")
+    return f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}{rules}" + "".join(
         f"\n{n}" for n in fight.notes)
 
 
@@ -412,6 +489,8 @@ def round_prompt(fight: Fight) -> str:
             if why_idle(c) and GROVELING not in c.effects]
     if held:
         idle.append(f"{_names(held)} can still post a plan, in case someone frees them first.")
+    if fight.firm and (gone := [n for n in planners(fight) if away(fight, n)]):
+        idle.append(f"No one is waiting for {_names(gone)} any more; a plan brings them back.")
     if fight.secret:
         return "".join(f"{why}\n" for why in idle) + (
             f"Round {fight.round}. Plan in secret: /move, /attack, /cast, /ability, /item use and /do, or /plan in your own "
@@ -777,6 +856,7 @@ def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
 def set_plan(store, server: str, fight: Fight, player: str, steps: list[dict]) -> None:
     """A newer plan replaces the older one until the round plays out."""
     fight.plans[fight.fighters[player]] = steps
+    fight.missed.pop(fight.fighters[player], None)
     save_fight(store, server, fight)
 
 
@@ -852,13 +932,36 @@ def round_due(fight: Fight, now: float) -> bool:
 
 
 def everyone_planned(fight: Fight) -> bool:
-    return all(n in fight.plans for n in planners(fight))
+    """A raid waits only for those who are still there; if that is no one, the deadline ends the round."""
+    able = planners(fight)
+    there = [n for n in able if not away(fight, n)]
+    return (bool(there) or not able) and all(n in fight.plans for n in there)
+
+
+def away(fight: Fight, name: str) -> bool:
+    return fight.firm and fight.missed.get(name, 0) >= AWAY_AFTER
+
+
+def abandoned(fight: Fight) -> bool:
+    """Everyone still up in a raid's fight has been away for rounds, and this one has run out as well."""
+    able = planners(fight)
+    return not fight.lost and bool(able) and all(away(fight, n) and n not in fight.plans for n in able)
+
+
+def to_remind(fight: Fight, now: float) -> list[str]:
+    """The players to call before a raid's round ends without them: once a round, and only those who can still plan."""
+    if not fight.firm or not fight.announced or fight.reminded or not 0 < fight.deadline - now <= REMIND_AT:
+        return []
+    names = {n for n in planners(fight) if n not in fight.plans}
+    return [p for p, n in fight.fighters.items() if n in names]
 
 
 def extend(store, server: str, fight: Fight, player: str) -> str:
     """Need more time: once per round, by any fighter; 2 more minutes."""
     if player not in fight.fighters:
         raise FightError("Only the fighters can ask for more time.")
+    if fight.firm:
+        raise FightError("A raid's rounds don't wait.")
     if fight.extended:
         raise FightError(ALREADY_EXTENDED)
     fight.extended = True
@@ -873,6 +976,7 @@ def fill_timeouts(fight: Fight) -> list[str]:
     for name in planners(fight):
         if name not in fight.plans:
             fight.plans[name] = [{"kind": "dodge"}]
+            fight.missed[name] = fight.missed.get(name, 0) + 1
             lines.append(f"⌛ {name} hesitates and takes the Dodge action.")
     return lines
 
@@ -1218,6 +1322,9 @@ def _hound_turn(fight: Fight, srd: Srd) -> list[str]:
 def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     """Every turn of the round in initiative order: fighters' plans, then enemies by the engine's tactics."""
     enc = fight.enc
+    if fight.lost:                                       # the bot stopped after the death saves: nobody rolls twice
+        fallen = [f"✝ {n} has died." for n in fight.fighters.values() if enc.combatants[n].dead]
+        return RoundResult(["💀 The whole raid has fallen.", *fallen], {}, "enemy", [])
     lines = fill_timeouts(fight)
     hp = {n: enc.combatants[n].hp for n in fight.fighters.values()}
     dead = {n for n in fight.fighters.values() if enc.combatants[n].dead}
@@ -1238,6 +1345,8 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         lines += enc._drain_gifts()
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
+        if me.side != "enemy":
+            lines += boss_moment(enc, srd)
         dead -= {n for n in dead if not enc.combatants[n].dead}          # Revivify
         for n in fight.fighters.values():                  # killed outright, or by a hit while dying
             if enc.combatants[n].dead and n not in dead:
@@ -1262,9 +1371,22 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         if fight.last_stand >= LAST_STAND:
             over = "enemy"
             lines.append(f"🌸 {enc.combatants[SENPAI].name} can't win this alone, and gets everyone out.")
+    if fight.firm and over == "enemy":
+        dying = [n for n in fight.fighters.values() if enc.combatants[n].hp == 0 and not enc.combatants[n].dead]
+        lines += all_fall(fight)
+        fight.lost = True
     if over is not None and dying and not fight.duel:      # a duel's winner chooses first
         lines += settle_dying(fight)
     return RoundResult(lines, private, over, dying)
+
+
+def all_fall(fight: Fight) -> list[str]:
+    """The whole raid lies at 0 HP: now it can cost them their lives. Each rolls until they are stable or dead."""
+    lost = [c for n in fight.fighters.values() if (c := fight.enc.combatants[n]).hp == 0 and not c.dead]
+    for c in lost:
+        c.protected = c.stable = False
+    said = "💀 The whole raid has fallen. Now each of them fights for their life."
+    return [said, *settle_dying(fight)] if lost else []
 
 
 def _tender(fight: Fight) -> Combatant | None:
@@ -1376,7 +1498,7 @@ def next_round(store, server: str, fight: Fight, now: float) -> None:
     fight.round = fight.enc.round
     fight.plans = {}
     fight.extended = False
-    fight.announced = False
+    fight.announced = fight.reminded = False
     fight.deadline = now + ROUND_SECONDS
     save_fight(store, server, fight)
 
