@@ -18,6 +18,19 @@ from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Button, Reply
 from isekai_dm.bot.notices import TICKET_DESK, command_posts, notice_posts, read_notice, with_links
 from isekai_dm.bot.quests import BOARD, BOSS_KINDS
+from isekai_dm.bot.server_roles import (
+    OPEN_NOW,
+    arrive,
+    channel_ids,
+    close_door,
+    door_closed,
+    door_preview,
+    make_roles,
+    open_door,
+    post_patch_notes,
+    wake,
+    welcome_back,
+)
 from isekai_dm.bot.tickets import KINDS as TICKET_KINDS
 from isekai_dm.rules.quests import DIFFICULTIES
 
@@ -45,7 +58,8 @@ def has_admin_role(member, settings: Settings) -> bool:
 SETUP_CATEGORY = "Isekai"
 SETUP_REASON = "Isekai-DM /admin setup"
 NEEDS_PERMISSIONS = ("I'm missing permissions: give my role Manage Channels, Manage Roles and Manage Threads (Server "
-                     "Settings → Roles), then run /admin setup again. You can take the first two away afterwards.")
+                     "Settings → Roles), then run /admin setup again. You can take Manage Channels away afterwards. If it still fails, "
+                     "move my role above the others.")
 
 
 def can_run_setup(guild, member, settings: Settings) -> bool:
@@ -92,6 +106,8 @@ async def _set_up(guild, member, settings: Settings, store, tree) -> str:
             kept.append(f"role {role.name}")
         if role not in member.roles:
             await member.add_roles(role, reason=SETUP_REASON)
+        new_roles, too_strong = await make_roles(guild, settings)
+        made += [f"role {name}" for name in new_roles]
         threads_only = {guild.default_role: discord.PermissionOverwrite(send_messages=False,
                                                                         send_messages_in_threads=True),
                         guild.me: discord.PermissionOverwrite(send_messages=True, send_messages_in_threads=True,
@@ -104,16 +120,21 @@ async def _set_up(guild, member, settings: Settings, store, tree) -> str:
         read_only = {guild.default_role: discord.PermissionOverwrite(send_messages=False, send_messages_in_threads=False,
                                                                      **no_threads),
                      guild.me: discord.PermissionOverwrite(send_messages=True)}
+        greeting = {**read_only, guild.default_role: discord.PermissionOverwrite(      # newcomers see it, door or no door
+            view_channel=True, read_message_history=True, send_messages=False, send_messages_in_threads=False, **no_threads)}
         desk = {guild.default_role: discord.PermissionOverwrite(send_messages=False, send_messages_in_threads=True,
                                                                 **no_threads),
                 role: discord.PermissionOverwrite(manage_threads=True),          # so admins see every ticket
                 guild.me: discord.PermissionOverwrite(send_messages=True, send_messages_in_threads=True,
                                                       create_private_threads=True, manage_threads=True)}
-        greeters = [(settings.welcome_channel, "Start here: what this is, and how to begin.", read_only),
+        greeters = [(settings.welcome_channel, "Start here: what this is, and how to begin.", greeting),
                     (settings.faq_channel, "Questions and answers.", read_only),
                     (settings.commands_channel, "Type any command here. The first messages list them all.", {}),
                     (settings.tickets_channel, ("Something wrong, or a question? Tickets are private: only you and the "
-                                                "admins see yours."), desk)]
+                                                "admins see yours."), desk),
+                    (settings.patch_notes_channel, "What's new in the game.", read_only),
+                    (settings.tavern_channel, "Pull up a chair and talk. No commands here, and the DM isn't listening.",
+                     {guild.default_role: discord.PermissionOverwrite(use_application_commands=False, **no_threads)})]
         first = [name for name, _topic, _overwrites in greeters]
         wanted = [*greeters, (settings.adventures_channel, "Party threads: sessions are played here, one thread per party.",
                    threads_only),
@@ -140,6 +161,7 @@ async def _set_up(guild, member, settings: Settings, store, tree) -> str:
             if older and name in first:
                 above = [discord.utils.get(category.text_channels, name=n) for n in first[:first.index(name)]]
                 await _place_first(channel, category, [c for c in above if c is not None])
+        settled = await welcome_back(guild, settings, store)
     except discord.Forbidden:
         return NEEDS_PERMISSIONS
     lines = []
@@ -152,18 +174,21 @@ async def _set_up(guild, member, settings: Settings, store, tree) -> str:
     if not all(tickets.permissions_for(who).manage_threads for who in (role, guild.me)):
         lines.append(f"⚠️ In #{settings.tickets_channel}, give the {settings.admin_role} role and mine Manage Threads. Without "
                      "it the admins can't see tickets, or I can't lock them.")
-    return "\n".join(lines + await publish_notices(guild, store, settings, tree))
+    if too_strong:
+        lines.append(f"⚠️ I won't give out {', '.join(too_strong)}: there's a role by that name with permissions that not everyone "
+                     "has. Rename it, or take them away, then run /admin setup again.")
+    if settled:
+        lines.append(f"Gave {settled} player{'s' if settled > 1 else ''} their roles.")
+    lines += await publish_notices(guild, store, settings, tree)
+    if await post_patch_notes(guild, store, settings):
+        lines.append(f"Posted in #{settings.patch_notes_channel}.")
+    return "\n".join([*lines, "🚪 The door is closed to newcomers." if door_closed(guild) else OPEN_NOW])
 
 
 async def publish_notices(guild, store, settings: Settings, tree) -> list[str]:
     """Put up the welcome, the FAQ, the command list and the ticket desk, or bring them up to date: what's missing is posted, what changed
     is edited, what's no longer needed is deleted, and the rest is left alone. Returns what to tell the admin."""
-    server, defaults, ids = str(guild.id), Settings(), {}
-    for field in ("adventures_channel", "quest_channel", "party_finder_channel", "welcome_channel", "faq_channel",
-                  "commands_channel", "tickets_channel"):
-        found = discord.utils.get(guild.text_channels, name=getattr(settings, field))
-        if found is not None:                     # the words may use a channel's own name or its usual one
-            ids |= {getattr(defaults, field): found.id, getattr(settings, field): found.id}
+    server, ids = str(guild.id), channel_ids(guild, settings)
     begin = (Button("Wake in the White Void", f"isekai:welcome:{server}:begin", "success"),)
     welcome, no_welcome = read_notice(settings.welcome_file)
     faq, no_faq = read_notice(settings.faq_file)
@@ -489,6 +514,8 @@ async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
     if not answer and not interaction.response.is_done():   # everything went elsewhere: still answer Discord
         answer = [Reply(POSTED, ephemeral=True)]
     await send_replies(interaction, answer)
+    if any(r.wakes for r in replies):        # before their White Void: they may not see its channel yet
+        await wake(interaction, core.settings)
     for r in posts:                          # after the answer: Discord waits only three seconds for that
         await (post_call if r.call else post_quest)(core, interaction.guild, r)
     for r in replies:
@@ -500,6 +527,8 @@ async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
             await open_void_thread(core, interaction, r, core.settings)
     if nick := next((r.nick for r in replies if r.nick), None):
         await rename(interaction, nick)
+    if class_index := next((r.class_index for r in replies if r.class_index), None):
+        await arrive(interaction, core.settings, class_index)
 
 
 NICK_MAX = 32                                # Discord's limit
@@ -715,7 +744,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest|welcome|ticket):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest|welcome|ticket|door):(?P<rest>.+)"):
     """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 
@@ -728,14 +757,43 @@ class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
 
     async def callback(self, interaction) -> None:
         core: BotCore = interaction.client.core
+        if self.item.custom_id.startswith("isekai:door:"):
+            await press_door(core, interaction, self.item.custom_id)
+            return
         replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id,
                               is_admin=has_admin_role(interaction.user, core.settings),
                               display=getattr(interaction.user, "display_name", ""))
         await apply_replies(core, interaction, replies)
 
 
+ONLY_SETUP = "Only the server owner, or someone with Manage Server, can do that."
+
+
+async def press_door(core: BotCore, interaction, custom_id: str) -> None:
+    """The button under what closing the door will do."""
+    if custom_id != f"isekai:door:{interaction.guild_id}:close" or not can_run_setup(interaction.guild, interaction.user,
+                                                                                  core.settings):
+        await interaction.response.send_message(ONLY_SETUP, ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.followup.send(await close_door(interaction.guild, core.settings, core.store), ephemeral=True)
+
+
+class QuietTavernTree(app_commands.CommandTree):
+    """Every command but none in the tavern: Discord hides them there, except from admins."""
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        settings, where = self.client.settings, interaction.channel
+        names = (getattr(where, "name", None), getattr(getattr(where, "parent", None), "name", None))
+        if settings.tavern_channel not in names:
+            return True
+        if interaction.type is discord.InteractionType.application_command:
+            await interaction.response.send_message(f"🍺 The tavern is only for talk. Commands work everywhere else, such as "
+                                                    f"#{settings.commands_channel}.", ephemeral=True)
+        return False
+
+
 def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
-    tree = app_commands.CommandTree(bot)
+    tree = QuietTavernTree(bot)
     core = bot.core
 
     async def run(interaction: discord.Interaction, command: str, **args) -> None:
@@ -1055,6 +1113,20 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         report = await setup_server(interaction.guild, interaction.user, bot.settings, core.store, tree)
         await interaction.followup.send(report, ephemeral=True)
 
+    @admin.command(name="door", description="Hide everything but the welcome from newcomers, or show it (server owner)")
+    @app_commands.choices(setting=[app_commands.Choice(name="close", value="close"),
+                                   app_commands.Choice(name="open", value="open")])
+    async def admin_door(interaction: discord.Interaction, setting: str) -> None:
+        guild = interaction.guild
+        if not can_run_setup(guild, interaction.user, bot.settings):
+            await interaction.response.send_message(ONLY_SETUP, ephemeral=True)
+        elif setting == "close":
+            button = Button("Close the door", f"isekai:door:{guild.id}:close", "danger")
+            await interaction.response.send_message(door_preview(guild, bot.settings), view=make_view((button,)), ephemeral=True)
+        else:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            await interaction.followup.send(await open_door(guild), ephemeral=True)
+
     @admin.command(name="spend", description="This month's AI and image spend against the caps")
     async def admin_spend(interaction: discord.Interaction) -> None:
         await run(interaction, "admin_spend")
@@ -1185,6 +1257,11 @@ class IsekaiBot(discord.Client):
 
     async def on_ready(self) -> None:
         log.info("Connected as %s to %d server(s).", self.user, len(self.guilds))
+        for guild in self.guilds:
+            try:
+                await post_patch_notes(guild, self.core.store, self.settings)
+            except Exception:  # the game goes on without them
+                log.exception("The patch notes couldn't be posted")
 
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or message.guild is None:

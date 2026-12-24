@@ -254,10 +254,15 @@ class Reply:
     ticket: str | None = None    # with private_thread: it's this ticket's, so put the player's words in it and call
                                  # BotCore.ticket_thread_created instead; with admin: call BotCore.ticket_noticed
     nick: str | None = None      # give the player who's being answered this name on the server: a new character's
+    wakes: bool = False          # whoever is being answered becomes an Adventurer, before any thread is made
+    class_index: str | None = None   # with nick: the new character's class, for the player's role
     lock: str | None = None      # last of all: post the text (if any) in this thread, then lock and archive it
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
     job: portraits.Job | scenes.SceneJob | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
+
+
+WAKING = ("reincarnate", "pregen", "sibling")            # the commands that begin a character
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -378,9 +383,14 @@ class BotCore:
         try:
             if command.startswith("admin_"):
                 require_admin(is_admin, self.settings)
-            return handler(server, player, **args)
+            out = handler(server, player, **args)
         except (BotError, GiftError, ItemError) as e:
-            return [Reply(str(e), ephemeral=True)]
+            out = [Reply(str(e), ephemeral=True)]
+        # even when it refuses: someone who has a character may have left the server and come back
+        if command not in WAKING or not out:
+            return out
+        ch = self.store.character_of(server, player)
+        return [replace(out[0], wakes=True, class_index=ch.class_index if ch else None), *out[1:]]
 
     def _name(self, server: str, player: str) -> str:
         ch = self.store.character_of(server, player)
@@ -399,7 +409,7 @@ class BotCore:
         g = next(o for o in offers if o.id == ch.gift_id)
         return _replies(f"✨ {ch.name} wakes in this world. The goddess offered: {offered}.\n"
                         f"🌀 {ch.name} takes {g.name}, Rank {g.rank} ({RANK_WORDS[g.rank]}). See it with /status.",
-                        nick=ch.name)
+                        nick=ch.name, class_index=ch.class_index)
 
     def _cmd_status(self, server, player):
         ch = self.store.character_of(server, player)
@@ -628,7 +638,7 @@ class BotCore:
         out = _replies(lead, channel=c["thread"]) if lead else []
         out += _replies(render_status(self.srd, ch), channel=c["thread"], code=True)
         out += _replies(status_tour(self.srd, ch), channel=c["thread"])
-        arrival = _replies(arrival_text(ch), channel=c["thread"], nick=ch.name)
+        arrival = _replies(arrival_text(ch), channel=c["thread"], nick=ch.name, class_index=ch.class_index)
         if self.painter and load_profile(self.store, server, ch.name)["appearance"].strip():
             return out + arrival + [self._offer(server, player, ch.name, thread=c["thread"])]
         return out + arrival[:-1] + [replace(arrival[-1], archive=True)]

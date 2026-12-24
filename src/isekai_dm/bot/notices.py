@@ -42,6 +42,13 @@ def read_notice(path: str | Path) -> tuple[str, str]:
     return (text, "") if text else ("", f"{path} is empty")
 
 
+def patch_notes(text: str) -> list[tuple[str, str]]:
+    """(title, the note with its heading) for each `## ` heading, in the file's order. What's above the first is for
+    whoever edits the file."""
+    parts = re.split(r"^## ", text, flags=re.MULTILINE)[1:]
+    return [(part.split("\n", 1)[0].strip(), f"## {part.strip()}") for part in parts]
+
+
 def _pieces(line: str) -> list[str]:
     """A line in parts that fit, cut between words where there are any."""
     out = []

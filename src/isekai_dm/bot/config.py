@@ -26,6 +26,9 @@ class Settings:
     faq_channel: str = "faq"
     commands_channel: str = "commands"
     tickets_channel: str = "tickets"
+    tavern_channel: str = "the-tavern"       # only talk: no commands there
+    patch_notes_channel: str = "patch-notes"
+    adventurer_role: str = "Adventurer"      # what the welcome's button gives; behind a closed door it opens the rest
     batch_seconds: float = 4
     batch_max_seconds: float = 12
     pause_minutes: float = 30
@@ -42,6 +45,7 @@ class Settings:
     senpai_file: str = "lore/senpai.md"
     welcome_file: str = "lore/welcome.md"
     faq_file: str = "lore/faq.md"
+    patch_notes_file: str = "lore/patch-notes.md"
     dm_model: str = "claude-sonnet-5-5"
     helper_model: str = "claude-haiku-5-5"
     dm_effort: str = "low"
@@ -75,6 +79,9 @@ class Settings:
             faq_channel=env.get("FAQ_CHANNEL", "").strip() or d.faq_channel,
             commands_channel=env.get("COMMANDS_CHANNEL", "").strip() or d.commands_channel,
             tickets_channel=env.get("TICKETS_CHANNEL", "").strip() or d.tickets_channel,
+            tavern_channel=env.get("TAVERN_CHANNEL", "").strip() or d.tavern_channel,
+            patch_notes_channel=env.get("PATCH_NOTES_CHANNEL", "").strip() or d.patch_notes_channel,
+            adventurer_role=env.get("ADVENTURER_ROLE", "").strip() or d.adventurer_role,
             batch_seconds=float(env.get("BATCH_SECONDS") or d.batch_seconds),
             batch_max_seconds=float(env.get("BATCH_MAX_SECONDS") or d.batch_max_seconds),
             pause_minutes=float(env.get("PAUSE_MINUTES") or d.pause_minutes),
@@ -91,6 +98,7 @@ class Settings:
             senpai_file=env.get("SENPAI_FILE", "").strip() or d.senpai_file,
             welcome_file=env.get("WELCOME_FILE", "").strip() or d.welcome_file,
             faq_file=env.get("FAQ_FILE", "").strip() or d.faq_file,
+            patch_notes_file=env.get("PATCH_NOTES_FILE", "").strip() or d.patch_notes_file,
             dm_model=env.get("DM_MODEL", "").strip() or d.dm_model,
             helper_model=env.get("HELPER_MODEL", "").strip() or d.helper_model,
             dm_effort=env.get("DM_EFFORT", "").strip() or d.dm_effort,

@@ -208,6 +208,14 @@ class SqlStore:
         rows = self._exec("SELECT data FROM characters WHERE server = ? AND player = ? AND alive = 1", (server, player))
         return Character.from_dict(json.loads(rows[0][0])) if rows else None
 
+    def adventurers(self, server: str) -> dict[str, str | None]:
+        """Everyone who has or had a character here, or is making one: their living character's class, or None."""
+        rows = self._exec("SELECT player, alive, data FROM characters WHERE server = ? ORDER BY player", (server,))
+        found: dict[str, str | None] = {c["player"]: None for c in self.creations(server)}
+        for player, alive, data in rows:
+            found[player] = json.loads(data)["class_index"] if alive else found.get(player)
+        return found
+
     def character_named(self, server: str, name: str) -> tuple[str, Character] | None:
         rows = self._exec("SELECT player, data FROM characters WHERE server = ? AND name_key = ? AND alive = 1",
                           (server, _key(name)))

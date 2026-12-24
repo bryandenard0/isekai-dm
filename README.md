@@ -18,14 +18,16 @@ To run it on your own test server:
 
 1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
 2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History, Attach Files (the battle board is posted as an image) Manage Threads (so admins can see tickets, and closed ones are locked) and Manage Nicknames (so players go by their character's name). In Server Settings → Roles, put the bot's role above the players' roles, or it can't rename them.
-3. Channels: once the bot is running (step 5), the server owner runs `/admin setup`. It needs **Manage Channels** and **Manage Roles** for that one run (add them to the bot's role, then take them away again). It creates what is missing, in an **Isekai** category:
+3. Channels: once the bot is running (step 5), the server owner runs `/admin setup`. It needs **Manage Channels** for that one run, and **Manage Roles** for good (it gives players their roles). It creates what is missing, in an **Isekai** category:
    - `#welcome-to-aetheris`, `#faq`, `#commands` and `#tickets`: where a new player starts ([Welcome and help](#welcome-and-help)). `WELCOME_CHANNEL`, `FAQ_CHANNEL`, `COMMANDS_CHANNEL` and `TICKETS_CHANNEL` rename them.
+   - `#patch-notes` and `#the-tavern` (`PATCH_NOTES_CHANNEL`, `TAVERN_CHANNEL`): what's new, and a place just to talk.
    - `#adventures`: party threads, where sessions are played.
    - `#adventurers-guild` (`QUEST_CHANNEL`): the quest board; each quest is played in a thread under it.
    - `#white-void`: private character-creation threads. Only made when `VOID_CHANNEL` is set (for example `white-void`); otherwise those threads open in `#adventures`.
    - `#party-finder` (`PARTY_FINDER_CHANNEL`): players looking for a party post here.
    - `#isekai-admin`: hidden from everyone but admins, for sibling claims.
    - The `isekai-admin` role, given to whoever ran setup.
+   - The `Adventurer` role (`ADVENTURER_ROLE`) and one for each class ([Roles and the door](#roles-and-the-door)).
 
    Channels that already exist by name are left alone, so it is safe to run again; it also brings the bot's posts in the first four up to date. You can also make the channels by hand. A `#tickets` you make yourself needs the admin role to have **Manage Threads** in it, or only the player and the bot can see a ticket.
 4. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`. Leave `DATABASE_URL` empty to use a local SQLite file, or set a `postgresql://` address.
@@ -42,7 +44,7 @@ Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite
 
 ### Welcome and help
 
-`/admin setup` fills four channels, so someone who has just joined can start without asking. No AI is involved, and it costs nothing.
+`/admin setup` fills these channels, so someone who has just joined can start without asking. No AI is involved, and it costs nothing.
 
 - **`#welcome-to-aetheris`** says what to expect, step by step. Its button, **Wake in the White Void**, does what `/reincarnate` does.
 - **`#faq`** answers the questions new players ask.
@@ -53,7 +55,15 @@ Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite
 - **Closing:** the player or an admin presses **Close**, or uses **`/ticket close`** in the thread. The thread is locked. Deleting a ticket's thread closes the ticket too. **`/admin tickets`** lists what's open.
 - **What's kept:** what people write in a ticket stays in Discord. The database holds only who opened it, the kind, when, and who closed it, and forgets that 90 days after it's closed.
 
-`isekai-dm bot --dry-run welcome` prints the four channels and a ticket's life, offline.
+`isekai-dm bot --dry-run welcome` prints what those channels say and a ticket's life, offline.
+
+### Roles and the door
+
+- **Adventurer:** pressing the welcome's button (or `/reincarnate`, or `/character pregen`) gives the role at once. It's kept through death, and given again to someone who left and came back.
+- **Class roles:** a finished character gives its player a coloured role such as Fighter, in place of the last one. None of these roles has any permissions, and the bot never gives out a role by the same name that does.
+- **The door:** `/admin door close` shows what will happen, with a button. Once it's pressed, anyone without a role sees only the welcome, on the whole server, until they press its button. It won't close if newcomers would be stuck. `/admin door open` undoes it. Setup never closes it.
+- **`#the-tavern`** is only for talk: the bot refuses its commands there, and the DM never reads it.
+- **`#patch-notes`:** the bot posts each `## ` heading of [lore/patch-notes.md](lore/patch-notes.md) once, when it starts after a deploy. No AI, no cost.
 
 ### Admins
 

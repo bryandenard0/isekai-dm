@@ -13,6 +13,9 @@ The campaign needs at least 2 players. Once you've graduated from the tutorial, 
 **Can I have more than one character?**
 One living character at a time. `/character retire` ends one's story for good, so you can begin another.
 
+**Where can we just talk?**
+In #the-tavern. There are no commands there, and the DM isn't listening. What's new in the game is posted in #patch-notes.
+
 ## Playing
 **How do I say what I do?**
 Write it in your party's thread while a session is on: "I ask the ferryman about the bell." In a fight, commands such as `/attack` and `/move` work too, and a message that starts with ( is only table talk.

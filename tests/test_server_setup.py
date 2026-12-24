@@ -12,6 +12,7 @@ discord = pytest.importorskip("discord")
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.discord_app import IsekaiBot, can_run_setup, setup_server
+from isekai_dm.bot.server_roles import CLASS_ROLES
 from isekai_dm.bot.store import SqliteStore
 
 IDS = itertools.count(100)
@@ -19,8 +20,14 @@ ERROR = SimpleNamespace(status=403, reason="No")
 
 
 class FakeRole:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, name, permissions=None, colour=None, guild=None):
+        self.name, self.permissions, self.colour = name, permissions or discord.Permissions(), colour
+        self.guild, self.managed = guild, False
+
+    async def edit(self, permissions, reason=None):
+        self.guild._check()
+        self.permissions = permissions
+        self.guild.edited.append(self.name)
 
 
 class FakeCategory:
@@ -63,6 +70,13 @@ class FakeText:
     def permissions_for(self, who):
         return SimpleNamespace(manage_threads=bool(self.overwrites.get(who) and self.overwrites[who].manage_threads))
 
+    def overwrites_for(self, who):
+        return self.overwrites.get(who) or discord.PermissionOverwrite()
+
+    async def set_permissions(self, who, overwrite, reason=None):
+        self.guild._check()
+        self.overwrites[who] = overwrite
+
     async def move(self, beginning, offset, reason=None):
         """As discord.py does it: from what's cached, which hears of a move a moment later."""
         cached = list(self.guild.text_channels)
@@ -72,27 +86,48 @@ class FakeText:
 
 
 class FakeMember:
-    def __init__(self, uid, roles=(), manage_guild=False):
-        self.id, self.roles, self.added = uid, list(roles), []
+    def __init__(self, uid, roles=(), manage_guild=False, refuses=False):
+        self.id, self.roles, self.added, self.refuses = uid, list(roles), [], refuses
         self.guild_permissions = SimpleNamespace(manage_guild=manage_guild, administrator=False)
 
-    async def add_roles(self, role, reason=None):
-        self.roles.append(role)
-        self.added.append(role.name)
+    async def add_roles(self, *roles, reason=None):
+        if self.refuses:
+            raise discord.Forbidden(ERROR, "Missing Permissions")
+        for role in roles:
+            self.roles.append(role)
+            self.added.append(role.name)
+
+    async def remove_roles(self, *roles, reason=None):
+        self.roles = [r for r in self.roles if r not in roles]
 
 
 class FakeGuild:
-    def __init__(self, owner_id=1, channels=(), roles=(), forbid=False):
+    def __init__(self, owner_id=1, channels=(), roles=(), forbid=False, members=()):
         self.id, self.owner_id, self.text_channels, self.roles = 7, owner_id, list(channels), list(roles)
-        self.categories, self.default_role, self.me, self.forbid = [], FakeRole("@everyone"), FakeMember(99), forbid
+        everyone = discord.Permissions(view_channel=True, send_messages=True)
+        self.categories, self.default_role, self.forbid = [], FakeRole("@everyone", everyone, guild=self), forbid
+        self.members, self.edited = list(members), []
+        for thing in (*self.text_channels, *self.roles):
+            thing.guild = self
+        self.me = FakeMember(99, roles=[self.default_role, FakeRole("Isekai-DM", everyone)])
+
+    @property
+    def channels(self):
+        return self.text_channels
+
+    async def fetch_member(self, uid):
+        for m in self.members:
+            if m.id == uid:
+                return m
+        raise discord.NotFound(ERROR, "Unknown Member")
 
     def _check(self):
         if self.forbid:
             raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Permissions")
 
-    async def create_role(self, name, reason=None):
+    async def create_role(self, name, permissions=None, colour=None, reason=None):
         self._check()
-        role = FakeRole(name)
+        role = FakeRole(name, permissions, colour, self)
         self.roles.append(role)
         return role
 
@@ -110,7 +145,8 @@ class FakeGuild:
 
 
 SETTINGS = Settings(void_channel="white-void")
-GREETERS = ["welcome-to-aetheris", "faq", "commands", "tickets"]
+GREETERS = ["welcome-to-aetheris", "faq", "commands", "tickets", "patch-notes", "the-tavern"]
+NEW_ROLES = ["Adventurer", *CLASS_ROLES.values()]
 
 
 def _run(guild, member, settings=SETTINGS, store=None):
@@ -135,7 +171,7 @@ def test_setup_builds_the_category_channels_and_role():
     assert cat.name == "Isekai"
     assert [(c.name, c.category) for c in guild.text_channels] == [
         *((name, cat) for name in GREETERS), ("adventures", cat), ("adventurers-guild", cat), ("white-void", cat), ("party-finder", cat), ("isekai-admin", cat)]
-    assert [r.name for r in guild.roles] == ["isekai-admin"] and owner.added == ["isekai-admin"]
+    assert [r.name for r in guild.roles] == ["isekai-admin", *NEW_ROLES] and owner.added == ["isekai-admin"]
     assert "Created" in report and "#party-finder" in report and "#white-void" in report
 
 
@@ -160,7 +196,7 @@ def test_setup_leaves_what_already_exists():
     owner = FakeMember(1, roles=[guild.roles[0]])
     report = _run(guild, owner)
     assert [c.name for c in guild.text_channels].count("adventures") == 1
-    assert len(guild.roles) == 1 and owner.added == []
+    assert len(guild.roles) == 1 + len(NEW_ROLES) and owner.added == []
     assert "#adventurers-guild" in report.split("Already there")[0]           # an older server gains the new one
     assert "Already there: role isekai-admin, #adventures." in report
     again = _run(guild, owner)
@@ -230,7 +266,7 @@ def test_setup_twice(words):
     _run(guild, FakeMember(1), words, store)
     before = posts(guild)
     _run(guild, FakeMember(1), words, store)
-    assert posts(guild) == before and len(guild.text_channels) == 9
+    assert posts(guild) == before and len(guild.text_channels) == 11
 
 
 def test_a_changed_file(words, tmp_path):
@@ -280,7 +316,7 @@ def test_a_deleted_channel(words):
     _run(guild, FakeMember(1), words, store)
     guild.text_channels.remove(channel(guild, "faq"))
     _run(guild, FakeMember(1), words, store)
-    assert [c.name for c in guild.text_channels][:4] == GREETERS and len(channel(guild, "faq").posts) == 3
+    assert [c.name for c in guild.text_channels][:6] == GREETERS and len(channel(guild, "faq").posts) == 3
     [hello] = channel(guild, "welcome-to-aetheris").posts
     assert f"<#{channel(guild, 'faq').id}>" in hello.content                    # its link follows
 
@@ -291,7 +327,7 @@ def test_an_older_server(words):
     guild.text_channels = [c for c in guild.text_channels if c.name not in GREETERS]
     old = list(guild.text_channels)
     report = _run(guild, FakeMember(1), words, SqliteStore())
-    assert [c.name for c in guild.text_channels[:4]] == GREETERS and guild.text_channels[4:] == old
+    assert [c.name for c in guild.text_channels[:6]] == GREETERS and guild.text_channels[6:] == old
     assert report.startswith("Created: #welcome-to-aetheris, #faq, #commands, #tickets")
 
 
@@ -343,7 +379,7 @@ def test_missing_permissions(words):
     _run(guild, FakeMember(1), words, store)
     guild.forbid = False
     _run(guild, FakeMember(1), words, store)
-    assert len(guild.text_channels) == 9 and channel(guild, "welcome-to-aetheris").posts
+    assert len(guild.text_channels) == 11 and channel(guild, "welcome-to-aetheris").posts
 
 
 def test_renamed_channels_are_linked(words):
