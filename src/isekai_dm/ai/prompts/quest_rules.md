@@ -8,6 +8,8 @@ is played in one sitting of about an hour, in four or five scenes, by strangers 
 - Each quest puts whoever takes it before a personal choice, with something to lose besides their life.
 - Anyone may take a quest: never need a particular character's past.
 - A solo quest suits one person alone. An adventure works for two people or for four.
+- A raid suits five to eight. It is a threat to a whole place, with guards to get past and one boss behind it, of the
+  kind asked for. Name that boss in `boss_name`; leave it empty for any other quest.
 - At least one quest of the set can be finished without a fight. Harder ones promise more danger.
 - Every name is original: nothing from anime, manga, games or novels, or from D&D books beyond the free SRD rules.
 - Promise no reward, level or item. The game decides those.

@@ -9,10 +9,10 @@ import random
 from collections import Counter
 from dataclasses import replace
 
-from isekai_dm.ai.quest_ai import QuestTextError, clean_quest
+from isekai_dm.ai.quest_ai import BOSS_WORDS, QuestTextError, clean_boss, clean_quest
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import month_totals
-from isekai_dm.bot.parties import leave_group, member_names, party_of, quest_group, title_of
+from isekai_dm.bot.parties import leave_group, member_names, party_of, quest_group, raid_seat, title_of
 from isekai_dm.bot.profiles import load_profile
 from isekai_dm.bot.rests import rest_between_sessions
 from isekai_dm.bot.sessions import close_session
@@ -23,13 +23,18 @@ from isekai_dm.rules.quests import can_die, quest_reward
 from isekai_dm.rules.treasure import share
 from isekai_dm.srd import Srd
 
-BOARD = {"solo": ("easy", "normal", "hard", "deadly"), "adventure": ("easy", "normal", "normal", "hard")}
-SEATS = {"solo": (1, 1), "adventure": (2, 4)}       # the fewest and the most players
+RAID = "raid"
+BOARD = {"solo": ("easy", "normal", "hard", "deadly"), "adventure": ("easy", "normal", "normal", "hard"),
+         RAID: ("hard",)}
+SEATS = {"solo": (1, 1), "adventure": (2, 4), RAID: (5, 8)}       # the fewest and the most players
 RESTOCK, RETRY = 86400.0, 3600.0                    # seconds until the board may be filled again; after a failed call
 EXPIRES, FORGOTTEN = 14 * 86400.0, 90 * 86400.0     # an open quest nobody takes; an ended one's record
+RAID_REST, RAID_EXPIRES = 7 * 86400.0, 30 * 86400.0  # after one raid ends, before the next; one nobody joins
+BOSS_KINDS = tuple(BOSS_WORDS)                       # raids take these in turn
 QUEST_STOP = 0.8                                    # of the month's AI limit: past it no quest starts and none is written
 LEAST_POSTS = {"success": 25, "failure": 6}         # the players' messages before the DM may end it so
 THREAD_WAIT = 60.0                                  # seconds a quest waits for its thread
+KIND_NAMES = {"solo": "A solo quest", "adventure": "An adventure", RAID: "A raid"}
 TITLES_TOLD = 30                                    # how many past titles the writer is told not to repeat
 
 
@@ -50,11 +55,15 @@ def stopped(store, server: str, settings, now: float) -> bool:
 # --- what players read (never the goal or the secret) ------------------------------------------------------
 def headline(quest: dict) -> str:
     """"Adventure · Hard", with a skull for a Deadly one."""
+    if quest["kind"] == RAID:
+        return "⚔️ Raid"
     line = f"{quest['kind'].title()} · {quest['difficulty'].title()}"
     return f"☠ {line}" if quest["difficulty"] == "deadly" else line
 
 
 def danger(quest: dict) -> str:
+    if quest["kind"] == RAID:
+        return "You can die here only if the whole raid falls."
     return "You can die here." if can_die(quest) else "You can't die here."
 
 
@@ -78,8 +87,9 @@ def post_text(store, server: str, quest: dict) -> str:
         return f"{head}\nTaken by {', '.join(member_names(store, server, group)) or 'nobody now'}."
     waiting = member_names(store, server, group_of(store, server, quest["id"]) or {"members": []})
     here = f"\nHere: {', '.join(waiting)}" if waiting else ""
+    foe = f"👑 {quest['boss_name']}, {BOSS_WORDS[quest['boss']]}. " if quest["kind"] == RAID else ""
     return (f"{head} · {seats_text(store, server, quest)}\n{quest['giver']}, {quest['place']}: {quest['hook']}\n"
-            f"{danger(quest)}{here}")
+            f"{foe}{danger(quest)}{here}")
 
 
 # --- the board -------------------------------------------------------------------------------------------
@@ -87,11 +97,21 @@ def on_board(store, server: str) -> list[dict]:
     return [q for q in store.quests(server) if q["status"] == "open"]
 
 
-def wanted(store, server: str) -> list[tuple[str, str]]:
-    """The board's empty places, as (kind, difficulty). Quests an admin added take none."""
-    full = Counter((kind, d) for kind, ds in BOARD.items() for d in ds)
-    full.subtract((q["kind"], q["difficulty"]) for q in on_board(store, server) if q["by"] == "board")
-    return [place for place, n in full.items() for _ in range(n)]
+def wanted(store, server: str, now: float) -> list[tuple[str, str]]:
+    """The board's empty places, as (kind, difficulty). Quests an admin added take none, but there's one raid at a time,
+    whoever wrote it."""
+    full = Counter((kind, d) for kind, ds in BOARD.items() if kind != RAID for d in ds)
+    full.subtract((q["kind"], q["difficulty"]) for q in on_board(store, server)
+                  if q["by"] == "board" and q["kind"] != RAID)
+    resting = any(q["status"] != "ended" or now - q["at"] < RAID_REST
+                  for q in store.quests(server) if q["kind"] == RAID)
+    return [place for place, n in full.items() for _ in range(n)] + ([] if resting else [(RAID, *BOARD[RAID])])
+
+
+def next_boss(store, server: str) -> str:
+    """The kind of boss after the last raid's."""
+    last = store.load_board(server).get("boss")
+    return BOSS_KINDS[(BOSS_KINDS.index(last) + 1) % len(BOSS_KINDS)] if last in BOSS_KINDS else BOSS_KINDS[0]
 
 
 def titles(store, server: str) -> list[str]:
@@ -99,13 +119,15 @@ def titles(store, server: str) -> list[str]:
 
 
 def expire(store, server: str, now: float) -> list[dict]:
-    """End the open quests nobody has taken in 14 days, and forget long-ended ones. Returns those just ended."""
+    """End the open quests nobody has taken in 14 days (a raid, in 30), and forget long-ended ones. Returns those just
+    ended."""
     gone = []
     with store.locked():
         for q in store.quests(server):
             if q["status"] == "ended" and now - q["at"] > FORGOTTEN:
                 store.delete_quest(server, q["id"])
-            elif q["status"] == "open" and now - q["at"] > EXPIRES and group_of(store, server, q["id"]) is None:
+            elif q["status"] == "open" and now - q["at"] > (RAID_EXPIRES if q["kind"] == RAID else EXPIRES) \
+                    and group_of(store, server, q["id"]) is None:
                 q.update(status="ended", outcome="expired", at=now)
                 store.save_quest(server, q)
                 gone.append(q)
@@ -113,7 +135,7 @@ def expire(store, server: str, now: float) -> list[dict]:
 
 
 def needs_restock(store, server: str, now: float) -> bool:
-    return now >= store.load_board(server)["next"] and bool(wanted(store, server))
+    return now >= store.load_board(server)["next"] and bool(wanted(store, server, now))
 
 
 def claim_restock(store, server: str, now: float) -> list[tuple[str, str]]:
@@ -122,7 +144,7 @@ def claim_restock(store, server: str, now: float) -> list[tuple[str, str]]:
         if not needs_restock(store, server, now):
             return []
         store.update_board(server, lambda b: b.update(next=now + RESTOCK))
-        return wanted(store, server)
+        return wanted(store, server, now)
 
 
 def restock_failed(store, server: str, now: float) -> None:
@@ -133,16 +155,22 @@ def add_quest(store, server: str, quest: dict, by: str, now: float) -> dict:
     """Put a quest on the board, whoever wrote it. Raises BotError."""
     kind, difficulty = quest.get("kind"), quest.get("difficulty")
     if kind not in BOARD:
-        raise BotError("A quest is solo or an adventure.")
+        raise BotError("A quest is solo, an adventure or a raid.")
     if difficulty not in BOARD[kind]:
-        raise BotError(f"{'A solo quest' if kind == 'solo' else 'An adventure'} is {', '.join(dict.fromkeys(BOARD[kind]))}.")
+        raise BotError(f"{KIND_NAMES[kind]} is {', '.join(dict.fromkeys(BOARD[kind]))}.")
     try:
         text = clean_quest(quest)
+        if kind == RAID:
+            text |= clean_boss(quest, quest.get("boss") or "")
     except QuestTextError as e:
         raise BotError(str(e)) from e
     with store.locked():
         if any(q["title"].casefold() == text["title"].casefold() for q in store.quests(server) if q["status"] != "ended"):
             raise BotError(f"There's already a quest called {text['title']}.")
+        if kind == RAID:
+            if any(q["kind"] == RAID and q["status"] != "ended" for q in store.quests(server)):
+                raise BotError("There's one raid at a time, and one is already up.")
+            store.update_board(server, lambda b: b.update(boss=text["boss"]))
         made = {"id": store.next_quest_id(server), **text, "kind": kind, "difficulty": difficulty, "status": "open",
                 "by": by, "at": now, "message": None, "fights": 0, "outcome": None, "owed": {}}
         store.save_quest(server, made)
@@ -204,6 +232,13 @@ def may_join(store, server: str, player: str, quest_id: str) -> dict:
     if not load_profile(store, server, ch.name).get("graduated"):
         raise BotError(f"Quests are for graduates. {ch.name} graduates at the tournament, once the party reaches level 3 "
                        "in the campaign.")
+    if quest["kind"] == RAID:                        # a seat in one waits beside other quests
+        group = group_of(store, server, quest_id) or {"members": []}
+        if player in group["members"]:
+            raise BotError("You're already in this raid. /quest leave gives up your seat.")
+        if len(group["members"]) >= SEATS[RAID][1]:
+            raise BotError(f"The raid is full: {SEATS[RAID][1]} have joined. Look again later, in case someone leaves.")
+        return quest
     mine = quest_group(store, server, player)
     if mine is not None:
         here = "You're already waiting for this one" if mine["quest"] == quest_id else f"You already have a quest, {mine['title']}"
@@ -224,7 +259,7 @@ def join_quest(store, server: str, player: str, quest_id: str, now: float, close
             "name": quest_name(quest_id), "quest": quest_id, "title": quest["title"], "leader": player, "members": [],
             "invites": [], "thread": None}
         players = [*group["members"], player]
-        full = len(players) >= SEATS[quest["kind"]][1]
+        full = quest["kind"] != RAID and len(players) >= SEATS[quest["kind"]][1]     # a raid is called together
         if full:
             _may_start(store, server, players, closed)
         group["members"] = players
@@ -294,13 +329,25 @@ def lapse_starting(store, server: str, now: float) -> list[dict]:
     return late
 
 
+def leave_raid(store, server: str, player: str) -> dict:
+    """Give up a seat in the raid that hasn't started. Returns the raid. Raises BotError."""
+    with store.locked():
+        group = raid_seat(store, server, player)
+        if group is None:
+            raise BotError("You're not on a quest.")
+        if not leave_group(store, server, group, player)["members"]:
+            store.delete_party(server, group["name"])
+        return store.load_quest(server, group["quest"])
+
+
 def leave_quest(store, server: str, player: str, now: float) -> dict:
-    """Give up the quest they wait for or are on. Returns it as it was. Raises BotError: not while dying."""
+    """Give up the quest they wait for or are on or, without one, their seat in a raid. Returns it as it was. Raises
+    BotError: not while dying."""
     from isekai_dm.bot.fights import step_out
     with store.locked():
         group = quest_group(store, server, player)
         if group is None:
-            raise BotError("You're not on a quest.")
+            return leave_raid(store, server, player)
         quest = store.load_quest(server, group["quest"])
         if quest["status"] == "starting":
             raise BotError(f"{quest['title']} is just starting. Try again in a moment.")

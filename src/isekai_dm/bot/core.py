@@ -114,6 +114,7 @@ from isekai_dm.bot.parties import (
     party_of,
     playing_with,
     quest_group,
+    raid_seat,
     roster_lines,
     set_thread,
 )
@@ -812,7 +813,7 @@ class BotCore:
 
     def _waited_for(self, server: str, players: list[str]) -> list[dict]:
         """The open quests these players wait for: their posts change when the players are gone."""
-        ids = {g["quest"] for p in players if (g := quest_group(self.store, server, p))}
+        ids = {g["quest"] for p in players for find in (quest_group, raid_seat) if (g := find(self.store, server, p))}
         return [q for i in sorted(ids) if (q := self.store.load_quest(server, i))["status"] == "open"]
 
     def _void_message(self, server: str, player: str, c: dict, text: str) -> list[Reply]:
@@ -2262,10 +2263,14 @@ class BotCore:
         """A Join press or /quest take. A Deadly one asks first."""
         quest = quests.may_join(self.store, server, player, quest_id)
         who = self._name(server, player)
-        if quest["difficulty"] == "deadly" and not sure:
+        if (quest["difficulty"] == "deadly" or quest["kind"] == quests.RAID) and not sure:
             key = f"isekai:quest:{server}:{quest_id}"
-            return [Reply(f"☠ **{quest['title']}** is Deadly. If {who} falls and doesn't get up, {who} dies for good, items and "
-                          "all. Leaving a fight while still standing saves them, but gives up the quest and its reward.",
+            warning = (f"⚔️ **{quest['title']}** is a raid. Whoever falls is out cold until someone heals them or the "
+                       f"fight is won. If the whole raid falls, {who} can die for good, items and all."
+                       if quest["kind"] == quests.RAID else
+                       f"☠ **{quest['title']}** is Deadly. If {who} falls and doesn't get up, {who} dies for good, items "
+                       "and all. Leaving a fight while still standing saves them, but gives up the quest and its reward.")
+            return [Reply(warning,
                           ephemeral=True, buttons=(Button("I'm sure", f"{key}:sure:{player}", "danger"),
                                                    Button("Not today", f"{key}:no:{player}")))]
         group, starts = quests.join_quest(self.store, server, player, quest_id, self.clock(), self._no_new_quests(server))
@@ -2273,9 +2278,13 @@ class BotCore:
         if starts:
             return [self._begin_now(server, quest, ephemeral=not sure, edit=sure), post]
         n, (fewest, most) = len(group["members"]), quests.SEATS[quest["kind"]]
-        ready = "Anyone in it can press Start." if n >= fewest else f"It can start with {fewest}."
+        if quest["kind"] == quests.RAID:
+            ready = ("Anyone in it can press Call everyone." if n >= fewest else
+                     f"It can be called together once {fewest} are in.")
+        else:
+            ready = "Anyone in it can press Start." if n >= fewest else f"It can start with {fewest}."
         return [Reply(f"You're in for {quest['title']}: {n} of {most}. {ready} /quest leave gives up your place.",
-                      ephemeral=True), post]
+                      ephemeral=True, edit=sure), post]
 
     def _quest_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
         target, _, rest = custom_id.removeprefix("isekai:quest:").partition(":")
@@ -2291,6 +2300,12 @@ class BotCore:
                 if mine is None or mine["quest"] != quest_id:
                     raise BotError("Only someone who has joined can start it. Press Join first.")
                 return self._cmd_quest_start(server, player)
+            if choice == "leave":
+                seat = raid_seat(self.store, server, player)
+                if seat is None or seat["quest"] != quest_id:
+                    raise BotError("You haven't joined this raid.")
+                raid = quests.leave_raid(self.store, server, player)
+                return [Reply(f"You've left {raid['title']}.", ephemeral=True), self._quest_post(server, raid)]
             return self._join_quest(server, player, quest_id, sure=choice == "sure")
         except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
@@ -2337,7 +2352,9 @@ class BotCore:
         if quest["status"] == "open":
             buttons = (Button("Join", f"{key}:join", "success"),)
             group = quests.group_of(self.store, server, quest["id"])
-            if group and len(group["members"]) >= quests.SEATS["adventure"][0]:
+            if quest["kind"] == quests.RAID:
+                buttons += (Button("Leave", f"{key}:leave"),) if group else ()
+            elif group and len(group["members"]) >= quests.SEATS["adventure"][0]:
                 buttons += (Button("Start", f"{key}:start"),)
         return Reply(quests.post_text(self.store, server, quest), board=quest["id"], server=server, buttons=buttons,
                      message_id=quest["message"])
@@ -2358,7 +2375,7 @@ class BotCore:
                          f"{q['hook']} {quests.danger(q)}")
         if len(lines) == shown:
             lines.append("The board is empty.")
-        if quests.wanted(self.store, server):
+        if quests.wanted(self.store, server, now):
             why = self._no_new_quests(server)
             if why:
                 lines.append(f"No new quests are being written: {why}.")
@@ -2374,7 +2391,8 @@ class BotCore:
         if not places:
             return []
         try:
-            written = self.dm.write_quests(server, places, quests.titles(self.store, server))
+            written = self.dm.write_quests(server, places, quests.titles(self.store, server),
+                                           quests.next_boss(self.store, server))
         except (DMClientError, ValueError) as e:
             log.warning("No quests were written on %s: %s", server, e)
             written = None

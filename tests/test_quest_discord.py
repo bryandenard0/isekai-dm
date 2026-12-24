@@ -164,9 +164,10 @@ def test_admin_quests(core, board):
     text = {"title": "The Lamp", "kind": "adventure", "difficulty": "easy", "giver": "Old Wen", "place": "Saltmere",
             "hook": "A lamp goes out.", "goal": "Light it.", "secret": "Moths."}
     assert "admin" in run(core, P1, "admin_quest_add", board, **text).sent[0][1].lower() and board.sent == []
-    before = len(wanted(core.store, G))
+    before = len(wanted(core.store, G, core.clock()))
     run(core, P1, "admin_quest_add", board, roles=["isekai-admin"], **text)
-    assert "The Lamp" in board.sent[0] and len(wanted(core.store, G)) == before == 8 and core.dm.client.requests == []
+    assert "The Lamp" in board.sent[0] and core.dm.client.requests == []
+    assert len(wanted(core.store, G, core.clock())) == before == 9
     refused = run(core, P1, "admin_quest_add", board, roles=["isekai-admin"], **{**text, "title": "X", "difficulty": "deadly"})
     assert "easy, normal, hard" in refused.sent[0][1]
     assert core.quest_choices(G, "lam") == ["The Lamp"]
@@ -185,7 +186,7 @@ def test_first_look_answers_in_time(core, board):
     i = run(core, P3, "quest_board", board, client=client)
     assert "being written" in i.sent[0][1] and i.sent[0][2] and core.dm.client.requests == [] and board.sent == []
     asyncio.run(post_replies(client, core.tick([G])))
-    assert len(board.sent) == 8 and all(q["message"] for q in core.store.quests(G))
+    assert len(board.sent) == 9 and all(q["message"] for q in core.store.quests(G))
     assert "Quest 1" in run(core, P3, "quest_board", board).sent[0][1]
 
 

@@ -6,11 +6,13 @@ from importlib.resources import files
 from isekai_dm.ai.client import DMRequest
 from isekai_dm.ai.wrapup import trim_words
 
-BOARD_MAX_TOKENS = 3500
+BOARD_MAX_TOKENS = 4000
 SHORT = 60                                         # letters in a title, a giver or a place
 WORDS = {"hook": 50, "goal": 25, "secret": 50}
 FIELDS = ("title", "giver", "place", "hook", "goal", "secret")
-KIND_WORDS = {"solo": "solo (1 player)", "adventure": "adventure (2 to 4 players)"}
+KIND_WORDS = {"solo": "solo (1 player)", "adventure": "adventure (2 to 4 players)", "raid": "raid (5 to 8 players)"}
+BOSS_WORDS = {"giant": "a giant", "beast": "a beast", "undead": "one of the undead", "deep": "a creature from the deep",
+              "outlaw": "an outlaw"}
 
 FINISH_TOOL = {
     "name": "finish_quest",
@@ -33,7 +35,7 @@ _STR = {"type": "string"}
 BOARD_SCHEMA = {
     "type": "object",
     "properties": {"quests": {"type": "array", "items": {
-        "type": "object", "properties": {k: _STR for k in FIELDS}, "required": list(FIELDS),
+        "type": "object", "properties": {k: _STR for k in (*FIELDS, "boss_name")}, "required": [*FIELDS, "boss_name"],
         "additionalProperties": False}}},
     "required": ["quests"], "additionalProperties": False,
 }
@@ -47,10 +49,12 @@ def quest_rules() -> str:
     return files("isekai_dm.ai").joinpath("prompts", "quest_rules.md").read_text(encoding="utf-8").strip()
 
 
-def board_request(*, model: str, primer: str, bible: str, wanted: list[tuple[str, str]], titles: list[str]) -> DMRequest:
-    """Ask for one quest for each (kind, difficulty) in `wanted`, in that order."""
+def board_request(*, model: str, primer: str, bible: str, wanted: list[tuple[str, str]], titles: list[str],
+                  boss: str = "") -> DMRequest:
+    """Ask for one quest for each (kind, difficulty) in `wanted`, in that order. `boss`: the kind of a raid's."""
     parts = ["## Write these quests, in this order",
-             *(f"{n}. {KIND_WORDS[kind]}, {difficulty}" for n, (kind, difficulty) in enumerate(wanted, 1))]
+             *(f"{n}. {KIND_WORDS[kind]}, {difficulty}{f', boss: {BOSS_WORDS[boss]}' if kind == 'raid' else ''}"
+               for n, (kind, difficulty) in enumerate(wanted, 1))]
     if titles:
         parts += ["", "## Already used: write nothing like these", *(f"- {t}" for t in titles)]
     system = "\n\n".join(p for p in (quest_rules(), f"# World primer\n\n{primer}", bible) if p)
@@ -75,7 +79,17 @@ def clean_quest(raw: dict) -> dict:
     return out
 
 
-def read_board(raw, wanted: list[tuple[str, str]], titles: list[str]) -> list[dict]:
+def clean_boss(raw: dict, boss: str) -> dict:
+    """What a raid has besides: its boss's kind and name. Raises QuestTextError."""
+    name = raw.get("boss_name")
+    if boss not in BOSS_WORDS:
+        raise QuestTextError(f"A raid's boss is one of: {', '.join(BOSS_WORDS)}.")
+    if not isinstance(name, str) or not name.strip():
+        raise QuestTextError("A raid needs its boss's name.")
+    return {"boss": boss, "boss_name": _short(name)}
+
+
+def read_board(raw, wanted: list[tuple[str, str]], titles: list[str], boss: str = "") -> list[dict]:
     """The writer's quests, each with the kind and difficulty asked for in its place. A bad one is left out."""
     found = raw.get("quests") if isinstance(raw, dict) else None
     if not isinstance(found, list):
@@ -84,6 +98,8 @@ def read_board(raw, wanted: list[tuple[str, str]], titles: list[str]) -> list[di
     for (kind, difficulty), item in zip(wanted, found, strict=False):
         try:
             quest = clean_quest(item)
+            if kind == "raid":
+                quest |= clean_boss(item, boss)
         except QuestTextError:
             continue
         if quest["title"].casefold() not in used:

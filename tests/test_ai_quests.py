@@ -30,7 +30,8 @@ def item(title="The Bell Under the Quay", **more):
 
 
 def full(prefix="Quest"):
-    return {"quests": [item(f"{prefix} {n}") for n in range(8)]}
+    """A whole board: eight quests, and a raid."""
+    return {"quests": [*(item(f"{prefix} {n}") for n in range(8)), item(f"{prefix} raid", boss_name="Old Grist")]}
 
 
 def make(srd, *script, t=1_000_000.0):
@@ -58,7 +59,7 @@ def test_the_request():
     assert "Aetheris at peace." in system and "Old Wen" in system and quest_rules() in system
     assert "1. solo (1 player), deadly" in user and "2. adventure (2 to 4 players), easy" in user
     assert "The Lost Cart" in user and r.output_schema["additionalProperties"] is False
-    assert len(quest_rules().split()) < 260
+    assert len(quest_rules().split()) < 280
 
 
 def test_read_board():
@@ -82,7 +83,7 @@ def test_only_when_looked_at(srd):
     assert not client.requests
     look(core)
     look(core, "102")
-    assert len(client.requests) == 1 and len(core.store.quests(G)) == 8
+    assert len(client.requests) == 1 and len(core.store.quests(G)) == 9
 
 
 def test_the_mix(srd):
@@ -133,7 +134,7 @@ def test_a_failed_call_is_tried_again_in_an_hour(srd):
     assert len(client.requests) == 1 and core.store.quests(G) == []
     clock.t += 3600
     look(core)
-    assert len(core.store.quests(G)) == 8
+    assert len(core.store.quests(G)) == 9
 
 
 def test_the_writer_reads_the_bible_and_no_player(srd):
@@ -161,4 +162,25 @@ def test_add_quest(srd):
     qs.add_quest(s, G, {**item(), "kind": "solo", "difficulty": "easy"}, "admin:9", 1.0)
     with pytest.raises(BotError, match="already a quest"):
         qs.add_quest(s, G, {**item(), "kind": "solo", "difficulty": "hard"}, "admin:9", 1.0)
-    assert len(qs.wanted(s, G)) == 8                    # an admin's quest takes no place on the board
+    assert len(qs.wanted(s, G, 1.0)) == 9               # an admin's quest takes no place on the board
+
+
+# --- raids (Plan 18) -------------------------------------------------------------------------------------------
+def test_the_request_for_a_raid():
+    places = [*WANTED, ("raid", "hard")]
+    r = board_request(model="m", primer="Aetheris.", bible="", wanted=places, titles=[], boss="deep")
+    assert "3. raid (5 to 8 players), hard, boss: a creature from the deep" in r.messages[0]["content"]
+    assert "boss_name" in r.output_schema["properties"]["quests"]["items"]["required"]
+    three = [item("A"), item("B"), item("C", boss_name="Old Grist")]
+    got = read_board({"quests": three}, places, [], boss="deep")
+    assert (got[2]["boss"], got[2]["boss_name"]) == ("deep", "Old Grist") and "boss" not in got[0]
+    three[2]["boss_name"] = " "
+    assert [q["kind"] for q in read_board({"quests": three}, places, [], boss="deep")] == ["solo", "adventure"]
+
+
+def test_the_writer_is_asked_for_the_next_boss(srd):
+    core, client, _ = make(srd, written(full()))
+    look(core)
+    assert "boss: a giant" in client.requests[0].messages[0]["content"]
+    [raid] = [q for q in core.store.quests(G) if q["kind"] == "raid"]
+    assert raid["boss"] == "giant" and raid["boss_name"] == "Old Grist"

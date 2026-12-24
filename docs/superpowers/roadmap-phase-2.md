@@ -178,7 +178,7 @@ Built: [the plan](plans/2027-01-14-welcome-and-tickets.md). Channels that tell a
 
 ### Plan 18: Raids
 
-Planned, waiting for approval: [the plan](plans/2027-01-15-raids.md).
+Approved: [the plan](plans/2027-01-15-raids.md).
 
 - **Bigger groups than a party:** a raid is for 5 or more players, possibly from different campaign parties. It's posted on the same board, and takes longer to fill.
 - **Balanced for many:** encounter difficulty works for large groups. There's a boss with lair or legendary actions from the SRD's stat blocks, and more than one group of monsters.

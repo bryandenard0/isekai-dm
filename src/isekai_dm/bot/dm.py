@@ -515,13 +515,15 @@ class DM:
             record_spend(self.store, server, "ai", price_cents(model, result.usage), note, now)
         return result
 
-    def write_quests(self, server: str, wanted: list[tuple[str, str]], titles: list[str]) -> list[dict] | None:
+    def write_quests(self, server: str, wanted: list[tuple[str, str]], titles: list[str],
+                     boss: str = "") -> list[dict] | None:
         """The helper writes these quests for the board. None when it can't; raises DMClientError or QuestTextError when
         the call or its answer is no good."""
         request = board_request(model=self.settings.helper_model, primer=self.primer, wanted=wanted, titles=titles,
+                                boss=boss,
                                 bible=bible_text(self.store.entries(server), self.settings.bible_max_chars))
         result = self.helper(server, request, f"quest board {QUEST_MARK}0")
-        return None if result is None else read_board(result.json(), wanted, titles)
+        return None if result is None else read_board(result.json(), wanted, titles, boss)
 
     def _spend(self, server: str, party_name: str, result: DMResult, now: float, note: str,
                model: str | None = None) -> None:
