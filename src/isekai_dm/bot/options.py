@@ -104,7 +104,7 @@ def fight_options(srd: Srd, fight: Fight, player: str) -> str:
     if me.id in enc.wild_forms:
         out += ["", "You can't cast spells in Wild Shape."]
     elif spells := _spell_lines(srd, ch):
-        out += ["", "**Spells**", *spells]
+        out += ["", "You can't cast spells while raging."] if "rage" in me.effects else ["", "**Spells**", *spells]
     if abilities := _ability_lines(srd, ch):
         out += ["", "**Abilities**", *abilities]
     if items := list(dict.fromkeys(item_name(srd, i) for i in usable_items(srd, ch))):

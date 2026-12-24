@@ -123,3 +123,10 @@ def test_every_ready_made_character_gets_a_card_that_fits(key):
     core = BotCore(store, SRD, Settings(), clock=lambda: 2.0, rng=random.Random(1), senpai=())
     replies = press(core)
     assert f.fighters["u1"] in replies[0].text and all(len(r.text) <= 2000 for r in replies)
+
+
+def test_rage_and_wild_shape_put_spells_away(world):
+    f = world[2]
+    f.enc.combatants["Rin"].effects.add("rage")
+    text = fight_options(SRD, f, "u2")
+    assert "You can't cast spells while raging." in text and "Fire Bolt" not in text
