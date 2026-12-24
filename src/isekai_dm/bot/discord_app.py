@@ -17,7 +17,7 @@ from isekai_dm.bot.bible import KINDS
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Button, Reply
 from isekai_dm.bot.notices import TICKET_DESK, command_posts, notice_posts, read_notice, with_links
-from isekai_dm.bot.quests import BOARD
+from isekai_dm.bot.quests import BOARD, BOSS_KINDS
 from isekai_dm.bot.tickets import KINDS as TICKET_KINDS
 from isekai_dm.rules.quests import DIFFICULTIES
 
@@ -287,6 +287,12 @@ async def _post(client, replies: list[Reply]) -> None:
         if r.board:
             await post_quest(client.core, client.get_guild(int(r.server)), r)
             continue
+        if r.call:
+            await post_call(client.core, client.get_guild(int(r.server)), r)
+            continue
+        if r.quest:                          # a raid whose call has run out: nobody pressed anything
+            await open_quest_thread(client.core, client, client.get_guild(int(r.server)), r)
+            continue
         channel = client.get_channel(int(r.channel))
         if channel is None:
             channel = await client.fetch_channel(int(r.channel))
@@ -349,6 +355,39 @@ async def post_quest(core: BotCore, guild, r: Reply) -> None:
     if channel is not None:
         async with _posting.setdefault(core, asyncio.Lock()):        # two at once would post a new quest twice
             await _put_up(core, channel, r)
+
+
+def quest_home(core: BotCore, guild):
+    """Where quests' threads and a raid's call go: the guild's channel or, without one, the adventures channel."""
+    channels = guild.text_channels if guild else ()
+    return (discord.utils.get(channels, name=core.settings.quest_channel)
+            or discord.utils.get(channels, name=core.settings.adventures_channel))
+
+
+async def post_call(core: BotCore, guild, r: Reply) -> None:
+    """Put up a raid's call, which pings its raiders, or bring it up to date. One that was deleted is posted again,
+    without pings, while the call is on."""
+    channel = quest_home(core, guild)
+    if channel is None:
+        log.warning("No channel for a raid's call on server %s.", r.server)
+        return
+    async with _posting.setdefault(core, asyncio.Lock()):
+        post = core.call_post(r.server, r.call) or r             # without a group left, the reply has the last word
+        view, pings = make_view(post.buttons), discord.AllowedMentions(everyone=False, roles=False, users=True)
+        try:
+            if post.message_id:
+                try:
+                    message = await channel.fetch_message(int(post.message_id))
+                    if message.content != post.text:
+                        await message.edit(content=post.text, view=view)
+                    return
+                except discord.NotFound:
+                    pings = discord.AllowedMentions.none()
+            if post.buttons:
+                message = await channel.send(post.text, view=view, allowed_mentions=pings)
+                core.call_posted(r.server, r.call, str(message.id))
+        except discord.HTTPException as e:   # the raiders can still press Leave or wait; the press behind it goes on
+            log.warning("Couldn't post a raid's call: %s", e)
 
 
 async def _put_up(core: BotCore, channel, r: Reply) -> None:
@@ -427,7 +466,7 @@ def _code(e: Exception):
 
 async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
     """Route each Reply: a DM, the admin channel, an edit of the pressed message, a party thread, or the answer."""
-    answer, boards = [], []
+    answer, posts = [], []
     for r in replies:
         if r.form:
             await ask_form(core, interaction, r.form)
@@ -435,8 +474,8 @@ async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
             await send_dm(interaction.client, r.dm, r)
         elif r.admin:
             await post_admin(core, interaction.guild, r)
-        elif r.board:
-            boards.append(r)
+        elif r.board or r.call:
+            posts.append(r)
         elif r.edit:
             view = make_view(r.buttons)
             if not interaction.response.is_done():
@@ -450,23 +489,21 @@ async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
     if not answer and not interaction.response.is_done():   # everything went elsewhere: still answer Discord
         answer = [Reply(POSTED, ephemeral=True)]
     await send_replies(interaction, answer)
-    for r in boards:                         # after the answer: Discord waits only three seconds for that
-        await post_quest(core, interaction.guild, r)
+    for r in posts:                          # after the answer: Discord waits only three seconds for that
+        await (post_call if r.call else post_quest)(core, interaction.guild, r)
     for r in replies:
         if r.quest:
-            await open_quest_thread(core, interaction, r)
+            await open_quest_thread(core, interaction.client, interaction.guild, r, interaction)
         elif r.thread:
             await open_thread(core, interaction, r)
         if r.private_thread:
             await open_void_thread(core, interaction, r, core.settings)
 
 
-async def open_quest_thread(core: BotCore, interaction, r: Reply) -> None:
-    """A public thread for a quest that is starting, under the guild's channel or, without one, the adventures channel."""
-    server, settings, channels = str(interaction.guild_id), core.settings, interaction.guild.text_channels
-    channel = (discord.utils.get(channels, name=settings.quest_channel)
-               or discord.utils.get(channels, name=settings.adventures_channel))
-    thread = None
+async def open_quest_thread(core: BotCore, client, guild, r: Reply, interaction=None) -> None:
+    """A public thread for a quest that is starting. Without an `interaction` there is no one to tell privately if it
+    can't be made."""
+    channel, thread = quest_home(core, guild), None
     if channel is not None:
         try:
             thread = await channel.create_thread(name=r.thread, type=discord.ChannelType.public_thread,
@@ -474,9 +511,13 @@ async def open_quest_thread(core: BotCore, interaction, r: Reply) -> None:
         except discord.HTTPException as e:
             log.warning("Couldn't open a quest's thread: %s", e)
     if thread is None:
-        await route_replies(core, interaction, core.quest_abandoned(server, r.quest))
+        said = core.quest_abandoned(r.server, r.quest)
+        if interaction is not None:
+            await route_replies(core, interaction, said)
+        else:
+            await post_replies(client, [x for x in said if not x.ephemeral])
     else:
-        await post_replies(interaction.client, core.quest_thread_created(server, r.quest, str(thread.id)))
+        await post_replies(client, core.quest_thread_created(r.server, r.quest, str(thread.id)))
 
 
 async def open_thread(core: BotCore, interaction, r: Reply) -> None:
@@ -749,7 +790,8 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def quest_names(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
         return [app_commands.Choice(name=n, value=n) for n in core.quest_choices(str(interaction.guild_id), current)]
 
-    quest = app_commands.Group(name="quest", description="Short adventures for graduates, alone or with friends")
+    quest = app_commands.Group(name="quest",
+                               description="For graduates: short adventures alone or with friends, and raids")
 
     @quest.command(name="board", description="What's on the guild's board, and your own quest")
     async def quest_board(interaction: discord.Interaction) -> None:
@@ -760,11 +802,11 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def quest_take(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "quest_take", name=name)
 
-    @quest.command(name="start", description="Start the adventure you've joined, once 2 are in")
+    @quest.command(name="start", description="Start the adventure you've joined, or call your raid together")
     async def quest_start(interaction: discord.Interaction) -> None:
         await run(interaction, "quest_start")
 
-    @quest.command(name="leave", description="Give up the quest you're waiting for or on")
+    @quest.command(name="leave", description="Give up the quest you're waiting for or on, or your place in a raid")
     async def quest_leave(interaction: discord.Interaction) -> None:
         await run(interaction, "quest_leave")
 
@@ -1059,13 +1101,17 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
 
     @jobs.command(name="add", description="Put a quest of your own on the board")
     @app_commands.choices(kind=[app_commands.Choice(name=k, value=k) for k in BOARD],
-                          difficulty=[app_commands.Choice(name=d, value=d) for d in DIFFICULTIES])
-    @app_commands.describe(difficulty="Deadly is for solo quests only", giver="Who asks for it", hook="What players read",
+                          difficulty=[app_commands.Choice(name=d, value=d) for d in DIFFICULTIES],
+                          boss=[app_commands.Choice(name=k, value=k) for k in BOSS_KINDS])
+    @app_commands.describe(difficulty="Deadly is for solo quests only; a raid is always hard",
+                           boss="For a raid: what its boss is", boss_name="For a raid: what its boss is called",
+                           giver="Who asks for it", hook="What players read",
                            goal="What finishes it (only the DM sees this)", secret="The twist (only the DM sees this)")
     async def quest_add(interaction: discord.Interaction, title: str, kind: str, difficulty: str, giver: str, place: str,
-                        hook: str, goal: str, secret: str) -> None:
+                        hook: str, goal: str, secret: str, boss: str | None = None,
+                        boss_name: str | None = None) -> None:
         await run(interaction, "admin_quest_add", title=title, kind=kind, difficulty=difficulty, giver=giver, place=place,
-                  hook=hook, goal=goal, secret=secret)
+                  hook=hook, goal=goal, secret=secret, boss=boss, boss_name=boss_name)
 
     @jobs.command(name="remove", description="Take a quest off the board")
     @app_commands.autocomplete(name=quest_names)

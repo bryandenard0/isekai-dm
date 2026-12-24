@@ -2461,6 +2461,8 @@ class BotCore:
             group = quests.group_of(self.store, server, quest["id"])
             if quest["kind"] == quests.RAID:
                 buttons += (Button("Leave", f"{key}:leave"),) if group else ()
+                if group and len(group["members"]) >= raids.FEWEST:
+                    buttons += (Button("Call everyone", f"{key}:call"),)
             elif group and len(group["members"]) >= quests.SEATS["adventure"][0]:
                 buttons += (Button("Start", f"{key}:start"),)
         return Reply(quests.post_text(self.store, server, quest), board=quest["id"], server=server, buttons=buttons,
@@ -2476,6 +2478,10 @@ class BotCore:
             on = self.store.load_quest(server, mine["quest"])["status"] == "on"
             lines.append(f"Your quest: **{mine['title']}**, " + (f"under way in <#{mine['thread']}>." if on else
                                                                  "waiting to start.") + " /quest leave gives it up.")
+        seat = raid_seat(self.store, server, player)
+        if seat is not None:
+            lines.append(f"You have a seat in the raid **{seat['title']}**. " +
+                         ("/quest leave gives it up." if mine is None else "Its Leave button gives it up."))
         shown = len(lines)
         for q in quests.on_board(self.store, server):
             lines.append(f"• **{q['title']}** · {quests.headline(q)} · {quests.seats_text(self.store, server, q)}\n  "

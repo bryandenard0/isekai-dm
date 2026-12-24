@@ -122,3 +122,13 @@ def test_old_backup():
     new = SqliteStore()
     import_all(new, data)
     assert new.load_party("g", "Lanterns") and new.notices("g") == {} and new.tickets("g") == []
+
+
+def test_the_words_are_true(tree):
+    """Raids (Plan 18): the welcome, the FAQ and the command list know of them."""
+    welcome, faq = (Path(f).read_text(encoding="utf-8") for f in FILES)
+    answers = dict(re.findall(r"^\*\*(.+?)\*\*\n(.+)$", faq, flags=re.MULTILINE))
+    assert "raid" in welcome and "raid" in answers["What's the difference between a quest and a campaign?"]
+    assert "In a raid, only if everyone falls." in answers["Can my character die?"]
+    quest = next(c for c in tree.get_commands() if c.name == "quest")
+    assert "raid" in quest.description and "raid" in quest.get_command("start").description
