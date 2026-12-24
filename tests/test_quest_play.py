@@ -636,3 +636,90 @@ def test_the_wrapup_fails(core):
     for _ in range(5):
         core.tick([G])
     assert core.store.wrapups(G) == [] and core.store.load_party(G, "❖1") is None and purse(core, P1) == had
+
+
+# --- found in review -------------------------------------------------------------------------------------------
+def test_nothing_else_starts_while_a_thread_opens(core):
+    campaign(core, P1, P2)
+    core.command(G, P2, "here")
+    n = post(core, "solo")
+    out = join(core, P1, n)
+    assert "Kaito is on a quest" in texts(core.command(G, P1, "session_start"))
+    core.command(G, P1, "party_invite", invitee=P3)
+    other = post(core, "solo", title="The Cart")
+    join(core, P3, other)
+    session(core, "Lanterns", (P2,))
+    assert "You're on a quest" in texts(core.command(G, P3, "party_join", name="Lanterns"))
+    opened(core, out)                       # and one that got in all the same sends the quest back to the board
+    assert status(core, n)[0] == "open" and core.store.load_session(G, "❖1") is None
+    assert quest_group(core.store, G, P1) is None
+
+
+def test_no_duel_to_the_death_while_a_thread_opens(core):
+    from isekai_dm.bot import BotError, duels
+    n = post(core, "solo")
+    join(core, P1, n)
+    now = core.clock()
+    core.store.save_duel(G, {"id": "1", "status": "approved", "players": {P1: "Kaito", P2: "Mira"}, "ready": {}, "at": now,
+                             "approved_at": now, "decided": now, "reason": "x", "lethal": True, "thread": "d"})
+    with pytest.raises(BotError, match="quest"):
+        duels.press_ready(core.store, G, "1", P1, now)
+
+
+@pytest.mark.real_party
+def test_one_left_in_a_fight_can_play_it_out(core, clock):
+    campaign(core, P1, P2)
+    core.command(G, P2, "here")
+    core.command(G, P1, "session_start")
+    fight(core, name="Lanterns")
+    f = load_fight(core.store, G, "Lanterns", clock())
+    f.enc.combatants["Kaito"].hp = 0
+    save_fight(core.store, G, f)
+    core.store.delete_session(G, "Lanterns")
+    core.command(G, P2, "party_leave")
+    assert "Session started" in texts(core.command(G, P1, "session_start"))
+
+
+def test_retiring_while_waiting(core, clock):
+    n = post(core)
+    join(core, P1, n)
+    join(core, P2, n)
+    out = core.button(G, P2, f"isekai:retire:{G}:{P2}:yes:Mira")
+    assert out[-1].board == n and "Here: Kaito" in out[-1].text and "Mira" not in out[-1].text
+    core.button(G, P1, f"isekai:retire:{G}:{P1}:yes:Kaito")
+    assert core.store.load_party(G, "❖1") is None
+    clock.t += 15 * 86400
+    core.command(G, P3, "quest_board")
+    assert status(core, n) == ("ended", "expired")
+
+
+def test_retiring_while_the_thread_opens(core):
+    n = post(core, "solo")
+    out = join(core, P1, n)
+    core.button(G, P1, f"isekai:retire:{G}:{P1}:yes:Kaito")
+    opened(core, out)
+    assert status(core, n)[0] == "open" and core.store.load_party(G, "❖1") is None
+
+
+def test_dying_while_waiting(core):
+    n = post(core)
+    join(core, P1, n)
+    campaign(core, P1, P2)
+    fight(core, name="Lanterns")
+    out = lose(core, "Lanterns", dead=(P1,))
+    assert core.store.load_party(G, "❖1") is None and [r.board for r in out if r.board] == [n]
+
+
+def test_a_new_character_inherits_nothing(core):
+    on(core, P1, P2)
+    say(core, P2, "I look around.", times=2)
+    core.button(G, P2, f"isekai:retire:{G}:{P2}:yes:Mira")
+    core.command(G, P2, "pregen", name="Mei")
+    win(core)
+    got = account(journals=[{"character": "Mei", "journal": "Mei stilled the bell."}, *account()["journals"]],
+                  leads=[{"character": "Mei", "kind": "rival", "text": "He hates Mei."}, *account()["leads"]])
+    write_up(core, json_result(got, SMALL))
+    asked = core.dm.client.requests[0].messages[0]["content"]
+    assert "Mei" not in asked and "Mira: I look around." in asked
+    assert core.store.load_journal(G, "Mei") is None and load_profile(core.store, G, "Mei")["leads"] == []
+    assert core.store.load_journal(G, "Kaito")

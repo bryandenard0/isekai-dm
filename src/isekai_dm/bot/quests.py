@@ -253,15 +253,19 @@ def start_group(store, server: str, player: str, now: float, closed: str = "") -
 
 def begin_quest(store, server: str, quest_id: str, thread: str, now: float, rng=None) -> list[str] | None:
     """The thread is there: the quest is on, with a session of its own and everyone rested. The thread's first lines, or
-    None if it isn't waiting to start."""
+    None if it isn't waiting to start, or can't any more (it's back on the board)."""
     with store.locked():
         quest, group = store.load_quest(server, quest_id), group_of(store, server, quest_id)
         if quest is None or group is None or quest["status"] != "starting":
             return None
+        if not group["members"] or any(why_not_free(store, server, p) for p in group["members"]):
+            quest_abandoned(store, server, quest_id)
+            return None
         group["thread"] = thread
         store.save_party(server, group)
         store.save_session(server, group["name"], {"started": now, "last": now, "players": list(group["members"]),
-                                                   "messages": 0})
+                                                   "messages": 0, "names": {p: store.character_of(server, p).name
+                                                                            for p in group["members"]}})
         store.save_quest(server, {**quest, "status": "on", "began": now})
         names = ", ".join(member_names(store, server, group))
         store.append_log(server, group["name"], now, "session", "bot", f"The quest {quest['title']} begins with {names}.")
@@ -278,7 +282,7 @@ def quest_abandoned(store, server: str, quest_id: str) -> None:
         if quest is None or quest["status"] != "starting":
             return
         store.save_quest(server, {**quest, "status": "open"})
-        if quest["kind"] == "solo":
+        if quest["kind"] == "solo" or not (group_of(store, server, quest_id) or {"members": []})["members"]:
             store.delete_party(server, quest_name(quest_id))
 
 

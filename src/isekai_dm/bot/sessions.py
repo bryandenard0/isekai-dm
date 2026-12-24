@@ -3,7 +3,7 @@ silence ends it, with a summary entry in the party log. Times are seconds from a
 from __future__ import annotations
 
 from isekai_dm.bot import BotError
-from isekai_dm.bot.parties import member_names, on_quest, party_of
+from isekai_dm.bot.parties import bound_to_quest, member_names, party_of
 
 HERE_WINDOW = 10 * 60.0     # a /here (or /session start) counts for 10 minutes
 FEWEST = 2                           # a campaign is for 2 or more players
@@ -52,11 +52,11 @@ def start_session(store, server: str, player: str, now: float) -> dict:
         raise BotError("Only the leader can start a session.")
     if active_session(store, server, party["name"]) is not None:
         raise BotError(f"A session is already running for {party['name']}.")
-    if len(party["members"]) < FEWEST:
+    if len(party["members"]) < FEWEST and store.load_fight(server, party["name"]) is None:   # a fight is played out
         raise BotError("A campaign is for 2 or more players. Invite a friend with /party invite, or look in the party "
                        "finder. Once you've graduated you can also play quests alone: /quest board.")
     from isekai_dm.bot.fights import to_the_death
-    away = [p for p in party["members"] if on_quest(store, server, p)]
+    away = [p for p in party["members"] if bound_to_quest(store, server, p)]
     if away:
         raise BotError(f"{_names(store, server, away)} {'is' if len(away) == 1 else 'are'} on a quest. The session can "
                        "start once they're back.")
@@ -90,7 +90,8 @@ def record_message(store, server: str, party_name: str, player: str, now: float)
 
 
 def close_session(store, server: str, party: dict, session: dict, now: float, paused_after: float | None = None) -> str:
-    players = sorted(member_names(store, server, {"members": session["players"]}))
+    names = session.get("names", {})                 # a quest's: who played, even if they have a new character now
+    players = sorted(names.get(p) or member_names(store, server, {"members": [p]})[0] for p in session["players"])
     minutes = round((now - session["started"]) / 60)
     count = session["messages"]
     ran = f"{minutes} minute{'s' if minutes != 1 else ''}"
@@ -101,7 +102,8 @@ def close_session(store, server: str, party: dict, session: dict, now: float, pa
     store.delete_session(server, party["name"])
     # the DM's worker writes the summary, journals and world facts on the next tick (Plan 6b)
     store.save_wrapup(server, party["name"], {"party": party["name"], "started": session["started"], "ended": now,
-                                              "players": list(session["players"]), "tries": 0})
+                                              "players": list(session["players"]), "tries": 0,
+                                              "names": session.get("names", {})})
     return text
 
 

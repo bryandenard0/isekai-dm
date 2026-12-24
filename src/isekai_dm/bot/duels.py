@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from isekai_dm.bot import BotError
 from isekai_dm.bot.fights import LIGHT, Fight, end_fight, fight_of, open_fight, settle_dying
-from isekai_dm.bot.parties import on_quest, party_of, title_of
+from isekai_dm.bot.parties import bound_to_quest, on_quest, party_of, title_of
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.bot.store import DUEL_MARK
 from isekai_dm.bot.tournament import ARENA
@@ -279,6 +279,8 @@ def press_ready(store, server: str, duel_id: str, player: str, now: float) -> tu
         if unfit(store, server, duel):
             return duel, "unfit"
         for p, name in duel["players"].items():
+            if bound_to_quest(store, server, p):
+                raise BotError(f"{name} is on a quest. Press Ready when it's over.")
             for party in _groups(store, server, p):
                 if store.load_session(server, party["name"]) is not None:
                     raise BotError(f"{title_of(party)} has a session running. Press Ready when it's over.")

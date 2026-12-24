@@ -32,6 +32,12 @@ def on_quest(store, server: str, player: str) -> dict | None:
     return group if group and store.load_quest(server, group["quest"])["status"] == "on" else None
 
 
+def bound_to_quest(store, server: str, player: str) -> bool:
+    """On a quest, or its thread is being made: nothing else may start for them."""
+    group = quest_group(store, server, player)
+    return group is not None and store.load_quest(server, group["quest"])["status"] != "open"
+
+
 def playing_with(store, server: str, player: str) -> dict | None:
     """Whom they adventure with now: the group of a quest that is on, else their campaign party."""
     return on_quest(store, server, player) or party_of(store, server, player)
@@ -109,7 +115,7 @@ def join(store, server: str, player: str, name: str) -> dict:
     from isekai_dm.bot.fights import to_the_death
     if to_the_death(store, server, player):
         raise BotError("You're in a fight to the death. Join once it's over.")
-    if on_quest(store, server, player) and store.load_session(server, party["name"]) is not None:
+    if bound_to_quest(store, server, player) and store.load_session(server, party["name"]) is not None:
         raise BotError(f"You're on a quest, and {party['name']} has a session running. Join once one of them is over.")
     party["invites"].remove(player)
     party["members"].append(player)

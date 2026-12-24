@@ -799,11 +799,17 @@ class BotCore:
             return [Reply("That isn't your choice to make.", ephemeral=True)]
         if choice != "yes":
             return [Reply(f"{name} keeps going.", edit=True)]
+        waited = self._waited_for(server, [player])
         try:
             text = retire(self.store, server, player, name, self.clock())
         except BotError as e:
             return [Reply(str(e), ephemeral=True)]
-        return [Reply(text, edit=True)]
+        return [Reply(text, edit=True), *(self._quest_post(server, q) for q in waited)]
+
+    def _waited_for(self, server: str, players: list[str]) -> list[dict]:
+        """The open quests these players wait for: their posts change when the players are gone."""
+        ids = {g["quest"] for p in players if (g := quest_group(self.store, server, p))}
+        return [q for i in sorted(ids) if (q := self.store.load_quest(server, i))["status"] == "open"]
 
     def _void_message(self, server: str, player: str, c: dict, text: str) -> list[Reply]:
         """At a typed step a message is the answer; at any other step it's a question for the goddess."""
@@ -1383,9 +1389,11 @@ class BotCore:
         [(found, found_note, magic)] = told
         dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead
                 and fights_for(self.store, server, fight.fighters, fight.party, p)]
+        waited = self._waited_for(server, [p for p, _ in dead])
         rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
                   for p, n in dead}
         notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
+        notes += [self._quest_post(server, q) for q in waited]
         learned = list(saved)
         learned += self._lessons(server, fight, [n for n in fight.fighters.values() if all(n != x for _, x in dead)])
         for player in fight.fighters:
@@ -2131,7 +2139,9 @@ class BotCore:
         now = self.clock()
         lines = quests.begin_quest(self.store, server, quest_id, thread_id, now, self.rng)
         if lines is None:
-            return [Reply("This quest isn't waiting to start any more. See /quest board.", channel=thread_id, archive=True)]
+            quest = self.store.load_quest(server, quest_id)
+            return [Reply("This quest can't start now: it was given up, or someone has begun something else. See /quest "
+                          "board.", channel=thread_id, archive=True), *([self._quest_post(server, quest)] if quest else [])]
         group = quests.group_of(self.store, server, quest_id)
         for name in member_names(self.store, server, group):
             portraits.touch(self.store, server, name, now)
@@ -2267,7 +2277,9 @@ class BotCore:
             elif quests.needs_restock(self.store, server, now):
                 self._plans.append(Turn(server, "", "", board=True))
                 lines.append("✍️ New quests are being written. Look again in a minute.")
-        return _replies("\n".join(lines), ephemeral=True) + [self._quest_post(server, q) for q in gone]
+        # every post, so a channel made (or made again) since they were written fills up
+        return _replies("\n".join(lines), ephemeral=True) + [
+            self._quest_post(server, q) for q in (*gone, *quests.on_board(self.store, server))]
 
     def _write_board(self, server: str) -> list[Reply]:
         places = quests.claim_restock(self.store, server, self.clock())

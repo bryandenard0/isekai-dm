@@ -27,7 +27,9 @@ def leave_the_world(store, server: str, player: str, name: str, now: float, log_
     group = quest_group(store, server, player)
     if group is not None:
         store.append_log(server, group["name"], now, "note", "bot", log_line)
-        leave_group(store, server, group, player)
+        group = leave_group(store, server, group, player)
+        if not group["members"] and store.load_quest(server, group["quest"])["status"] == "open":
+            store.delete_party(server, group["name"])        # nobody waits for it now
     pool = store.load_pool(server)
     pool.died(name)
     store.save_pool(server, pool)

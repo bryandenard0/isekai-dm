@@ -6,6 +6,7 @@ import asyncio
 import io
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from weakref import WeakKeyDictionary
 
 import discord
 from discord import app_commands
@@ -212,19 +213,29 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
         core.request_posted(str(guild.id), r.buttons[0].custom_id.split(":")[3], str(message.id))
 
 
+_posting: WeakKeyDictionary = WeakKeyDictionary()          # a lock for each core
+
+
 async def post_quest(core: BotCore, guild, r: Reply) -> None:
     """Put a quest's post up in the guild's channel, or bring it up to date. One that was deleted is posted again while the
     quest is open. Without the channel, /quest does everything the posts do."""
     channel = discord.utils.get(guild.text_channels, name=core.settings.quest_channel) if guild else None
+    if channel is not None:
+        async with _posting.setdefault(core, asyncio.Lock()):        # two at once would post a new quest twice
+            await _put_up(core, channel, r)
+
+
+async def _put_up(core: BotCore, channel, r: Reply) -> None:
     post = core.quest_post(r.server, r.board)
-    if channel is None or post is None:
+    if post is None:
         return
     view = make_view(post.buttons)
     try:
         if post.message_id:
             try:
                 message = await channel.fetch_message(int(post.message_id))
-                await message.edit(content=post.text, view=view)
+                if message.content != post.text:         # the text says who's in, and so which buttons it has
+                    await message.edit(content=post.text, view=view)
                 return
             except discord.NotFound:
                 pass

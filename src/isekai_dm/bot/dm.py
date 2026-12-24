@@ -413,10 +413,12 @@ class DM:
 
         quest = (self.store.load_party(server, party_name) or {}).get("title")
         if quest:                                    # the dead have no more journal; someone who left still has
-            job["players"] = [p for p in job["players"] if self.store.character_of(server, p)]
+            played = job.get("names", {})            # and a new character wasn't there
+            job["players"] = [p for p in job["players"] if (ch := self.store.character_of(server, p))
+                              and ch.name == played.get(p, ch.name)]
             if not job["players"]:
                 return self._end_wrapup(server, party_name, "No summary: no one is left to remember it.")
-        names = {}
+        names = dict(job.get("names", {}))
         for p in job["players"]:
             ch = self.store.character_of(server, p)
             names[p] = ch.name if ch else p

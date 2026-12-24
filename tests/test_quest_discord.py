@@ -187,3 +187,34 @@ def test_first_look_answers_in_time(core, board):
     asyncio.run(post_replies(client, core.tick([G])))
     assert len(board.sent) == 8 and all(q["message"] for q in core.store.quests(G))
     assert "Quest 1" in run(core, P3, "quest_board", board).sent[0][1]
+
+
+def test_the_channel_comes_later(core, board):
+    n, taken = post(core), post(core, "solo", title="The Cart")
+    run(core, P1, "quest_board", FakeChannel(1, "adventures"))
+    join(core, P2, n)
+    run(core, P1, "quest_board", board)
+    assert len(board.sent) == 2 and "Here: Mira" in board.sent[0]
+    board.messages.clear()                                           # the channel was deleted and made again
+    run(core, P1, "quest_board", board)
+    assert len(board.sent) == 4 and core.store.load_quest(G, taken)["message"] in {str(m) for m in board.messages}
+    edits = []
+    for m in board.messages.values():
+        m.edit = lambda **kw: edits.append(kw)
+    run(core, P1, "quest_board", board)
+    assert len(board.sent) == 4 and edits == []                      # nothing has changed, so nothing is sent
+
+
+def test_two_updates_make_one_post(core, board):
+    n, send = post(core), board.send
+
+    async def slow(*a, **kw):
+        await asyncio.sleep(0.01)
+        return await send(*a, **kw)
+    board.send = slow
+    client = Client(core, board)
+
+    async def both():
+        await asyncio.gather(*(post_replies(client, [core.quest_post(G, n)]) for _ in range(2)))
+    asyncio.run(both())
+    assert len(board.sent) == 1
