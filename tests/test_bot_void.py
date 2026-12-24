@@ -44,7 +44,8 @@ def _to_skills(store, rng):
     open_void(store, "g", "u1", 0.0)
     _p(store, rng, "class", "Rogue")
     _p(store, rng, "background", "Criminal")
-    c = _p(store, rng, "species", "Human")
+    _p(store, rng, "species", "Human")
+    c = _p(store, rng, "gender", "Female")
     assert c["scores"]["dex"] == 15 and c["increase"] == {"dex": 2, "con": 1}
     return _p(store, rng, "scores", "use")
 
@@ -77,6 +78,7 @@ def test_a_whole_creation(store, rng):
     p = load_profile(store, "g", "Haru")
     assert (p["backstory"], p["goal"], p["unfinished"], p["appearance"]) == (
         "A clerk.", "Be remembered.", "A call.", "Tall, with a scar.")
+    assert p["gender"] == "Female"
     assert store.load_creation("g", "u1") is None
     assert gift(chosen).name
 
@@ -96,6 +98,7 @@ def test_swap_two_and_spread(store, rng):
     _p(store, rng, "class", "Rogue")
     _p(store, rng, "background", "Criminal")
     _p(store, rng, "species", "Human")
+    _p(store, rng, "gender", "Male")
     _p(store, rng, "scores", "swap:str")
     c = _p(store, rng, "scores", "swap:dex")
     assert (c["scores"]["str"], c["scores"]["dex"]) == (15, 10) and c["swap"] == []

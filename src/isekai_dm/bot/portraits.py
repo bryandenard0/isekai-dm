@@ -15,7 +15,7 @@ from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import can_paint, record_spend
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.gallery import Gallery, GalleryError
-from isekai_dm.bot.profiles import PREGEN_LOOKS, change_profile, load_profile
+from isekai_dm.bot.profiles import GENDERS, PREGEN_LOOKS, change_profile, load_profile
 from isekai_dm.present.house_art import house
 
 DAY = 86_400
@@ -23,9 +23,10 @@ REROLL_DAYS = 30
 UNUSED_DAYS, WARN_DAYS = 90, 7
 LOOK_WORDS, LOOK_LETTERS = 80, 600
 NO_LOOK = "Tell the artist how you look first: /portrait describe, in under 80 words."
-OFFER = ("🎨 Shall the artist paint you? Your description goes to OpenAI, which makes the picture. If you're under 18, "
-         "ask a parent first.")
+OFFER = ("🎨 Shall the artist paint you? Your description and your character's gender go to OpenAI, "
+         "which makes the picture. If you're under 18, ask a parent first.")
 READY = "🎨 The artist is ready to paint {name}, from the look you described."
+NO_GENDER = "\nThe artist doesn't know if you're male, female or non-binary. Say so first with /portrait gender."
 OUT_OF_PAINT = "The artist is out of paint for this month."
 PURSE_EMPTY = "The artist can't buy paint right now. An admin has been told."
 AT_WORK = "🎨 The artist is at work. It takes up to a minute."
@@ -66,6 +67,12 @@ def set_look(store, server: str, name: str, text: str) -> None:
     change_profile(store, server, name, lambda p: p.update(appearance=text))
 
 
+def set_gender(store, server: str, name: str, gender: str) -> None:
+    if gender not in GENDERS:
+        raise BotError(f"Choose one of: {', '.join(GENDERS)}.")
+    change_profile(store, server, name, lambda p: p.update(gender=gender))
+
+
 def ask(store, server: str, player: str, settings: Settings, now: float) -> Job:
     """Check everything and take the reroll, as one step. `paint` gives it back if the painting fails."""
     with store.locked():
@@ -85,7 +92,8 @@ def ask(store, server: str, player: str, settings: Settings, now: float) -> Job:
         if not can_paint(store, server, settings, now):
             raise BotError(OUT_OF_PAINT)
         species, cls = (x.replace("-", " ").title() for x in (ch.species_index, ch.class_index))
-        job = Job(uuid.uuid4().hex, server, player, ch.name, portrait_prompt(look, species, cls), not portrait)
+        job = Job(uuid.uuid4().hex, server, player, ch.name, portrait_prompt(look, species, cls, profile["gender"]),
+                  not portrait)
         before = {k: record[k] for k in ("rerolls", "rerolled")}
 
         def take(r: dict) -> None:

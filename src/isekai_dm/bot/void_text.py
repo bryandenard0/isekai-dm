@@ -7,6 +7,7 @@ import textwrap
 from dataclasses import dataclass
 
 from isekai_dm.bot.kits import KITS
+from isekai_dm.bot.profiles import GENDERS
 from isekai_dm.bot.void import QUESTIONS, TYPED, skill_choice, typed_so_far
 from isekai_dm.gifts.library import gift
 from isekai_dm.gifts.model import drawback_text, heat_text, power_text, where_text
@@ -159,7 +160,7 @@ def screen(srd: Srd, c: dict) -> Screen:
 
 def _picks(c: dict, key: str, names) -> tuple[VoidButton, ...]:
     """A button for each name; the one chosen before going back is green."""
-    return tuple(VoidButton(n, n, "success" if n == c[key] else "secondary") for n in names)
+    return tuple(VoidButton(n, n, "success" if n == c.get(key) else "secondary") for n in names)
 
 
 def _screen(srd: Srd, c: dict) -> Screen:
@@ -181,6 +182,10 @@ def _screen(srd: Srd, c: dict) -> Screen:
         text = "\n".join(["Your species: the body you wake in.", "", *(species_summary(srd, n) for n in names),
                           "", ASK])
         return Screen(text, _picks(c, "species", names))
+    if step == "gender":
+        text = ("Are you male, female or non-binary here? It needn't be what you were before. It changes no rules: the "
+                "artist paints you by it, and the DM speaks of you by it. You can change it later with /portrait.")
+        return Screen(f"{text}\n\n{ASK}", _picks(c, "gender", GENDERS))
     if step == "scores":
         lines = [(f"Your ability scores: the standard array, 15, 14, 13, 12, 10 and 8, arranged for {a_or_an(c['class'])}, "
                  f"with your {c['background']} background's increase."), "", _scores_text(c), "",

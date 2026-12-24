@@ -690,6 +690,7 @@ def void_dry_run(seed: int = DM_SEED) -> None:
     wait()
     press("Criminal")
     press("Human")
+    press("Male")
     press("Swap Str")
     press("Swap Int")
     press("Use this")

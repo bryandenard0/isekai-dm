@@ -18,6 +18,7 @@ from isekai_dm.bot.bible import KINDS
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import WAKING, BotCore, Button, Reply
 from isekai_dm.bot.notices import TICKET_DESK, command_posts, notice_posts, read_notice, with_links
+from isekai_dm.bot.profiles import GENDERS
 from isekai_dm.bot.quests import BOARD, BOSS_KINDS
 from isekai_dm.bot.server_roles import (
     OPEN_NOW,
@@ -1164,9 +1165,12 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await run(interaction, "senpai", swap=swap)
 
     @app_commands.command(name="portrait", description="Your character's portrait: see it, be painted, or reroll")
-    @app_commands.describe(describe="How you look, in under 80 words", share="Show it to your party")
-    async def portrait(interaction: discord.Interaction, describe: str | None = None, share: bool = False) -> None:
-        await run(interaction, "portrait", describe=describe, share=share)
+    @app_commands.describe(describe="How you look, in under 80 words", gender="How the artist paints you and the DM "
+                           "speaks of you", share="Show it to your party")
+    @app_commands.choices(gender=[app_commands.Choice(name=g, value=g) for g in GENDERS])
+    async def portrait(interaction: discord.Interaction, describe: str | None = None, gender: str | None = None,
+                       share: bool = False) -> None:
+        await run(interaction, "portrait", describe=describe, gender=gender, share=share)
 
     @app_commands.command(name="credits", description="Rules and art credits")
     async def credits(interaction: discord.Interaction) -> None:

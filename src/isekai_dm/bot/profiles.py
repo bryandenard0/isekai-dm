@@ -11,6 +11,9 @@ THREAD_LIMITS = {"backstory": (80, "the backstory"), "goal": (25, "the goal"),
                  "unfinished": (25, "the unfinished thing")}
 
 # How the ready-made characters look, for their pictures (isekai-dm art). A player can change it: /portrait describe.
+GENDERS = ("Male", "Female", "Non-binary")
+PREGEN_GENDERS = {"kaito": "Male", "mira": "Female", "rin": "Female", "sora": "Female", "mei": "Female", "goro": "Male"}
+
 PREGEN_LOOKS: dict[str, str] = {
     "kaito": "A lean young man with messy black hair and tired, watchful brown eyes, a high-collared dark leather coat, a "
              "grey scarf, and a curved sword's hilt over one shoulder.",
@@ -61,7 +64,8 @@ def _fold(name: str) -> str:
 
 def default_profile(name: str) -> dict:
     threads = PREGEN_THREADS.get(_fold(name), {"backstory": "", "goal": "", "unfinished": ""})
-    return {**threads, "appearance": PREGEN_LOOKS.get(_fold(name), ""), "tips": None, "reactions_off": [],
+    return {**threads, "appearance": PREGEN_LOOKS.get(_fold(name), ""),
+            "gender": PREGEN_GENDERS.get(_fold(name), ""), "tips": None, "reactions_off": [],
             "learned": [], "tipped": {}, "spotlight_sessions": 0, "spotlights": 0,
             "awakened": [], "picks": None, "prizes": [], "duels": {"won": 0, "lost": 0},
             "portrait": None, "painting": None, "leads": []}

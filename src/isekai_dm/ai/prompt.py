@@ -23,6 +23,7 @@ class MemberView:
     threads: tuple[str, str, str] = ("", "", "")    # old life, goal, unfinished thing (Plan 6c)
     gift: str = ""                                  # what their Gift does, and where (Plan 11d)
     companion: str = ""                             # the hound that goes with them (Plan 11c)
+    gender: str = ""                                # Male, Female, Non-binary, or not said
     leads: tuple[str, ...] = ()                     # what their quests left open, newest first (Plan 17)
 
 
@@ -36,11 +37,16 @@ def system_blocks(rules: str, primer: str, bible: str = "") -> list[dict]:
     return blocks
 
 
+PRONOUNS = {"Male": "he/him", "Female": "she/her", "Non-binary": "they/them"}
+
+
 def party_lines(members: list[MemberView]) -> list[str]:
     out = []
     for m in members:
         line = f"{m.name}: {m.class_name} {m.level}, HP {m.hp}/{m.max_hp}"
         out.append(line if m.present else f"{line} (away: not in this session)")
+        if m.gender in PRONOUNS:
+            out.append(f"  Gender: {m.gender.lower()} ({PRONOUNS[m.gender]})")
         out += [f"  {label}: {text}" for label, text in zip(("Old life", "Goal", "Unfinished"), m.threads, strict=True)
                 if text]
         out += [f"  From a quest: {text}" for text in m.leads]

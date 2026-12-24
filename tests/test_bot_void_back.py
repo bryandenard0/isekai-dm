@@ -43,8 +43,9 @@ def walk(store, rng, until="status"):
     c = open_void(store, "g", "u1", 0.0)
     while c["step"] != until:
         step = c["step"]
-        if step in ("class", "background", "species"):
-            c = p(store, rng, step, {"class": "Rogue", "background": "Criminal", "species": "Human"}[step])
+        if step in ("class", "background", "species", "gender"):
+            c = p(store, rng, step, {"class": "Rogue", "background": "Criminal", "species": "Human",
+                                      "gender": "Female"}[step])
         elif step == "skills":
             count, options, _ = skill_choice(SRD, c)
             for s in options[:count]:
@@ -87,8 +88,9 @@ def test_the_same_choices_again_keep_everything(store, rng):
     c = p(store, rng, "scores", "swap:str")
     c = p(store, rng, "scores", "swap:cha")
     scores = dict(c["scores"])
-    back(store, rng, 3)
-    for step, value in (("class", "Rogue"), ("background", "Criminal"), ("species", "Elf"), ("scores", "use")):
+    back(store, rng, 4)
+    for step, value in (("class", "Rogue"), ("background", "Criminal"), ("species", "Elf"), ("gender", "Male"),
+                        ("scores", "use")):
         c = p(store, rng, step, value)
     assert c["scores"] == scores and c["skills"] == skills and c["species"] == "Elf"
     assert p(store, rng, "skills", "done")["step"] == "kit"
@@ -97,7 +99,7 @@ def test_the_same_choices_again_keep_everything(store, rng):
 @pytest.mark.parametrize(("cls", "background"), [("Wizard", "Criminal"), ("Rogue", "Sage")])
 def test_a_new_class_or_background_resets_what_hangs_on_it(store, rng, cls, background):
     walk(store, rng, "kit")
-    back(store, rng, 5)
+    back(store, rng, 6)
     for step, value in (("class", cls), ("background", background), ("species", "Human")):
         c = p(store, rng, step, value)
     fresh = SqliteStore()
@@ -111,15 +113,16 @@ def test_a_half_made_swap_is_forgotten(store, rng):
     walk(store, rng, "scores")
     p(store, rng, "scores", "swap:str")
     back(store, rng)
-    assert p(store, rng, "species", "Human")["swap"] == []
+    assert p(store, rng, "gender", "Female")["swap"] == []
 
 
 def test_the_three_gifts_stay_the_same(store, rng):
     c = walk(store, rng, "gift")
     offers = list(c["offers"])
     assert len(offers) == 3
-    back(store, rng, 12)
-    for step, value in (("class", "Fighter"), ("background", "Soldier"), ("species", "Dwarf"), ("scores", "use")):
+    back(store, rng, 13)
+    for step, value in (("class", "Fighter"), ("background", "Soldier"), ("species", "Dwarf"), ("gender", "Female"),
+                        ("scores", "use")):
         c = p(store, rng, step, value)
     count, options, _ = skill_choice(SRD, c)
     for s in options[:count]:

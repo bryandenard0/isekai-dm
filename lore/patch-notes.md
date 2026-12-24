@@ -1,6 +1,11 @@
 # Patch notes
 The bot posts these in #patch-notes, one message for each heading below. Newest first. Add a new one at the top; the bot posts it when it next starts. Each heading must be different, and a note can be up to 1,900 letters.
 
+## 24 December 2026: Who you wake as
+**New**
+- **Male, female or non-binary:** the goddess now asks in the White Void. The artist paints you by it, and the DM speaks of you by it. It changes no rules.
+- **Already in Aetheris?** Use `/portrait` and pick a `gender`. Your next painting uses it. A portrait you already have stays as it is unless you reroll.
+
 ## 24 December 2026: Know your moves
 **New**
 - **Only the players in an adventure can type in its thread.** Everyone can still read along. If you type in someone else's, your message is removed and sent back to you privately.

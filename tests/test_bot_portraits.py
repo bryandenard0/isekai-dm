@@ -313,7 +313,7 @@ def labels(reply):
 def test_agree_once(t):
     for _ in range(2):
         [offer] = t.portrait()
-        assert "goes to OpenAI" in offer.text and "under 18" in offer.text and offer.ephemeral
+        assert "gender go to OpenAI" in offer.text and "under 18" in offer.text and offer.ephemeral
         assert labels(offer) == ["Paint me", "Not now"] and offer.image is None
     out = t.press(offer, "Not now")
     assert out[0].edit and not out[0].buttons and not t.painter.prompts
