@@ -133,7 +133,8 @@ def raid_text(quest: dict, *, players: int, budget: int, fights: int, used: floa
         guards,
         (f"The boss fight: underneath, {boss} is a monster of this kind: {monster}. Between others' turns it may act "
          f"as well. With it: {followers} × {band}, so give {followers} "
-         f"follower square{'' if followers == 1 else 's'}. Success needs {boss} beaten in that fight."),
+         f"follower square{'' if followers == 1 else 's'}. Success needs {boss} beaten in that fight. The bot "
+         "gives them a Short Rest just before it if they're hurt, so leave a quiet moment at the door."),
         "Whoever falls is out cold, not dying. Only if the whole raid falls is anyone's life at stake."]
     return "\n".join([
         f"{quest['title']}, a raid from {quest['giver']}, at {quest['place']}. {quest['hook']}",

@@ -1463,9 +1463,9 @@ class BotCore:
 
     def _death_save_lessons(self, server: str, fight, dying: list[str]) -> list[Reply]:
         """The first time a graduate is dying, the death-save lesson: learned, and explained privately (if tips are
-        on)."""
+        on). Not in a raid's fight: there, whoever is dying has lost already, and nobody can help (all_fall)."""
         out = []
-        for name in dying:
+        for name in dying if not fight.firm else ():
             profile = load_profile(self.store, server, name)
             if DEATH_SAVES in profile.get("learned", []):
                 continue

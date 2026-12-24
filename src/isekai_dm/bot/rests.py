@@ -101,6 +101,17 @@ def party_rest(srd: Srd, store, server: str, party_name: str, kind: str, rng: ra
     return [LONG_REST, *said] if kind == "long" else [f"🏕️ Short Rest: {'; '.join(said)}."]
 
 
+def breather(srd: Srd, store, server: str, party_name: str, rng: random.Random) -> list[str]:
+    """A raid's Short Rest just before its boss, if one is left and would heal someone. The bot sees to it: straight
+    from the guards, five raiders can lose half of the boss fights, and a raid that is lost can kill them all."""
+    if rest_refusal(store, server, party_name, "short") is not None:
+        return []
+    if not any(ch.max_hp - ch.current_hp >= srd.cls(ch.class_index)["hit_die"] // 2 and ch.hit_dice_spent < ch.level
+               for _, ch in _members(store, server, party_name)):
+        return []
+    return party_rest(srd, store, server, party_name, "short", rng)
+
+
 def rest_between_sessions(store, server: str, party_name: str, rng: random.Random | None = None) -> list[str]:
     """Time passes between sessions: everyone takes a Long Rest, unless a fight is still on. Silent if no one needed
     it."""

@@ -55,7 +55,7 @@ from isekai_dm.bot.profiles import (
     tips_on,
 )
 from isekai_dm.bot.quests import end_quest, finish_refusal, out_of_time, pay_quest, quest_on
-from isekai_dm.bot.rests import party_rest, rest_refusal
+from isekai_dm.bot.rests import breather, party_rest, rest_refusal
 from isekai_dm.bot.senpai import Senpai, assigned, prompt_text, teaching
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.shops import open_shop
@@ -262,6 +262,9 @@ class DM:
                     answers.append(_tool_answer(call["id"], text, is_error))
                     continue
                 if call.get("name") in (FIGHT_TOOL["name"], BOSS_TOOL["name"]):
+                    if raiding and call["name"] == BOSS_TOOL["name"] and quest.get("boss_fight") != "won":
+                        lines = breather(self.srd, self.store, server, party_name, self.rng)
+                        posts += self._post(server, party_name, ["rest"] * len(lines), lines)
                     text, is_error = self._start_fight(server, party_name, call["name"], call.get("input", {}),
                                                        session, now)
                     if not is_error:

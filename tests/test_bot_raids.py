@@ -1,6 +1,7 @@
 """Raids (Plan 18): the seat that waits, the call, the fights, and what a raid leaves behind."""
 import random
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 import raidkit
@@ -18,6 +19,7 @@ from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.fights import Fight, load_fight, save_fight, start_fight, to_remind
 from isekai_dm.bot.parties import party_of, playing_with, quest_group, raid_seat
+from isekai_dm.bot.rests import breather
 from isekai_dm.bot.store import SqliteStore
 from isekai_dm.combat.hp import apply_damage, heal
 
@@ -647,6 +649,28 @@ def events(core):
     return [e for e in core.store.entries(G) if e["kind"] == "event" and not e["name"].startswith("The Fall")]
 
 
+def test_a_rest_before_the_boss(core):
+    """Going in worn out from the guards loses about half of the boss fights, and a lost raid can kill them all."""
+    n = raidkit.under_way(core, 5)
+    core.store.update_character(G, P1, lambda ch: replace(ch, current_hp=2))
+    core.dm.client = play.Talker([play.tool_result("", ("a", BOSS_CALL, "start_boss_fight"), usage=play.SMALL)])
+    out = texts(play.say(core, P1, "We go in."))
+    assert out.index("Short Rest: Kaito +") < out.index("A fight!")
+    assert fight_of(core, n).enc.combatants["Kaito"].hp > 2
+    assert core.store.load_session(G, f"❖{n}")["rests"] == {"short": 1}
+    assert "Short Rest just before" in core.dm.client.requests[0].messages[0]["content"]
+
+
+def test_no_rest_when_it_would_not_help(core):
+    n = raidkit.under_way(core, 5)
+    assert breather(core.srd, core.store, G, f"❖{n}", core.rng) == []                    # nobody is hurt
+    core.store.update_character(G, P1, lambda ch: replace(ch, current_hp=2, hit_dice_spent=ch.level))
+    assert breather(core.srd, core.store, G, f"❖{n}", core.rng) == []                    # no Hit Point Dice left
+    core.store.update_character(G, P1, lambda ch: replace(ch, hit_dice_spent=0))
+    core.store.update_session(G, f"❖{n}", lambda s: s.update(rests={"short": 2}))
+    assert breather(core.srd, core.store, G, f"❖{n}", core.rng) == []                    # they've had both
+
+
 def test_who_is_paid(core):
     n = raidkit.under_way(core, 6)
     core.command(G, P6, "quest_leave")
@@ -694,6 +718,7 @@ def test_all_fall(core, clock):
         assert ch is None or ch.current_hp >= 1
         assert (core.store.load_entry(G, f"The Fall of {who}") is not None) == (ch is None)
     assert "✝" in out and any(core.store.character_of(G, p) for p in RAIDERS[:5])     # with this seed, some of each
+    assert "At the start of each of your turns" not in out                            # it's over: no one can help them
     assert core.store.load_quest(G, n)["outcome"] == "failure"
     core.tick([G])
     assert status(core, n) == ("ended", "failure")

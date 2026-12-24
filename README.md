@@ -251,7 +251,20 @@ A campaign builds the party's story. Quests build each character's: short advent
 - **The end:** the DM ends a quest in success or failure. Success pays coins, and often an item, by a house rule the code rolls; failure pays nothing. A quest left silent for 30 minutes ends unfinished, with no reward.
 - **What it leaves you:** a lead, a contact, a rumour or a rival, kept in **`/character story`**. Your campaign's DM is told, and can bring it back. Quests never give a level.
 - **Cost:** each quest stops at `QUEST_TOKEN_BUDGET` tokens. Once 80% of the month's AI limit is spent, no new quest starts, so the campaign keeps the rest. `/admin spend` shows what quests cost.
-- **Admins** can write their own with `/admin quest add`, and take one down with `/admin quest remove`.
+- **Admins** can write their own with `/admin quest add`, and take one down with `/admin quest remove`. A raid also needs `boss` and `boss_name`.
+
+**Raids** are quests for 5 to 8 graduates from any parties, against a boss. There's one on the board at a time, and the next is posted a week after the last one ends.
+
+- **Joining** asks "I'm sure" first. A seat in a raid can wait for weeks, so it doesn't stop you taking other quests until the raid starts.
+- **The call:** once 5 have joined, anyone in it presses **Call everyone** (or uses `/quest start`). Everyone who joined is pinged and has 15 minutes to press **I'm here**. It sets out once all have, or when the time is up with whoever came, if that's at least 5. If too few came, everyone keeps their seat.
+- **The fights:** up to two against guards, then the boss: a giant, a beast, an undead, something from the deep or an outlaw. The DM describes the battlefield; the code picks the monster and its numbers from the raid's levels and size.
+- **Bosses are a house rule**, after the SRD's legendary creatures. A boss also acts between the raiders' turns (👑), moving up to half its Speed and making one attack, two or three times a round. It turns its first two failed saves into successes, unless the save was only against damage.
+- **Rounds take 2 minutes and don't wait.** The bot reminds whoever has no plan 30 seconds before the end, and without one you Dodge. After two missed rounds in a row, the round stops waiting for you until you plan again.
+- **Who can die (a house rule):** whoever falls is out cold until someone heals them or the fight is won. Only if the whole raid falls does everyone roll death saves, and then death is for good. A raid that is hurt gets a Short Rest just before the boss.
+- **What it leaves:** coins, one Rare item and an Uncommon one for every three raiders. Won or lost, the raid goes into the world's history, where every party's DM can read it. Raids never give a level.
+- **Cost:** a raid stops at `RAID_TOKEN_BUDGET` tokens, and counts as a quest in `/admin spend`.
+
+`isekai-dm bot --dry-run raids` shows a raid from its post to its reward, and another that is lost, offline.
 
 `isekai-dm bot --dry-run quests` shows a safe solo quest, a Deadly one's warning, an adventure for two and the campaign hearing about it, offline.
 
@@ -280,7 +293,7 @@ Finding treasure is a house rule, always labeled: SRD 5.2.1 has the items and th
 
 Finishing the tutorial makes fights real. Characters still in the tutorial stay safe wherever they are, so a mixed party is safe for its newcomers.
 
-- **Who is at risk:** only graduates (🎓). A fight with a graduate in it is an adventure, with monsters up to the graduates' level. Tournament matches stay nonlethal for everyone.
+- **Who is at risk:** only graduates (🎓); a safe solo quest and a raid have [rules of their own](#quests). A fight with a graduate in it is an adventure, with monsters up to the graduates' level. Tournament matches stay nonlethal for everyone.
 - **Dying, by the SRD:** at 0 HP a graduate makes a death saving throw at the start of each turn. 10 or higher is a success, and three successes make them stable. Three failures kill. A 20 brings them back with 1 HP, and a 1 counts as two failures. Damage while down is a failure (a critical hit, two), and damage of at least their maximum HP kills outright. The first time it happens, the player gets a private lesson on what the rolls mean.
 - **Saving a friend:** **`/do help <ally>`** on a dying ally within 5 feet is a DC 10 Medicine check, and *Spare the Dying* stabilizes them with no check. Any healing wakes them.
 - **No one is left in limbo:** when a fight ends with someone dying, the engine plays it out. After a win, the standing ally best at it tends them each round. If the whole party is down, the dying roll alone.

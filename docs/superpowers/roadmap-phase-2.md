@@ -42,7 +42,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17b | Welcome, FAQ, a commands channel and tickets | 17 |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md), [16b](plans/2027-01-12-places-and-maps.md), [17](plans/2027-01-13-quest-board.md) and [17b](plans/2027-01-14-welcome-and-tickets.md) are built. Next comes [18](plans/2027-01-15-raids.md), the last.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md), [16b](plans/2027-01-12-places-and-maps.md), [17](plans/2027-01-13-quest-board.md), [17b](plans/2027-01-14-welcome-and-tickets.md) and [18](plans/2027-01-15-raids.md) are built. That was the last.
 
 ### Plan 10: Death, for graduates
 
@@ -178,7 +178,7 @@ Built: [the plan](plans/2027-01-14-welcome-and-tickets.md). Channels that tell a
 
 ### Plan 18: Raids
 
-Approved: [the plan](plans/2027-01-15-raids.md).
+Built: [the plan](plans/2027-01-15-raids.md).
 
 - **Bigger groups than a party:** a raid is for 5 or more players, possibly from different campaign parties. It's posted on the same board, and takes longer to fill.
 - **Balanced for many:** encounter difficulty works for large groups. There's a boss with lair or legendary actions from the SRD's stat blocks, and more than one group of monsters.
@@ -186,7 +186,7 @@ Approved: [the plan](plans/2027-01-15-raids.md).
 - **Rewards:** larger treasure shares, plus a story element tied to the world itself: the raid's outcome goes into the world bible as an `event`.
 - **Still no levels:** raids follow the quest rule.
 
-**To decide when Plan 18 is written:** how large a raid can be (parties are capped at 8 today).
+**Decided:** 5 to 8 raiders. Bosses are ordinary SRD monsters with a house rule for acting between turns, since only two SRD monsters in reach have legendary actions. A raider can die only if the whole raid falls.
 
 ## Rules for every Phase 2 plan
 
