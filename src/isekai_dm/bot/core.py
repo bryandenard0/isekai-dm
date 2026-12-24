@@ -87,6 +87,7 @@ from isekai_dm.bot.fights import (
     set_plan,
     start_fight,
     step_out,
+    to_remind,
     warning,
 )
 from isekai_dm.bot.fights import OFFLINE as FIGHT_OFFLINE
@@ -915,7 +916,7 @@ class BotCore:
             self._openings.append(Turn(server, party["name"], party["thread"], opening=True))
         fight = load_fight(self.store, server, party["name"], self.clock())
         if fight is not None:                         # the fight resumes, with a fresh deadline
-            fight.announced = False
+            fight.announced = fight.reminded = False
             fight.deadline = self.clock() + ROUND_SECONDS
             save_fight(self.store, server, fight)
             self.store.append_log(server, party["name"], self.clock(), "note", "bot",
@@ -1296,6 +1297,8 @@ class BotCore:
                     turns.append(Turn(server, doc["party"], fight.thread, fight_round=True))
                 elif fight is not None and fight.duel:         # its first prompt; no DM turn comes before it
                     out += self._round_prompt(server, doc["party"], fight.thread)
+                elif fight is not None and to_remind(fight, now):
+                    out += self._remind(server, doc["party"], now)
         for server in servers:                       # questions waiting in a White Void
             for c in self.store.creations(server):
                 if not c.get("thread"):
@@ -2044,10 +2047,23 @@ class BotCore:
         fight.announced = True
         hints = self._ability_hints(server, fight)
         save_fight(self.store, server, fight)
-        more = Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more")
+        more = () if fight.firm else (Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more"),)
         image = board_image(fight, faces=self._faces(server, fight))
         text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
-        return [*hints, Reply(text, channel=thread or fight.thread, buttons=(more,), image=image)]
+        return [*hints, Reply(text, channel=thread or fight.thread, buttons=more, image=image)]
+
+    def _remind(self, server: str, party: str, now: float) -> list[Reply]:
+        """A raid's round is about to end: call those who haven't planned."""
+        with self.store.locked():                    # a plan may be on its way in
+            fight = load_fight(self.store, server, party, now)
+            players = to_remind(fight, now) if fight else []
+            if not players:
+                return []
+            fight.reminded = True
+            save_fight(self.store, server, fight)
+        who = " ".join(f"<@{p}>" for p in players)
+        return [Reply(f"⏰ {who} The round ends <t:{int(fight.deadline)}:R>. What do you do? Without a plan you take "
+                      "the Dodge action.", channel=fight.thread)]
 
     def _ability_hints(self, server: str, fight) -> list[Reply]:
         """At most one ability per fighter this round that they haven't tried, as a direct message (/tips off stops

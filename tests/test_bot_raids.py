@@ -1,8 +1,10 @@
 """Raids (Plan 18): the seat that waits, the call, the fights, and what a raid leaves behind."""
+import random
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import raidkit
+import test_quest_play as play
 from raidkit import DAY, NEWCOMER, RAIDERS, called, group_of, here, members, press, raid, raid_text, seated
 from test_bot_quests import G, campaign, graduate, session, texts
 from test_quest_play import join, opened, post, status
@@ -13,6 +15,7 @@ from isekai_dm.bot import quests as qs
 from isekai_dm.bot import raids as rs
 from isekai_dm.bot.backup import export_all, import_all
 from isekai_dm.bot.core import BotCore
+from isekai_dm.bot.fights import Fight, load_fight, save_fight, start_fight, to_remind
 from isekai_dm.bot.parties import party_of, playing_with, quest_group, raid_seat
 from isekai_dm.bot.store import SqliteStore
 
@@ -332,3 +335,116 @@ def test_a_raid_taken_down_during_a_call(core):
     out = core.command(G, "9", "admin_quest_remove", name="The Quarry King", is_admin=True)
     [post] = calls(out)
     assert post.message_id == "555" and not post.buttons and "taken down" in post.text
+
+
+# --- a round that keeps moving ---------------------------------------------------------------------------------
+def fighting(core, clock, start=raidkit.boss_fight, count=5):
+    """A raid in a fight whose first round has been announced."""
+    n = raidkit.under_way(core, count)
+    start(core, n)
+    return n, core._round_prompt(G, f"❖{n}", "t1")[-1]
+
+
+def fight_of(core, n):
+    return load_fight(core.store, G, f"❖{n}", core.clock())
+
+
+def dodge(core, *players):
+    for p in players:
+        core.command(G, p, "do", action="dodge")
+
+
+def keep_up(core, n):
+    """No one falls, so that everyone can plan."""
+    f = fight_of(core, n)
+    for name in f.fighters.values():
+        f.enc.combatants[name].hp = f.enc.combatants[name].max_hp = 500
+    save_fight(core.store, G, f)
+
+
+def pass_time(core, clock, seconds):
+    clock.t += seconds
+    return core.tick([G])
+
+
+@pytest.mark.parametrize("start", [raidkit.boss_fight, raidkit.guards])
+def test_no_more_time(core, clock, start):
+    n, prompt = fighting(core, clock, start)
+    assert fight_of(core, n).firm and not prompt.buttons
+    [r] = core.button(G, P1, f"isekai:fight:{G}:❖{n}:more")
+    assert r.ephemeral and r.text == "A raid's rounds don't wait."
+    assert not fight_of(core, n).extended
+
+
+def test_the_reminder(core, clock):
+    n, _ = fighting(core, clock)
+    dodge(core, P1, P2, P3)
+    assert not texts(pass_time(core, clock, 89))
+    [r] = pass_time(core, clock, 1)
+    assert r.channel == "t1" and f"<@{P4}>" in r.text and f"<@{P5}>" in r.text and f"<@{P1}>" not in r.text
+    assert not pass_time(core, clock, 10)                    # once a round
+    keep_up(core, n)
+    pass_time(core, clock, 20)                               # the next round
+    assert fight_of(core, n).round == 2
+    assert f"<@{P1}>" in texts(pass_time(core, clock, 95))
+
+
+def test_no_reminder_when_everyone_has_planned(core, clock):
+    n, _ = fighting(core, clock)
+    core.command_grace = 60.0                                # they may still add steps, so the round waits
+    clock.t += 85
+    dodge(core, P1, P2, P3, P4, P5)
+    assert not pass_time(core, clock, 10) and fight_of(core, n).round == 1
+
+
+def test_a_missed_round(core, clock):
+    fighting(core, clock)
+    dodge(core, P1)
+    assert "Mira hesitates and takes the Dodge action" in texts(pass_time(core, clock, 120))
+
+
+def test_away(core, clock):
+    n, _ = fighting(core, clock)
+    keep_up(core, n)
+    for _ in range(2):
+        assert fight_of(core, n).missed.get("Goro") == (None if _ == 0 else 1)
+        dodge(core, P1, P2, P3, P4)
+        assert not pass_time(core, clock, 10)                # Goro is waited for
+        out = pass_time(core, clock, 110)
+    assert "waiting for Goro" in texts(out)
+    dodge(core, P1, P2, P3)
+    assert not pass_time(core, clock, 1)
+    dodge(core, P4)
+    assert "Goro hesitates" in texts(pass_time(core, clock, 1))
+    dodge(core, P5)                                          # back at once
+    dodge(core, P1, P2, P3)
+    assert not pass_time(core, clock, 1) and fight_of(core, n).missed.get("Goro", 0) == 0
+    dodge(core, P4)
+    assert "Goro hesitates" not in texts(pass_time(core, clock, 1)) and fight_of(core, n).round == 5
+
+
+def test_everyone_away(core, clock):
+    n, _ = fighting(core, clock)
+    keep_up(core, n)
+    for r in (2, 3):
+        pass_time(core, clock, 120)
+        assert fight_of(core, n).round == r
+    pass_time(core, clock, 60)
+    assert fight_of(core, n).round == 3                      # they still get the whole round
+    pass_time(core, clock, 60)
+    assert fight_of(core, n).round == 4
+
+
+def test_other_fights(core, clock):
+    n = play.on(core, P1, P2)
+    one = [{"monster": "Goblin Warrior", "count": 1, "squares": ["A9"]}]
+    start_fight(core.srd, core.store, G, f"❖{n}", {**raidkit.GUARDS, "enemies": one},
+                random.Random(3), clock(), players={P1, P2})
+    f = fight_of(core, n)
+    assert not f.firm and to_remind(f, f.deadline - 5) == []
+    assert core._round_prompt(G, f"❖{n}", "t1")[-1].buttons
+    old = f.to_doc()
+    for key in ("firm", "missed", "reminded"):
+        del old[key]
+    f = Fight.from_doc(old)
+    assert (f.firm, f.missed, f.reminded) == (False, {}, False)

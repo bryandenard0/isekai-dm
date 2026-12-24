@@ -1,45 +1,17 @@
 """What a raid's fights are made of (Plan 18): the boss, its followers, its numbers, and the guards before it."""
-import random
 from dataclasses import replace
 
 import pytest
 import raidkit
-from raidkit import RAIDERS, called, here
+from raidkit import RAIDERS, boss_fight, guards, under_way
 from test_bot_quests import G
-from test_quest_play import opened, status
 
-from isekai_dm.bot.fights import FightError, board_image, load_fight, resolve_round, start_boss_fight, start_fight
+from isekai_dm.bot.fights import FightError, board_image, load_fight, resolve_round
 from isekai_dm.combat.tactics import _actions
 from isekai_dm.rules.quests import limits
 from isekai_dm.rules.raids import BOSSES, FOLLOWERS, boss_for, boss_numbers, boss_speed, followers
 
 core, clock = raidkit.core, raidkit.clock          # its fixtures
-SQUARES = [f"{c}{r}" for r in (1, 2) for c in "ABCDEFGH"]
-SPEC = {"reason": "The king of the quarry wakes.", "boss_square": "F10", "terrain": [], "light": "bright",
-        "follower_squares": ["D11", "E11", "G11", "H11", "I11"], "party_start": SQUARES}
-GUARDS = {"reason": "Guards.", "enemies": [{"monster": "Goblin Warrior", "count": 3, "squares": ["A9", "B9", "C9"]}],
-          "size": [12, 12], "terrain": [], "party_start": SQUARES, "light": "bright", "surprise": "none"}
-
-
-def under_way(core, count=5, **kw):
-    """A raid of this many level 3 graduates, in its thread."""
-    for p in RAIDERS[:count]:
-        core.store.update_character(G, p, lambda ch: replace(ch, level=max(ch.level, 3)))
-    n, out = called(core, count, **kw)
-    out = here(core, n, *RAIDERS[1:count])
-    opened(core, out)
-    assert status(core, n)[0] == "on"
-    return n
-
-
-def boss_fight(core, n, **more):
-    return start_boss_fight(core.srd, core.store, G, f"❖{n}", {**SPEC, **more}, random.Random(3), core.clock(),
-                            set(core.store.load_party(G, f"❖{n}")["members"]))
-
-
-def guards(core, n, **more):
-    return start_fight(core.srd, core.store, G, f"❖{n}", {**GUARDS, **more}, random.Random(3), core.clock(),
-                       players=set(core.store.load_party(G, f"❖{n}")["members"]))
 
 
 # --- the numbers -----------------------------------------------------------------------------------------------------

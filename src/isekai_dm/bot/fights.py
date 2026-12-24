@@ -67,6 +67,8 @@ EXTEND_SECONDS = 120.0
 XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP for each fighter, by their own level
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
+REMIND_AT = 30.0             # a raid's round: seconds before its end when those without a plan are called
+AWAY_AFTER = 2               # rounds missed in a row before a raid stops waiting for someone
 BOSS, BOSS_BOARD = "boss", [12, 12]                   # a raid's boss, and the board it's fought on
 LAST_STAND = 3               # rounds a Senpai fights on once every character is down
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
@@ -104,6 +106,9 @@ class Fight:
     duel: str | None = None  # the duel this fight belongs to; its id then stands where the party's name would
     practice: bool = False   # fresh copies fight, and the real characters never change
     last_stand: int = 0      # rounds the Senpai has ended as the only one of the party still up
+    firm: bool = False       # a raid's: no more time, a reminder, and no waiting for those who have gone
+    missed: dict[str, int] = field(default_factory=dict)         # fighter -> rounds in a row without a plan
+    reminded: bool = False   # this round's reminder has been posted
 
     @property
     def secret(self) -> bool:
@@ -125,7 +130,7 @@ class Fight:
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
                 "hurt": sorted(self.hurt), "saved": sorted(self.saved), "kind": self.kind, "used": self.used, "hinted": self.hinted,
                 "ready_at": self.ready_at, "duel": self.duel, "practice": self.practice,
-                "last_stand": self.last_stand}
+                "last_stand": self.last_stand, "firm": self.firm, "missed": self.missed, "reminded": self.reminded}
 
     @classmethod
     def from_doc(cls, doc: dict) -> Fight:
@@ -136,7 +141,8 @@ class Fight:
                    doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
                    saved=set(doc.get("saved", ())), used=doc.get("used", {}), hinted=doc.get("hinted", {}),
                    ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"),
-                   duel=doc.get("duel"), practice=doc.get("practice", False), last_stand=doc.get("last_stand", 0))
+                   duel=doc.get("duel"), practice=doc.get("practice", False), last_stand=doc.get("last_stand", 0),
+                   firm=doc.get("firm", False), missed=doc.get("missed", {}), reminded=doc.get("reminded", False))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -334,7 +340,7 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
                  else {c.id for c in enemies} if surprise == "enemies" else set())
     fight = open_fight(srd, store, server, party_name, party.get("thread") or "", party_side, enemies, layout, light,
                        fighters, str(spec.get("reason", "")), rng, now, kind=kind, nonlethal=kind == "tournament",
-                       surprised=surprised, senpai=senpai)
+                       surprised=surprised, senpai=senpai, firm=bool(quest) and quest["kind"] == "raid")
     store.update_session(server, party_name, lambda s: s.pop("shop", None))
     if quest:
         store.save_quest(server, {**quest, "fights": quest["fights"] + 1})
@@ -381,7 +387,8 @@ def start_boss_fight(srd: Srd, store, server: str, party_name: str, spec: dict, 
                   "party_start": list(spec.get("party_start") or [])}
         fight = open_fight(srd, store, server, party_name, party.get("thread") or "", people,
                            [replace(boss, name=name, max_hp=tough, hp=tough, speed=quick), *band], layout, light,
-                           fighters, str(spec.get("reason", "")), rng, now, kind="adventure", nonlethal=False)
+                           fighters, str(spec.get("reason", "")), rng, now, kind="adventure", nonlethal=False,
+                           firm=True)
         make_boss(fight.enc, BOSS, uses)
         save_fight(store, server, fight)
         store.update_session(server, party_name, lambda s: s.pop("shop", None))
@@ -392,7 +399,7 @@ def start_boss_fight(srd: Srd, store, server: str, party_name: str, spec: dict, 
 def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list[Combatant], enemies: list[Combatant],
                layout: dict, light: str, fighters: dict[str, str], reason: str, rng: random.Random, now: float, *,
                kind: str, nonlethal: bool, surprised=(), duel: str | None = None, practice: bool = False,
-               senpai: Combatant | None = None) -> Fight:
+               senpai: Combatant | None = None, firm: bool = False) -> Fight:
     """Set the board, roll initiative and save the fight under `key`: a party's name, or a duel's id. `senpai` stands
     near the first of `people`, or sits it out if there's no room. Raises FightError."""
     combatants = [*people, *enemies]
@@ -415,7 +422,7 @@ def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list
     enc = Encounter(combatants, random.Random(rng.getrandbits(32)), surprised=frozenset(surprised), board=board,
                     nonlethal=nonlethal)
     fight = Fight(key, thread, enc, dict(fighters), reason, deadline=now + ROUND_SECONDS, kind=kind, duel=duel,
-                  practice=practice)
+                  practice=practice, firm=firm)
     from isekai_dm.bot.profiles import load_profile
     off = {n: load_profile(store, server, n).get("reactions_off", []) for n in fighters.values()}
     fight.notes = start_reactions(enc, srd, off)
@@ -464,6 +471,8 @@ def round_prompt(fight: Fight) -> str:
             if why_idle(c) and GROVELING not in c.effects]
     if held:
         idle.append(f"{_names(held)} can still post a plan, in case someone frees them first.")
+    if fight.firm and (gone := [n for n in planners(fight) if away(fight, n)]):
+        idle.append(f"No one is waiting for {_names(gone)} any more; a plan brings them back.")
     if fight.secret:
         return "".join(f"{why}\n" for why in idle) + (
             f"Round {fight.round}. Plan in secret: /move, /attack, /cast, /ability, /item use and /do, or /plan in your own "
@@ -829,6 +838,7 @@ def warning(fight: Fight, srd: Srd, player: str, steps: list[dict]) -> str:
 def set_plan(store, server: str, fight: Fight, player: str, steps: list[dict]) -> None:
     """A newer plan replaces the older one until the round plays out."""
     fight.plans[fight.fighters[player]] = steps
+    fight.missed.pop(fight.fighters[player], None)
     save_fight(store, server, fight)
 
 
@@ -904,13 +914,30 @@ def round_due(fight: Fight, now: float) -> bool:
 
 
 def everyone_planned(fight: Fight) -> bool:
-    return all(n in fight.plans for n in planners(fight))
+    """A raid waits only for those who are still there; if that is no one, the deadline ends the round."""
+    able = planners(fight)
+    there = [n for n in able if not away(fight, n)]
+    return (bool(there) or not able) and all(n in fight.plans for n in there)
+
+
+def away(fight: Fight, name: str) -> bool:
+    return fight.firm and fight.missed.get(name, 0) >= AWAY_AFTER
+
+
+def to_remind(fight: Fight, now: float) -> list[str]:
+    """The players to call before a raid's round ends without them: once a round, and only those who can still plan."""
+    if not fight.firm or not fight.announced or fight.reminded or not 0 < fight.deadline - now <= REMIND_AT:
+        return []
+    names = {n for n in planners(fight) if n not in fight.plans}
+    return [p for p, n in fight.fighters.items() if n in names]
 
 
 def extend(store, server: str, fight: Fight, player: str) -> str:
     """Need more time: once per round, by any fighter; 2 more minutes."""
     if player not in fight.fighters:
         raise FightError("Only the fighters can ask for more time.")
+    if fight.firm:
+        raise FightError("A raid's rounds don't wait.")
     if fight.extended:
         raise FightError(ALREADY_EXTENDED)
     fight.extended = True
@@ -925,6 +952,7 @@ def fill_timeouts(fight: Fight) -> list[str]:
     for name in planners(fight):
         if name not in fight.plans:
             fight.plans[name] = [{"kind": "dodge"}]
+            fight.missed[name] = fight.missed.get(name, 0) + 1
             lines.append(f"⌛ {name} hesitates and takes the Dodge action.")
     return lines
 
@@ -1430,7 +1458,7 @@ def next_round(store, server: str, fight: Fight, now: float) -> None:
     fight.round = fight.enc.round
     fight.plans = {}
     fight.extended = False
-    fight.announced = False
+    fight.announced = fight.reminded = False
     fight.deadline = now + ROUND_SECONDS
     save_fight(store, server, fight)
 

@@ -1,14 +1,16 @@
 """Eight graduates and a raid, for the tests of Plan 18."""
 import random
+from dataclasses import replace
 
 import pytest
 import test_quest_play as play
 from test_bot_quests import G, graduate
-from test_quest_play import Talker
+from test_quest_play import Talker, opened, status
 
 from isekai_dm.bot import quests as qs
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
+from isekai_dm.bot.fights import start_boss_fight, start_fight
 from isekai_dm.bot.store import SqliteStore
 
 DAY = 86400.0
@@ -73,3 +75,33 @@ def here(core, n, *players):
 
 def group_of(core, n):
     return core.store.load_party(G, f"❖{n}")
+
+
+# --- in its fights ---
+SQUARES = [f"{c}{r}" for r in (1, 2) for c in "ABCDEFGH"]
+SPEC = {"reason": "The king of the quarry wakes.", "boss_square": "F10", "terrain": [], "light": "bright",
+        "follower_squares": ["D11", "E11", "G11", "H11", "I11"], "party_start": SQUARES}
+GUARDS = {"reason": "Guards.", "enemies": [{"monster": "Goblin Warrior", "count": 3, "squares": ["A9", "B9", "C9"]}],
+          "size": [12, 12], "terrain": [], "party_start": SQUARES, "light": "bright", "surprise": "none"}
+
+
+def under_way(core, count=5, **kw):
+    """A raid of this many level 3 graduates, in its thread."""
+    for p in RAIDERS[:count]:
+        core.store.update_character(G, p, lambda ch: replace(ch, level=max(ch.level, 3)))
+    n, out = called(core, count, **kw)
+    out = here(core, n, *RAIDERS[1:count])
+    opened(core, out)
+    core.tick([G])                               # the DM opens the scene
+    assert status(core, n)[0] == "on"
+    return n
+
+
+def boss_fight(core, n, **more):
+    return start_boss_fight(core.srd, core.store, G, f"❖{n}", {**SPEC, **more}, random.Random(3), core.clock(),
+                            set(core.store.load_party(G, f"❖{n}")["members"]))
+
+
+def guards(core, n, **more):
+    return start_fight(core.srd, core.store, G, f"❖{n}", {**GUARDS, **more}, random.Random(3), core.clock(),
+                       players=set(core.store.load_party(G, f"❖{n}")["members"]))
