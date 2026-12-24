@@ -13,6 +13,8 @@ from discord import app_commands
 from isekai_dm.bot.bible import KINDS
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
+from isekai_dm.bot.quests import BOARD
+from isekai_dm.rules.quests import DIFFICULTIES
 
 log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
@@ -70,6 +72,8 @@ async def setup_server(guild, member, settings: Settings) -> str:
                   role: discord.PermissionOverwrite(view_channel=True, send_messages=True),
                   guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
         wanted = [(settings.adventures_channel, "Party threads: sessions are played here, one thread per party.",
+                   threads_only),
+                  (settings.quest_channel, "The Adventurers' Guild: short quests for graduates, each played in a thread.",
                    threads_only)]
         if settings.void_channel and settings.void_channel != settings.adventures_channel:
             wanted.append((settings.void_channel, "The White Void: each new character is made in a private thread.",
@@ -159,6 +163,9 @@ async def _post(client, replies: list[Reply]) -> None:
         if r.admin:
             await post_admin(client.core, client.get_guild(int(r.server)), r)
             continue
+        if r.board:
+            await post_quest(client.core, client.get_guild(int(r.server)), r)
+            continue
         channel = client.get_channel(int(r.channel))
         if channel is None:
             channel = await client.fetch_channel(int(r.channel))
@@ -205,6 +212,29 @@ async def post_admin(core: BotCore, guild, r: Reply) -> None:
         core.request_posted(str(guild.id), r.buttons[0].custom_id.split(":")[3], str(message.id))
 
 
+async def post_quest(core: BotCore, guild, r: Reply) -> None:
+    """Put a quest's post up in the guild's channel, or bring it up to date. One that was deleted is posted again while the
+    quest is open. Without the channel, /quest does everything the posts do."""
+    channel = discord.utils.get(guild.text_channels, name=core.settings.quest_channel) if guild else None
+    post = core.quest_post(r.server, r.board)
+    if channel is None or post is None:
+        return
+    view = make_view(post.buttons)
+    try:
+        if post.message_id:
+            try:
+                message = await channel.fetch_message(int(post.message_id))
+                await message.edit(content=post.text, view=view)
+                return
+            except discord.NotFound:
+                pass
+        if post.buttons:
+            message = await channel.send(post.text, view=view)
+            core.quest_posted(r.server, r.board, str(message.id))
+    except discord.HTTPException as e:       # the post is only a notice: the press or the turn behind it goes on
+        log.warning("Couldn't post a quest in #%s: %s", core.settings.quest_channel, e)
+
+
 async def send_dm(client, player: str, reply: Reply | str) -> None:
     """A direct message. A player who doesn't take them (DMs closed) misses it; nothing else is held up."""
     try:
@@ -237,12 +267,14 @@ async def run_job(core: BotCore, interaction, job) -> None:
 
 async def route_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
     """Route each Reply: a DM, the admin channel, an edit of the pressed message, a party thread, or the answer."""
-    answer = []
+    answer, boards = [], []
     for r in replies:
         if r.dm:
             await send_dm(interaction.client, r.dm, r)
         elif r.admin:
             await post_admin(core, interaction.guild, r)
+        elif r.board:
+            boards.append(r)
         elif r.edit:
             view = make_view(r.buttons)
             if not interaction.response.is_done():
@@ -256,11 +288,33 @@ async def route_replies(core: BotCore, interaction, replies: list[Reply]) -> Non
     if not answer and not interaction.response.is_done():   # everything went elsewhere: still answer Discord
         answer = [Reply(POSTED, ephemeral=True)]
     await send_replies(interaction, answer)
+    for r in boards:                         # after the answer: Discord waits only three seconds for that
+        await post_quest(core, interaction.guild, r)
     for r in replies:
-        if r.thread:
+        if r.quest:
+            await open_quest_thread(core, interaction, r)
+        elif r.thread:
             await open_thread(core, interaction, r)
         if r.private_thread:
             await open_void_thread(core, interaction, r, core.settings)
+
+
+async def open_quest_thread(core: BotCore, interaction, r: Reply) -> None:
+    """A public thread for a quest that is starting, under the guild's channel or, without one, the adventures channel."""
+    server, settings, channels = str(interaction.guild_id), core.settings, interaction.guild.text_channels
+    channel = (discord.utils.get(channels, name=settings.quest_channel)
+               or discord.utils.get(channels, name=settings.adventures_channel))
+    thread = None
+    if channel is not None:
+        try:
+            thread = await channel.create_thread(name=r.thread, type=discord.ChannelType.public_thread,
+                                                 auto_archive_duration=10080)
+        except discord.HTTPException as e:
+            log.warning("Couldn't open a quest's thread: %s", e)
+    if thread is None:
+        await route_replies(core, interaction, core.quest_abandoned(server, r.quest))
+    else:
+        await post_replies(interaction.client, core.quest_thread_created(server, r.quest, str(thread.id)))
 
 
 async def open_thread(core: BotCore, interaction, r: Reply) -> None:
@@ -348,7 +402,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest):(?P<rest>.+)"):
     """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 
@@ -439,6 +493,28 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     @session.command(name="end", description="End the session and write it to the party log (leader)")
     async def session_end(interaction: discord.Interaction) -> None:
         await run(interaction, "session_end")
+
+    async def quest_names(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        return [app_commands.Choice(name=n, value=n) for n in core.quest_choices(str(interaction.guild_id), current)]
+
+    quest = app_commands.Group(name="quest", description="Short adventures for graduates, alone or with friends")
+
+    @quest.command(name="board", description="What's on the guild's board, and your own quest")
+    async def quest_board(interaction: discord.Interaction) -> None:
+        await run(interaction, "quest_board")
+
+    @quest.command(name="take", description="Join a quest on the board")
+    @app_commands.autocomplete(name=quest_names)
+    async def quest_take(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "quest_take", name=name)
+
+    @quest.command(name="start", description="Start the adventure you've joined, once 2 are in")
+    async def quest_start(interaction: discord.Interaction) -> None:
+        await run(interaction, "quest_start")
+
+    @quest.command(name="leave", description="Give up the quest you're waiting for or on")
+    async def quest_leave(interaction: discord.Interaction) -> None:
+        await run(interaction, "quest_leave")
 
     duel = app_commands.Group(name="duel", description="Fight another player")
 
@@ -710,6 +786,23 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def place_remove(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_place_remove", name=name)
 
+    jobs = app_commands.Group(name="quest", description="The quests on the guild's board", parent=admin)
+
+    @jobs.command(name="add", description="Put a quest of your own on the board")
+    @app_commands.choices(kind=[app_commands.Choice(name=k, value=k) for k in BOARD],
+                          difficulty=[app_commands.Choice(name=d, value=d) for d in DIFFICULTIES])
+    @app_commands.describe(difficulty="Deadly is for solo quests only", giver="Who asks for it", hook="What players read",
+                           goal="What finishes it (only the DM sees this)", secret="The twist (only the DM sees this)")
+    async def quest_add(interaction: discord.Interaction, title: str, kind: str, difficulty: str, giver: str, place: str,
+                        hook: str, goal: str, secret: str) -> None:
+        await run(interaction, "admin_quest_add", title=title, kind=kind, difficulty=difficulty, giver=giver, place=place,
+                  hook=hook, goal=goal, secret=secret)
+
+    @jobs.command(name="remove", description="Take a quest off the board")
+    @app_commands.autocomplete(name=quest_names)
+    async def quest_remove(interaction: discord.Interaction, name: str) -> None:
+        await run(interaction, "admin_quest_remove", name=name)
+
     lore = app_commands.Group(name="lore", description="The world bible: what play has established", parent=admin)
     kinds = [app_commands.Choice(name=k, value=k) for k in KINDS]
 
@@ -735,7 +828,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def lore_show(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "admin_lore_show", name=name)
 
-    for cmd in (character, party, session, duel, here, status, inventory, item_group, look, map_, shop, buy, sell, hound, credits, journal,
+    for cmd in (character, party, session, quest, duel, here, status, inventory, item_group, look, map_, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
                 senpai, portrait):
         tree.add_command(cmd)
