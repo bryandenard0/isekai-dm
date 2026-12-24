@@ -32,6 +32,7 @@ from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.fights import (
     FightError,
+    fight_note,
     full_budget,
     load_fight,
     opening_text,
@@ -124,7 +125,8 @@ class DM:
         if over_cap(self.store, server, "ai", self.settings, now):
             return self._post(server, party_name, ["notice"], [OVER_CAP_TEXT])
         quest = quest_on(self.store, server, party_name)
-        fighting = self.store.load_fight(server, party_name) is not None
+        fight = load_fight(self.store, server, party_name, now)
+        fighting = fight is not None
         raiding = quest is not None and quest["kind"] == "raid"
         allowed = self.settings.raid_token_budget if raiding else self.settings.quest_token_budget
         used = session.get("tokens", 0) / allowed
@@ -178,7 +180,8 @@ class DM:
                                 spotlight=spotlight_nudge(here_now), lesson=teaching(senpai, lesson_nudge(here_now)),
                                 senpai=prompt_text(senpai) if senpai else None,
                                 where=self._where(server, party_name, fighting),
-                                quest=self._quest(quest, chars, session, used) if quest else None)
+                                quest=self._quest(quest, chars, session, used) if quest else None,
+                                fight=fight_note(fight) if fighting else None)
 
         posts: list[str] = []
         if opening and summaries:

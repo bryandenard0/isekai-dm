@@ -478,6 +478,15 @@ def opening_text(fight: Fight) -> str:
         f"\n{n}" for n in fight.notes)
 
 
+def fight_note(fight: Fight) -> str:
+    """For a story turn that comes while the fight is on (a session that opens in the middle of one)."""
+    ours = {fight.enc.combatants[n].side for n in fight.fighters.values() if n in fight.enc.combatants}
+    foes = [c.name for c in fight.enc.combatants.values() if c.side not in ours and c.in_fight]
+    return (f"It is round {fight.round}, and the players are choosing their moves. Still up against them: "
+            f"{_names(foes) if foes else 'nobody'}. The rules engine plays every move: show the moment as it stands, but "
+            "don't narrate an attack, a wound or a death, and never say the fight is over.")
+
+
 def round_prompt(fight: Fight) -> str:
     idle = [why for n in fight.fighters.values() if (why := why_idle(fight.enc.combatants[n]))]
     if idle and not planners(fight):

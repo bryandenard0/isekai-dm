@@ -1305,8 +1305,9 @@ def live_check() -> int:
         core.command(SERVER, "u2", "do", action="dodge")
         turns, _ = core.due([SERVER])
         for turn in turns:
-            for r in core.run(turn):
-                print(r.text)
+            if turn.fight_round:                # not the openings that starting the session queued: a call each
+                for r in core.run(turn):
+                    print(r.text)
         r = client.results[-1]
         print(f"tokens: {r.usage.input_tokens} in, {r.usage.output_tokens} out · "
               f"{price_cents(settings.dm_model, r.usage)}¢")
