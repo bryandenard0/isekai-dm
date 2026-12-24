@@ -44,14 +44,26 @@ def hang(folder, key, color=(200, 80, 40)):
 # --- the list ---------------------------------------------------------------------------------------------
 def test_the_list():
     keys = [p.key for p in ALL]
-    assert len(keys) == len(set(keys)) == 106
+    assert len(keys) == len(set(keys)) == 105
     kinds = {k: sum(key.split("/")[0] == k for key in keys) for k in ("senpai", "pregen", "item", "tile", "arena")}
-    assert kinds == {"senpai": 10, "pregen": 6, "item": 83, "tile": 6, "arena": 1}
+    assert kinds == {"senpai": 10, "pregen": 6, "item": 82, "tile": 6, "arena": 1}
     assert {p.grid for p in ALL if p.key.startswith("tile/")} == {64}
     assert {p.grid for p in ALL if not p.key.startswith("tile/")} == {128}
     for p in ALL:
-        assert STYLE in p.prompt and len(p.prompt) < 1600, p.key
+        assert (house_art.TILE_STYLE if p.key.startswith("tile/") else STYLE) in p.prompt and len(p.prompt) < 1600, p.key
     assert {senpai_key(s) for s in CAST} <= set(keys) and {f"tile/{k}" for k in FLOOR_KEYS} <= set(keys)
+
+
+def test_tiles_are_lit_evenly():
+    """A brighter corner would show as a grid of patches across the board."""
+    for p in ALL:
+        if p.key.startswith("tile/"):
+            assert "upper left" not in p.prompt and "even light" in p.prompt and "No text, letters" in p.prompt, p.key
+
+
+def test_the_ready_made_are_painted_as_who_they_are():
+    prompts = {p.key: p.prompt for p in ALL}
+    assert "feminine" in prompts["pregen/mira"] and " masculine" in prompts["pregen/goro"]
 
 
 def test_every_item_has_a_picture():
@@ -66,6 +78,12 @@ def test_every_item_has_a_picture():
         assert item_key(Item("1", key, base=base)) in keys, key
     assert item_key(Item("1", "weapon-1", base="Katana")) == item_key(Item("2", "katana"))
     assert item_key(Item("1", "rope-hempen-50-feet")) not in keys                # and it's drawn without one
+
+
+def test_a_katana_shows_the_iai_blade():
+    keys = {p.key for p in ALL}
+    assert item_key(Item("1", "katana")) == item_key(Item("2", "weapon-1", base="Katana")) == "item/iai-blade"
+    assert "item/iai-blade" in keys and "item/katana" not in keys
 
 
 def test_the_looks_are_used():
@@ -84,7 +102,7 @@ def test_a_file_without_looks(tmp_path):
     cast = load_cast(f, SRD)
     assert all(s.look == "" for s in cast) and all(s.look for s in CAST)
     old = {p.key: p.prompt for p in pictures(SRD, cast)}
-    assert len(old) == 106 and cast[0].personality in old["senpai/hayate"]       # so they still get a face
+    assert len(old) == 105 and cast[0].personality in old["senpai/hayate"]       # so they still get a face
 
 
 # --- painting them ------------------------------------------------------------------------------------------
@@ -96,7 +114,7 @@ def test_paint_asks_first(folder, capsys):
     fake = FakePainter()
     assert run("paint", painter=fake) == 0
     out = capsys.readouterr().out
-    assert "106 pictures" in out and "$1.5" in out and "--yes" in out
+    assert "105 pictures" in out and "$1.49" in out and "--yes" in out
     assert not fake.prompts and not folder.exists()
 
 
@@ -162,7 +180,7 @@ def test_list_and_sheet(folder, tmp_path, capsys):
     hang(folder, "arena")
     assert run("list") == 0
     out = capsys.readouterr().out
-    assert "✔ arena" in out and "· senpai/hayate" in out and "1 of 106" in out
+    assert "✔ arena" in out and "· senpai/hayate" in out and "1 of 105" in out
     assert run("sheet", str(tmp_path / "sheet.png")) == 0
     img = Image.open(tmp_path / "sheet.png")
     assert img.width > 1000 and img.height > 1000

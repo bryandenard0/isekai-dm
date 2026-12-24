@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from isekai_dm.ai.painter import STYLE, portrait_prompt
+from isekai_dm.ai.painter import LIGHT, STYLE, portrait_prompt
 from isekai_dm.bot.pregens import PREGENS
-from isekai_dm.bot.profiles import PREGEN_LOOKS
+from isekai_dm.bot.profiles import PREGEN_GENDERS, PREGEN_LOOKS
 from isekai_dm.bot.senpai import Senpai
 from isekai_dm.rules.items import CATALOGUE, Item
 from isekai_dm.rules.reskins import RESKINS, base_weapon
@@ -47,13 +47,20 @@ ITEM_LOOKS = {
     "spell-scroll": "a rolled parchment scroll with a wax seal and glowing edges",
     "diamond": "a large cut diamond",
     "iai-blade": "a slim curved single-edged sword in a lacquered dark red sheath, the hilt ready to draw",
-    "katana": "a curved single-edged sword with a wrapped hilt, beside its dark sheath",
-    "wakizashi": "a short curved single-edged sword with a wrapped hilt",
-    "nodachi": "a very long curved two-handed sword with a wrapped hilt",
+    "wakizashi": "a short, slim, single-edged sword, almost straight, with one slight even curve, a small round guard and a "
+                 "cloth-wrapped hilt",
+    "nodachi": "a very long, slim, single-edged two-handed sword, almost straight, with one slight even curve, a small round "
+               "guard and a long cloth-wrapped hilt",
+    "sling": "a shepherd's sling: a small leather pouch between two long braided cords, with a round stone in it, and no "
+             "wooden parts",
+    "morningstar": "a spiked iron ball fixed firmly on top of a straight wooden handle, with no chain",
+    "dart": "a short iron-tipped wooden throwing dart with feathers at the end, like a very small spear",
     "naginata": "a long pole with a curved blade at the end",
     "kunai": "a small leaf-shaped iron throwing knife with a ring at the end",
     "yumi": "a very tall asymmetrical wooden longbow",
 }
+# Things so alike that one picture does for both.
+SAME_PICTURE = {"katana": "iai-blade"}
 TILES = {
     "floor": "worn pale flagstones, low contrast",
     "wall": "a solid block of dark rough stone bricks, seen from above",
@@ -63,6 +70,8 @@ TILES = {
     "vines": "thick green vines and leaves over flagstones",
 }
 FLOOR_KEYS = tuple(TILES)
+# A tile is repeated across the board, where a brighter corner would show as a grid of patches.
+TILE_STYLE = STYLE.replace(LIGHT, "flat, perfectly even light with no brighter or darker side, corner or patch")
 ARENA = ("A wide round tournament arena of pale stone under a clear sky, seen from high in the stands: bright plain banners, "
          "an empty sand floor. No people.")
 
@@ -88,7 +97,8 @@ def senpai_key(s: Senpai) -> str:
 def item_key(item: Item) -> str:
     """An item's picture: a magic weapon or armor looks like what it's made from."""
     m = item.magic
-    return f"item/{normalize(base_weapon(item.base) if m and m.base and item.base else item.key)}"
+    key = normalize(base_weapon(item.base) if m and m.base and item.base else item.key)
+    return f"item/{SAME_PICTURE.get(key, key)}"
 
 
 def _senpai_look(s: Senpai) -> str:
@@ -109,16 +119,18 @@ def _gear(srd: Srd) -> dict[str, str]:
             name = f"{second} {first}".strip().lower()
             out[r["index"]] = (f"{name} armor".replace("armor armor", "armor") + ", on a wooden stand"
                                if "armor" in kinds and r["index"] != "shield" else f"a {name}")
-    return {**out, **{k: ITEM_LOOKS.get(k, k) for k in (*out, *RESKINS) if k in ITEM_LOOKS or k in RESKINS}}
+    out |= {k: ITEM_LOOKS.get(k, k) for k in (*out, *RESKINS) if k in ITEM_LOOKS or k in RESKINS}
+    return {k: words for k, words in out.items() if k not in SAME_PICTURE}
 
 
 def pictures(srd: Srd, cast: tuple[Senpai, ...]) -> tuple[Picture, ...]:
     out = [Picture(senpai_key(s), portrait_prompt(_senpai_look(s), "human or humanlike", s.style.lower())) for s in cast]
-    out += [Picture(f"pregen/{k}", portrait_prompt(look, PREGENS[k]["species_name"], PREGENS[k]["class_name"]))
+    out += [Picture(f"pregen/{k}", portrait_prompt(look, PREGENS[k]["species_name"], PREGENS[k]["class_name"],
+                                                   PREGEN_GENDERS[k]))
             for k, look in PREGEN_LOOKS.items()]
     out += [Picture(f"item/{k}", _item_prompt(ITEM_LOOKS.get(k) or m.name)) for k, m in CATALOGUE.items() if not m.base]
     out += [Picture(f"item/{k}", _item_prompt(words)) for k, words in _gear(srd).items()]
-    out += [Picture(f"tile/{k}", f"{STYLE}\n\nA seamless square floor texture for a game board, seen straight from above, "
+    out += [Picture(f"tile/{k}", f"{TILE_STYLE}\n\nA seamless square floor texture for a game board, seen straight from above, "
                                  f"filling the whole picture edge to edge: {words}. No objects and no people.", TILE_GRID)
             for k, words in TILES.items()]
     return (*out, Picture("arena", f"{STYLE}\n\n{ARENA}"))
