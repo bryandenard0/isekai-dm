@@ -12,7 +12,7 @@ from isekai_dm.cli_bot import DM_START, HELPER, SERVER, WARM, DemoClock, _next_t
 from isekai_dm.srd import load_srd
 
 SENPAI_SEEDS = (3, 6, 5)                 # one for each scene
-WHO = {"u1": "Kaito", "u2": "Mira", "u3": "Goro", "u4": "Rin"}
+WHO = {"u1": "Kaito", "u2": "Mira", "u3": "Goro", "u4": "Rin", "u5": "Sora"}
 WEAPONS = {"Kaito": "Kunai", "Mira": "Katana"}
 THREADS = {"thread-lanterns": "#Lanterns thread", "thread-foxes": "#Foxes thread"}
 AMBUSH = {"size": [10, 8], "terrain": [], "light": "bright", "surprise": "none",
@@ -105,7 +105,7 @@ def senpai_dry_run(seeds: tuple[int, ...] = SENPAI_SEEDS) -> None:
     for player, name in WHO.items():
         core.command(SERVER, player, "pregen", name=name)
     found("u1", "Lanterns", "u2")
-    found("u4", "Foxes")
+    found("u4", "Foxes", "u5")
     cmd("u1", "session_start", "session start")
     cmd("u4", "session_start", "session start")
     cmd("u2", "senpai", "senpai")

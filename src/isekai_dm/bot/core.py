@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, scenes, shops
+from isekai_dm.bot import BotError, duels, inventory, portraits, quests, scenes, shops
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -112,6 +112,8 @@ from isekai_dm.bot.parties import (
     member_names,
     party_by_thread,
     party_of,
+    playing_with,
+    quest_group,
     roster_lines,
     set_thread,
 )
@@ -119,7 +121,7 @@ from isekai_dm.bot.picks import change_pick, options_text, pick_choices, picks_t
 from isekai_dm.bot.places import around, edit_look, holder_known, place_key, place_named, remove_place, undo_change
 from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.prizes import award, pay_owed, prize_line
-from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
+from isekai_dm.bot.profiles import change_profile, lead_lines, load_profile, set_threads, set_tips, tips_on
 from isekai_dm.bot.rests import rest_between_sessions
 from isekai_dm.bot.senpai import Senpai, assigned, goodbye, load_cast, look_after, senpai_text
 from isekai_dm.bot.senpai import swap as swap_senpai
@@ -241,6 +243,8 @@ class Reply:
     private_thread: str | None = None  # create a private thread with this name for `for_player`, then call
     for_player: str | None = None      # BotCore.void_thread_created
     archive: bool = False        # with channel: archive the thread after posting
+    quest: str | None = None     # with thread: it's this quest's, so call BotCore.quest_thread_created instead
+    board: str | None = None     # with server: this quest's post in the guild's channel, new or edited
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
     job: portraits.Job | scenes.SceneJob | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
@@ -284,6 +288,7 @@ class Turn:
     private: bool = False        # with plan: it came from /plan, so the answer goes to the player alone
     fight_round: bool = False    # a fight: play out the round
     portraits: bool = False      # the daily look at the server's portraits (it may delete files, so not in due)
+    board: bool = False          # write quests for the board's empty places
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -455,7 +460,7 @@ class BotCore:
 
     def _tell_party(self, server: str, player: str, done: inventory.Done) -> list[Reply]:
         """What happened, in the thread and for the DM to know; without a thread, only to the player."""
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None or not party.get("thread"):
             return [Reply(done.line, ephemeral=True)]
         self.store.append_log(server, party["name"], self.clock(), "note", "bot", done.note or done.line)
@@ -480,7 +485,7 @@ class BotCore:
             return _replies(hound_text(self._as_it_stands(server, player, ch)), ephemeral=True)
         if ch.hound is None:
             hound_text(ch)                              # says who gets one
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         busy = fighting(self.store, server, player) or (
             party is not None and self.store.load_fight(server, party["name"]) is not None)
         if action is None:
@@ -678,7 +683,7 @@ class BotCore:
         profile, png = load_profile(self.store, server, name), portraits.portrait_of(self.store, self.gallery, server, name)
         if png is None and not profile["portrait"]:
             raise BotError("You have no portrait to share yet. Start with /portrait.")
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None or not party.get("thread"):
             raise BotError("You need a party to share it with. Join one first.")
         if png is None:
@@ -794,11 +799,17 @@ class BotCore:
             return [Reply("That isn't your choice to make.", ephemeral=True)]
         if choice != "yes":
             return [Reply(f"{name} keeps going.", edit=True)]
+        waited = self._waited_for(server, [player])
         try:
             text = retire(self.store, server, player, name, self.clock())
         except BotError as e:
             return [Reply(str(e), ephemeral=True)]
-        return [Reply(text, edit=True)]
+        return [Reply(text, edit=True), *(self._quest_post(server, q) for q in waited)]
+
+    def _waited_for(self, server: str, players: list[str]) -> list[dict]:
+        """The open quests these players wait for: their posts change when the players are gone."""
+        ids = {g["quest"] for p in players if (g := quest_group(self.store, server, p))}
+        return [q for i in sorted(ids) if (q := self.store.load_quest(server, i))["status"] == "open"]
 
     def _void_message(self, server: str, player: str, c: dict, text: str) -> list[Reply]:
         """At a typed step a message is the answer; at any other step it's a question for the goddess."""
@@ -1030,6 +1041,8 @@ class BotCore:
         p = load_profile(self.store, server, ch.name)
         threads = "\n\n".join(f"{label}: {p[k] or '(not written yet)'}" for label, k in
                                (("Old life", "backstory"), ("Goal", "goal"), ("Unfinished", "unfinished")))
+        if p["leads"]:
+            threads += "\n\nFrom your quests:\n" + "\n".join(f"· {line}" for line in lead_lines(p))
         return out + _replies(f"STORY THREADS ─ {ch.name}\n\n{threads}", ephemeral=True, code=True)
 
     def _cmd_journal(self, server, player, name: str | None = None):
@@ -1085,6 +1098,8 @@ class BotCore:
             return self._tourney_press(server, player, custom_id)
         if custom_id.startswith("isekai:duel:"):
             return self._duel_press(server, player, custom_id)
+        if custom_id.startswith("isekai:quest:"):
+            return self._quest_press(server, player, custom_id)
         if custom_id.startswith("isekai:art:"):
             return self._art_press(server, player, custom_id, is_admin)
         try:
@@ -1149,6 +1164,8 @@ class BotCore:
                 if party.get("thread"):
                     self.batcher.drop(party["thread"])
                     out += _replies(f"🌙 {text}", channel=party["thread"])
+        for server in servers:
+            out += self._tend_quests(server, now)
         for server in set(servers) - self._tidied:   # a restart cut these paintings short
             self._tidied.add(server)
             portraits.forget_unfinished(self.store, server, self._painting)
@@ -1207,6 +1224,8 @@ class BotCore:
         """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
         if turn.portraits:
             return self._tend_portraits(turn.server)
+        if turn.board:
+            return self._write_board(turn.server)
         if turn.void:
             return self._void_turn(turn)
         if turn.plan:
@@ -1228,7 +1247,13 @@ class BotCore:
         out += [r for player, text in self.dm.take_private() for r in _replies(text, dm=player)]
         if turn.wrapup:
             return out
+        self._prizes += self.dm.take_given()
+        if self._prizes:
+            out = self._with_prizes(out)
         out = self._with_scene(turn.server, turn.party, turn.thread, out)
+        quest = quests.quest_on(self.store, turn.server, turn.party)
+        if quest is not None and quest["outcome"]:
+            return out + self._close_quest(turn.server, quest, turn.thread)
         out += self._tournament_step(turn.server, turn.party, turn.thread)
         return out + self._round_prompt(turn.server, turn.party, turn.thread)
 
@@ -1364,9 +1389,11 @@ class BotCore:
         [(found, found_note, magic)] = told
         dead = [(p, n) for p, n in fight.fighters.items() if fight.enc.combatants[n].dead
                 and fights_for(self.store, server, fight.fighters, fight.party, p)]
+        waited = self._waited_for(server, [p for p, _ in dead])
         rested = {n: fall(self.store, server, p, n, fight.reason, fight.enc.combatants[n].died_round, now)
                   for p, n in dead}
         notes = [Reply(FALLEN_NOTE.format(name=n, label=rested[n]), dm=p) for p, n in dead]
+        notes += [self._quest_post(server, q) for q in waited]
         learned = list(saved)
         learned += self._lessons(server, fight, [n for n in fight.fighters.values() if all(n != x for _, x in dead)])
         for player in fight.fighters:
@@ -1388,12 +1415,18 @@ class BotCore:
         if found_note:
             note += " " + found_note
         treasure = self._with_items(_replies("\n".join(found), channel=fight.thread), magic) if found else []
-        if dead and self.store.load_party(server, fight.party) is None:     # the last ones out: no one to narrate to
-            epitaph = f"🕯️ No one of {fight.party} is left. Their names are in the world's history."
+        quest = quests.quest_on(self.store, server, fight.party)
+        if quest is not None and winner != "party":
+            quests.end_quest(self.srd, self.store, server, quest["id"], "failure", now, self.rng)
+            note += " The quest has failed with it: narrate how it ends."
+        party = self.store.load_party(server, fight.party)
+        if dead and not (party and party["members"]):     # the last ones out: no one to narrate to
+            epitaph = f"🕯️ No one of {quest['title'] if quest else fight.party} is left. Their names are in the world's history."
             return _replies("\n".join([end, *learned]), channel=fight.thread) + [
                 Reply(epitaph, channel=fight.thread)] + notes
         self.store.append_log(server, fight.party, now, "note", "bot", note)
-        self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
+        if quest is None or quest["outcome"] is None:      # a quest left in silence has no one to tell it to
+            self._plans.append(Turn(server, fight.party, fight.thread, (f"({note})",), since=now))   # the aftermath
         return _replies("\n".join([end, *learned]), channel=fight.thread) + treasure + notes
 
     def _lessons(self, server: str, fight, names: list[str]) -> list[str]:
@@ -1978,6 +2011,8 @@ class BotCore:
             name = fight.fighters[player]
             first = name not in fight.plans
             steps = add_step(self.store, server, fight, player, step, ready_at)
+            if not fight.duel:                       # playing by command is playing: the session isn't silent
+                self.store.update_session(server, fight.party, lambda s: s.update(last=self.clock()))
         if fight.secret or hidden(fight, player):
             return [*self._has_a_plan(fight, name, first),
                     self._echo(server, fight, player, steps, ephemeral=True)]
@@ -2067,9 +2102,202 @@ class BotCore:
             raise BotError("Your party has no tournament yet: it opens at level 3.")
         return self._bracket(t, ephemeral=True)
 
+    # --- the quest board (Plan 17) -------------------------------------------------------------------
+    def _tend_quests(self, server: str, now: float) -> list[Reply]:
+        """Quests that end by themselves: decided before a restart, everyone gone, or 30 minutes of silence. Threads that
+        never came are given up on, and ended groups forgotten."""
+        out = [self._quest_post(server, q) for q in quests.lapse_starting(self.store, server, now)]
+        waiting = {t.party for t in (*self._plans, *self._openings) if t.server == server}
+        for quest in self.store.quests(server):
+            name = quests.quest_name(quest["id"])
+            if quest["status"] != "on" or name in waiting:
+                continue
+            group = quests.group_of(self.store, server, quest["id"]) or {"members": [], "thread": None}
+            session, thread = self.store.load_session(server, name), group["thread"]
+            if not quest["outcome"]:
+                gone = not group["members"] or session is None
+                if not gone and (now - session["last"] < self.settings.pause_minutes * 60 or (server, name) in self._rounds):
+                    continue
+                quests.end_quest(self.srd, self.store, server, quest["id"], "unfinished", now, self.rng)
+                fight = load_fight(self.store, server, name, now)
+                if fight is not None and not gone:               # it's lost, and the dying still roll
+                    out += self._fight_over(server, fight, "enemy")
+            late = quests.pay_quest(self.srd, self.store, server, quest["id"])
+            if late:                                 # a restart came between the ending and the reward
+                out += _replies(f"💰 The guild pays what it owes. {'; '.join(late)}.", channel=thread)
+            out += self._close_quest(server, self.store.load_quest(server, quest["id"]), thread)
+        quests.forget_groups(self.store, server)
+        return out
+
+    def _close_quest(self, server: str, quest: dict, thread: str) -> list[Reply]:
+        self.batcher.drop(thread)
+        ended = quests.close_quest(self.store, server, quest["id"], self.clock())
+        return [Reply(quests.ending_text(ended), channel=thread), self._quest_post(server, ended)] if ended else []
+
+    def quest_thread_created(self, server: str, quest_id: str, thread_id: str) -> list[Reply]:
+        """The quest's thread is there: it begins, and the DM opens the scene on the next tick."""
+        now = self.clock()
+        lines = quests.begin_quest(self.store, server, quest_id, thread_id, now, self.rng)
+        if lines is None:
+            quest = self.store.load_quest(server, quest_id)
+            return [Reply("This quest can't start now: it was given up, or someone has begun something else. See /quest "
+                          "board.", channel=thread_id, archive=True), *([self._quest_post(server, quest)] if quest else [])]
+        group = quests.group_of(self.store, server, quest_id)
+        for name in member_names(self.store, server, group):
+            portraits.touch(self.store, server, name, now)
+        self._openings.append(Turn(server, group["name"], thread_id, opening=True))
+        return [*_replies("\n".join(lines), channel=thread_id),
+                self._quest_post(server, self.store.load_quest(server, quest_id))]
+
+    def quest_abandoned(self, server: str, quest_id: str) -> list[Reply]:
+        """Its thread couldn't be made."""
+        quests.quest_abandoned(self.store, server, quest_id)
+        return [Reply("The quest couldn't start: I couldn't open a thread for it. Ask an admin to run /admin setup, then "
+                      "try again.", ephemeral=True), self._quest_post(server, self.store.load_quest(server, quest_id))]
+
+    def quest_posted(self, server: str, quest_id: str, message_id: str) -> None:
+        """The adapter put the quest's post up: remember it, to edit it later."""
+        with self.store.locked():
+            quest = self.store.load_quest(server, quest_id)
+            if quest is not None:
+                self.store.save_quest(server, {**quest, "message": message_id})
+
+    def quest_post(self, server: str, quest_id: str) -> Reply | None:
+        """The quest's post as it should read now, for the adapter: presses can cross, and the last edit must be right."""
+        quest = self.store.load_quest(server, quest_id)
+        return self._quest_post(server, quest) if quest is not None else None
+
+    def _begin_now(self, server: str, quest: dict, **kw) -> Reply:
+        return Reply(f"📜 {quest['title']} begins. Its thread is opening now.", thread=quest["title"], quest=quest["id"], **kw)
+
+    def _join_quest(self, server: str, player: str, quest_id: str, *, sure: bool = False) -> list[Reply]:
+        """A Join press or /quest take. A Deadly one asks first."""
+        quest = quests.may_join(self.store, server, player, quest_id)
+        who = self._name(server, player)
+        if quest["difficulty"] == "deadly" and not sure:
+            key = f"isekai:quest:{server}:{quest_id}"
+            return [Reply(f"☠ **{quest['title']}** is Deadly. If {who} falls and doesn't get up, {who} dies for good, items and "
+                          "all. Leaving a fight while still standing saves them, but gives up the quest and its reward.",
+                          ephemeral=True, buttons=(Button("I'm sure", f"{key}:sure:{player}", "danger"),
+                                                   Button("Not today", f"{key}:no:{player}")))]
+        group, starts = quests.join_quest(self.store, server, player, quest_id, self.clock(), self._no_new_quests(server))
+        post = self._quest_post(server, self.store.load_quest(server, quest_id))
+        if starts:
+            return [self._begin_now(server, quest, ephemeral=not sure, edit=sure), post]
+        n, (fewest, most) = len(group["members"]), quests.SEATS[quest["kind"]]
+        ready = "Anyone in it can press Start." if n >= fewest else f"It can start with {fewest}."
+        return [Reply(f"You're in for {quest['title']}: {n} of {most}. {ready} /quest leave gives up your place.",
+                      ephemeral=True), post]
+
+    def _quest_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        target, _, rest = custom_id.removeprefix("isekai:quest:").partition(":")
+        quest_id, _, choice = rest.partition(":")
+        choice, _, owner = choice.partition(":")
+        if target != server or (owner and owner != player):
+            return [Reply("That isn't your choice to make.", ephemeral=True)]
+        try:
+            if choice == "no":
+                return [Reply("Left on the board.", edit=True)]
+            if choice == "start":
+                mine = quest_group(self.store, server, player)
+                if mine is None or mine["quest"] != quest_id:
+                    raise BotError("Only someone who has joined can start it. Press Join first.")
+                return self._cmd_quest_start(server, player)
+            return self._join_quest(server, player, quest_id, sure=choice == "sure")
+        except (BotError, GiftError) as e:
+            return [Reply(str(e), ephemeral=True)]
+
+    def _cmd_quest_take(self, server, player, name: str):
+        return self._join_quest(server, player, quests.named(self.store, server, name)["id"])
+
+    def _cmd_quest_start(self, server, player):
+        group = quests.start_group(self.store, server, player, self.clock(), self._no_new_quests(server))
+        quest = self.store.load_quest(server, group["quest"])
+        return [self._begin_now(server, quest, ephemeral=True), self._quest_post(server, quest)]
+
+    def _cmd_quest_leave(self, server, player):
+        quest = quests.leave_quest(self.store, server, player, self.clock())
+        out = [Reply(f"You've left {quest['title']}.", ephemeral=True)]
+        group = quests.group_of(self.store, server, quest["id"])
+        if quest["status"] == "on" and group["members"]:
+            out.append(Reply(f"🚪 {self._name(server, player)} has left the quest.", channel=group["thread"]))
+        return [*out, self._quest_post(server, self.store.load_quest(server, quest["id"]))]
+
+    def _cmd_admin_quest_add(self, server, player, **quest):
+        made = quests.add_quest(self.store, server, quest, f"admin:{player}", self.clock())
+        return [Reply(f"📜 {made['title']} is on the board.", ephemeral=True), self._quest_post(server, made)]
+
+    def _cmd_admin_quest_remove(self, server, player, name: str):
+        gone = quests.remove_quest(self.store, server, name, self.clock())
+        return [Reply(f"📜 {gone['title']} is off the board.", ephemeral=True), self._quest_post(server, gone)]
+
+    def quest_choices(self, server: str, current: str) -> list[str]:
+        """The titles on the board that hold what's been typed."""
+        found = [q["title"] for q in quests.on_board(self.store, server)]
+        return [t for t in found if current.casefold() in t.casefold()][:25]
+
+    def _no_new_quests(self, server: str) -> str:
+        """Why no quest can be written or started now, or ""."""
+        if getattr(self.dm.client, "offline", False):
+            return "the DM isn't connected"
+        if quests.stopped(self.store, server, self.settings, self.clock()):
+            return "quests have used their part of this month's AI limit"
+        return ""
+
+    def _quest_post(self, server: str, quest: dict) -> Reply:
+        key, buttons = f"isekai:quest:{server}:{quest['id']}", ()
+        if quest["status"] == "open":
+            buttons = (Button("Join", f"{key}:join", "success"),)
+            group = quests.group_of(self.store, server, quest["id"])
+            if group and len(group["members"]) >= quests.SEATS["adventure"][0]:
+                buttons += (Button("Start", f"{key}:start"),)
+        return Reply(quests.post_text(self.store, server, quest), board=quest["id"], server=server, buttons=buttons,
+                     message_id=quest["message"])
+
+    def _cmd_quest_board(self, server, player):
+        """What's on the board, privately. Looking is what fills its empty places, once a day."""
+        now = self.clock()
+        gone = quests.expire(self.store, server, now)
+        lines = ["📜 **The Adventurers' Guild**"]
+        mine = quest_group(self.store, server, player)
+        if mine is not None:
+            on = self.store.load_quest(server, mine["quest"])["status"] == "on"
+            lines.append(f"Your quest: **{mine['title']}**, " + (f"under way in <#{mine['thread']}>." if on else
+                                                                 "waiting to start.") + " /quest leave gives it up.")
+        shown = len(lines)
+        for q in quests.on_board(self.store, server):
+            lines.append(f"• **{q['title']}** · {quests.headline(q)} · {quests.seats_text(self.store, server, q)}\n  "
+                         f"{q['hook']} {quests.danger(q)}")
+        if len(lines) == shown:
+            lines.append("The board is empty.")
+        if quests.wanted(self.store, server):
+            why = self._no_new_quests(server)
+            if why:
+                lines.append(f"No new quests are being written: {why}.")
+            elif quests.needs_restock(self.store, server, now):
+                self._plans.append(Turn(server, "", "", board=True))
+                lines.append("✍️ New quests are being written. Look again in a minute.")
+        # every post, so a channel made (or made again) since they were written fills up
+        return _replies("\n".join(lines), ephemeral=True) + [
+            self._quest_post(server, q) for q in (*gone, *quests.on_board(self.store, server))]
+
+    def _write_board(self, server: str) -> list[Reply]:
+        places = quests.claim_restock(self.store, server, self.clock())
+        if not places:
+            return []
+        try:
+            written = self.dm.write_quests(server, places, quests.titles(self.store, server))
+        except (DMClientError, ValueError) as e:
+            log.warning("No quests were written on %s: %s", server, e)
+            written = None
+        if not written:
+            quests.restock_failed(self.store, server, self.clock())
+            return []
+        return [self._quest_post(server, q) for q in quests.restock(self.store, server, written, self.clock())]
+
     # --- places (Plan 16b) ---------------------------------------------------------------------------
     def _own_party(self, server: str, player: str) -> dict:
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None:
             raise BotError("You're not in a party. Make one with /party create, or ask a leader for an invite.")
         return party
@@ -2180,7 +2408,7 @@ class BotCore:
         return places, {**travels, "known": known}, {k: places[k]["name"] for k in places if k in holding}
 
     def map_choices(self, server: str, player: str, text: str) -> list[str]:
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None:
             return []
         holding = self._known_places(server, party["name"])[2]

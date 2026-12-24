@@ -364,6 +364,8 @@ def tournament_refusal(store, server: str, party_name: str) -> str | None:
     """Why the party can't open its tournament now, or None."""
     party, t = store.load_party(server, party_name), load_tournament(store, server, party_name)
     members = party["members"] if party else []
+    if party and "quest" in party:
+        return "There are no tournaments on a quest."
     entering = [p for p, _ in entrants(store, server, party_name)]
     if t is not None and not (entering and _over(t, members)):
         return "This party has had its tournament."

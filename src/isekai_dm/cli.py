@@ -605,7 +605,7 @@ def main(argv: list[str] | None = None) -> int:
     bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
                                                         "tournament", "death", "abilities", "levels", "classes", "hound",
                                                         "casters", "treasure", "duels", "senpai", "art",
-                                                        "places"),
+                                                        "places", "quests"),
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
                           "story memory across two sessions, teaching, the White Void, a fight, or levelling up "
@@ -686,6 +686,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bot" and args.dry_run and args.scene == "senpai":
         from isekai_dm.cli_senpai import senpai_dry_run
         senpai_dry_run()
+    elif args.command == "bot" and args.dry_run and args.scene == "quests":
+        from isekai_dm.cli_quests import quests_dry_run
+        quests_dry_run()
     elif args.command == "bot" and args.dry_run and args.scene == "art":
         from isekai_dm.cli_portraits import portraits_dry_run
         portraits_dry_run(boards=args.boards)

@@ -79,9 +79,13 @@ def _play(seed: int, folder: str, boards: Path | None) -> None:
         print(f"{who[player]}: /{command}" + "".join(f" {k}:{v}" for k, v in args.items()))
         show(core.command(SERVER, player, command, **args))
 
-    for player, party in (("u1", "Lanterns"), ("u2", "Ravens")):
+    for player, party, friend, name in (("u1", "Lanterns", "u3", "Sora"), ("u2", "Ravens", "u4", "Rin")):
         core.command(SERVER, player, "pregen", name=who[player])
+        core.command(SERVER, friend, "pregen", name=name)
         core.command(SERVER, player, "party_create", name=party)
+        core.command(SERVER, player, "party_invite", invitee=friend)
+        core.command(SERVER, friend, "party_join", name=party)
+        core.command(SERVER, friend, "here")
         core.thread_created(SERVER, party, threads[player])
         core.command(SERVER, player, "session_start")
     core.dm.client = ScriptedClient([text_result("")] * 2)
@@ -135,6 +139,7 @@ def _play(seed: int, folder: str, boards: Path | None) -> None:
     print("(Later, the Lanterns lose the town.)")
     core.command(SERVER, "u1", "session_end")
     core.store.delete_wrapup(SERVER, "Lanterns")
+    core.command(SERVER, "u3", "here")
     core.command(SERVER, "u1", "session_start")
     core.dm.client = ScriptedClient([text_result("Smoke on the wind.")])
     core.tick([SERVER])

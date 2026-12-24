@@ -380,7 +380,7 @@ def dm_dry_run(seed: int = DM_SEED) -> None:
     cmd("a1", "admin_spend", "admin spend", admin=True)
 
 
-STORY_PEOPLE = {"u1": "Kaito", "u2": "Mira", "u3": "Rin", "a1": "Yuki"}
+STORY_PEOPLE = {"u1": "Kaito", "u2": "Mira", "u3": "Rin", "u4": "Goro", "a1": "Yuki"}
 EMBERS_THREAD = "thread-embers"
 HELPER = Usage(3_000, 600)
 
@@ -454,14 +454,17 @@ def story_dry_run(seed: int = DM_SEED) -> None:
         show(core.tick([SERVER]))
 
     print("=== Two parties play the same evening ===")
-    for player, name in (("u1", "Kaito"), ("u2", "Mira"), ("u3", "Rin")):
+    for player, name in (("u1", "Kaito"), ("u2", "Mira"), ("u3", "Rin"), ("u4", "Goro")):
         core.command(SERVER, player, "pregen", name=name)
-    print("(Kaito, Mira and Rin have taken ready-made characters.)")
+    print("(Kaito, Mira, Rin and Goro have taken ready-made characters.)")
     cmd("u1", "party_create", "party create Lanterns", name="Lanterns")
     core.command(SERVER, "u1", "party_invite", invitee="u2")
     core.command(SERVER, "u2", "party_join", name="Lanterns")
     cmd("u3", "party_create", "party create Embers", name="Embers")
+    core.command(SERVER, "u3", "party_invite", invitee="u4")
+    core.command(SERVER, "u4", "party_join", name="Embers")
     core.command(SERVER, "u2", "here")
+    core.command(SERVER, "u4", "here")
     cmd("u1", "session_start", "session start")
     wait(1)
     cmd("u3", "session_start", "session start")

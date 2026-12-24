@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 from isekai_dm.bot import BotError
 from isekai_dm.bot.fights import fighting
-from isekai_dm.bot.parties import party_of
+from isekai_dm.bot.parties import playing_with
 from isekai_dm.combat.abilities import fold
 from isekai_dm.combat.item_use import HEALING, scroll_check
 from isekai_dm.rules import gear
@@ -76,8 +76,8 @@ def own_character(store, server: str, player: str) -> Character:
 
 
 def quiet_party(store, server: str, player: str) -> dict | None:
-    """The player's party, which isn't fighting. Call it under the store's lock."""
-    party = party_of(store, server, player)
+    """Whom the player adventures with, who aren't fighting. Call it under the store's lock."""
+    party = playing_with(store, server, player)
     if fighting(store, server, player) or (party and store.load_fight(server, party["name"]) is not None):
         raise BotError(FIGHTING)
     return party

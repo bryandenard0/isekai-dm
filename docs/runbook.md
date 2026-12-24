@@ -148,6 +148,7 @@ You need an AWS account and about an hour. Nothing costs money until step 5.
 
   The shell starts as an ordinary user; every server command in this runbook runs as root, so start with `sudo -i`. Then, for example, `docker ps` or `docker compose -f /srv/isekai/deploy/compose.prod.yml logs --tail 100 bot`.
 
+- **A new channel:** when an update adds one (the quest board's `#adventurers-guild` is the latest), run `/admin setup` again. It makes only what's missing, and needs **Manage Channels** and **Manage Roles** for that one run. Until then quests open in `#adventures`, and `/quest board` shows the board.
 - **Changing a setting:** put the new value in SSM, then restart the bot from a shell on the server:
 
   ```bash

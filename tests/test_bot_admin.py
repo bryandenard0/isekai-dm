@@ -278,3 +278,16 @@ def test_withdraw_before_posting_has_nothing_to_edit(core):
     _claim(core)
     replies = core.command("g", "u2", "withdraw")
     assert len(replies) == 1
+
+
+def test_the_quest_line():
+    from isekai_dm.bot.admin import record_spend, spend_text
+    store, now = SqliteStore(), 1_800_000_000.0
+    record_spend(store, "g", "ai", 50, "dm turn Lanterns", now)
+    assert "quests" not in spend_text(store, "g", Settings(), now)
+    for cents, note in ((3, "quest board ❖0"), (10, "dm turn ❖12"), (4, "fight round ❖12"), (1, "fight plan ❖12"),
+                        (2, "wrap-up ❖12"), (5, "fight round ⚔3")):
+        record_spend(store, "g", "ai", cents, note, now)
+    record_spend(store, "g", "image", 4, "scene ❖12", now)
+    text = spend_text(store, "g", Settings(), now)
+    assert "🤖 AI: $0.75 of $20.00 (7 calls)" in text and "of which quests: $0.20 (5 calls)" in text

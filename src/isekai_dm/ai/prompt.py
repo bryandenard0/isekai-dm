@@ -23,6 +23,7 @@ class MemberView:
     threads: tuple[str, str, str] = ("", "", "")    # old life, goal, unfinished thing (Plan 6c)
     gift: str = ""                                  # what their Gift does, and where (Plan 11d)
     companion: str = ""                             # the hound that goes with them (Plan 11c)
+    leads: tuple[str, ...] = ()                     # what their quests left open, newest first (Plan 17)
 
 
 def system_blocks(rules: str, primer: str, bible: str = "") -> list[dict]:
@@ -42,6 +43,7 @@ def party_lines(members: list[MemberView]) -> list[str]:
         out.append(line if m.present else f"{line} (away: not in this session)")
         out += [f"  {label}: {text}" for label, text in zip(("Old life", "Goal", "Unfinished"), m.threads, strict=True)
                 if text]
+        out += [f"  From a quest: {text}" for text in m.leads]
         out += [f"  {line}" for line in (m.gift, m.companion) if line]
     return out
 
@@ -64,10 +66,12 @@ def log_lines(entries, names: dict[str, str], limit: int) -> list[str]:
 
 def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bool = False,
               spotlight: str | None = None, lesson: str | None = None, senpai: str | None = None,
-              where: str | None = None) -> str:
+              where: str | None = None, quest: str | None = None) -> str:
     parts = ["## The party", *party]
     if where:
         parts += ["", "## Where they are", where]
+    if quest:
+        parts += ["", "## The quest", quest]
     if senpai:
         parts += ["", "## The Senpai", senpai]
     if spotlight:
@@ -86,9 +90,9 @@ def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bo
 def build_request(*, model: str, max_tokens: int, effort: str, rules: str, primer: str, tools: list[dict],
                   party: list[str], log: list[str], batch: list[str], opening: bool = False,
                   bible: str = "", spotlight: str | None = None, lesson: str | None = None,
-                  senpai: str | None = None, where: str | None = None) -> DMRequest:
+                  senpai: str | None = None, where: str | None = None, quest: str | None = None) -> DMRequest:
     return DMRequest(model=model, max_tokens=max_tokens, effort=effort, tools=tools,
                      system=system_blocks(rules, primer, bible),
                      messages=[{"role": "user", "content": turn_text(party, log, batch, opening=opening,
                                                                             spotlight=spotlight, lesson=lesson,
-                                                                            senpai=senpai, where=where)}])
+                                                                            senpai=senpai, where=where, quest=quest)}])

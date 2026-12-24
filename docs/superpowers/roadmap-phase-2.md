@@ -38,10 +38,11 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 15 | Senpai: graduates and newcomers | 10, 11 |
 | 16 | Art: portraits, tiles and item pictures | your choice of image model |
 | 16b | Places and maps: what's around the party | 16 |
-| 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
+| 17 | The quest board: solo quests, and adventures for 2 to 4 | 10 (lethal fights), 13 (gold and items) |
+| 17b | Welcome, FAQ, a commands channel and tickets | 17 |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md) and [16b](plans/2027-01-12-places-and-maps.md) are built. Next comes 17. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md), [16b](plans/2027-01-12-places-and-maps.md) and [17](plans/2027-01-13-quest-board.md) are built. Next comes [17b](plans/2027-01-14-welcome-and-tickets.md), then 18.
 
 ### Plan 10: Death, for graduates
 
@@ -161,26 +162,19 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 
 ### Plan 17: The quest board
 
-- **A `#quest-board` channel,** made by `/admin setup` like the others. The board lists open quests, each sized for a group:
+Built: [the plan](plans/2027-01-13-quest-board.md). What the owner decided along the way:
 
-  | Size | Players |
-  | --- | --- |
-  | Solo | 1 |
-  | Duo | 2 |
-  | Trio | 3 |
-  | Party | 4, the common size |
+- **Quests build character depth; campaigns build story depth.** A solo quest lasts an hour or more. A campaign adventure takes 2 or 3 sessions of about 2 hours, and a campaign needs at least 2 players.
+- **One shared board** in `#adventurers-guild`: 4 solo quests and 4 adventures for 2 to 4 players. These two sizes replace solo, duo, trio and party.
+- **One quest at a time,** with anyone who has graduated, from any party or none.
+- **Danger:** easy, normal and hard solo quests can't kill. A Deadly solo quest can, for better rewards, and so can every adventure.
+- **Rewards** are coins and items rolled by code, and a lead, contact, rumour or rival in `/character story` that the campaign's DM hears about. Never a level.
+- **The board** is filled at most once a day, when someone looks. A quest nobody takes comes down after 14 days.
+- **No practice quests** for characters still in the tutorial.
 
-- **Taking a quest:** `/quest board` shows what's open and `/quest take` claims one, alone or with whoever joins. Groups can meet in `#party-finder`. A quest group is separate from the campaign party, so anyone can quest without their party.
-- **One sitting:** a quest is built to finish in one sitting, in its own thread. There's no attendance check: the quest starts when its group is full.
-- **The quests themselves:**
-  - drawn from the world bible (places, factions and people play has established) and from Aetheris's lore;
-  - with fights balanced for the group's size and levels by code, as the tutorial fights are.
-- **Rewards:**
-  - **gold and items:** rolled by code, by the quest's difficulty, from Plan 13's treasure tables;
-  - **story elements:** a lead, a contact, a rumour or a rival, written into the character's journal. The best quests touch the character's own goal or unfinished business (`/character story`), so solo quests grow into a personal arc. The campaign DM sees these threads and can pay them off in the main story.
-- **No levels:** the milestone tool is switched off in quest threads, and a test proves it.
-- **Danger:** graduates' quest fights are lethal (Plan 10). Characters still in the tutorial are kept out of the quest board, or offered only protected practice quests (still to decide).
-- **Cost:** each quest is an AI DM session, so quests count against the monthly AI cap. `/admin spend` shows quest spending on its own line.
+### Plan 17b: Welcome, FAQ, commands and tickets
+
+Approved: [the plan](plans/2027-01-14-welcome-and-tickets.md). Channels that tell a new player what to expect, one for commands, and a ticket system.
 
 ### Plan 18: Raids
 
@@ -190,11 +184,7 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 - **Rewards:** larger treasure shares, plus a story element tied to the world itself: the raid's outcome goes into the world bible as an `event`.
 - **Still no levels:** raids follow the quest rule.
 
-**To decide when Plans 17 and 18 are written:**
-- how large a raid can be (parties are capped at 8 today);
-- whether tutorial characters get practice quests;
-- how often the board refreshes, and whether quests expire;
-- whether a quest group can include people who have no character in a campaign party.
+**To decide when Plan 18 is written:** how large a raid can be (parties are capped at 8 today).
 
 ## Rules for every Phase 2 plan
 
@@ -214,7 +204,7 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 
 ## Decisions (Dec 20, 2026)
 
-5. **Quest boards** come after the tutorial (Plans 17 and 18). Solo, duo, trio and party quests (4 players) can be played any time, and raids are for bigger groups.
+5. **Quest boards** come after the tutorial (Plans 17 and 18). Solo quests and adventures for 2 to 4 can be played any time, and raids are for bigger groups.
 6. **Only campaigns progress a character.** Quests give gold, items and story elements for character arcs, never levels.
 
 ## Decisions (Dec 22, 2026)

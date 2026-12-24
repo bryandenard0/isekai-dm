@@ -20,6 +20,7 @@ To run it on your own test server:
 2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History and Attach Files (the battle board is posted as an image).
 3. Channels: once the bot is running (step 5), the server owner runs `/admin setup`. It needs **Manage Channels** and **Manage Roles** for that one run (add them to the bot's role, then take them away again). It creates what is missing, in an **Isekai** category:
    - `#adventures`: party threads, where sessions are played.
+   - `#adventurers-guild` (`QUEST_CHANNEL`): the quest board; each quest is played in a thread under it.
    - `#white-void`: private character-creation threads. Only made when `VOID_CHANNEL` is set (for example `white-void`); otherwise those threads open in `#adventures`.
    - `#party-finder` (`PARTY_FINDER_CHANNEL`): players looking for a party post here.
    - `#isekai-admin`: hidden from everyone but admins, for sibling claims.
@@ -36,7 +37,7 @@ To run it on your own test server:
 
 With Docker installed, `docker compose up --build` runs the bot with Postgres instead. The Postgres store tests run when `ISEKAI_TEST_DATABASE_URL` points at an empty test database.
 
-Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/credits`, and for admins `/admin gift off|on`, `/admin gifts`, `/admin claims`, `/admin spend`.
+Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/quest board|take|start|leave`, `/credits`, and for admins `/admin gift off|on`, `/admin gifts`, `/admin claims`, `/admin spend`.
 
 ### Admins
 
@@ -221,6 +222,22 @@ The DM records each place as the party arrives: what it looks like, which way it
 - **Admins** have `/admin place edit|repaint|undo|remove`. `undo` takes back the last change the story made.
 
 `isekai-dm bot --dry-run places` shows it all offline, and `--boards DIR` saves the pictures and maps.
+
+### Quests
+
+A campaign builds the party's story. Quests build each character's: short adventures from the board in `#adventurers-guild`, for graduates, alone or with friends from any party. **A campaign session needs at least 2 members;** a solo quest is how you play alone.
+
+- **One board for everyone:** 4 solo quests and 4 adventures for 2 to 4 players, written from the world as play has left it. When there are gaps, looking at **`/quest board`** fills them, at most once a day. A quest nobody takes comes down after 14 days.
+- **Joining:** press **Join** on a quest's post, or use **`/quest take`**. A solo quest starts at once. An adventure starts when its fourth player joins, or when anyone in it presses **Start** once there are 2. **`/quest leave`** gives up your place, or the quest.
+- **One adventure at a time:** you can be on one quest, and your campaign's session waits until its members are back.
+- **Who can die:** nobody dies on an easy, normal or hard **solo** quest: you fall, and wake when the fight ends. On a **Deadly** solo quest, and on **every adventure**, falling is real and death is for good. Deadly asks you to confirm first, and pays the most.
+- **How long:** a solo quest is meant to last an hour or more, and a campaign adventure 2 or 3 sessions of about 2 hours. The DM can't end a quest in success before its players have posted 25 messages.
+- **The end:** the DM ends a quest in success or failure. Success pays coins, and often an item, by a house rule the code rolls; failure pays nothing. A quest left silent for 30 minutes ends unfinished, with no reward.
+- **What it leaves you:** a lead, a contact, a rumour or a rival, kept in **`/character story`**. Your campaign's DM is told, and can bring it back. Quests never give a level.
+- **Cost:** each quest stops at `QUEST_TOKEN_BUDGET` tokens. Once 80% of the month's AI limit is spent, no new quest starts, so the campaign keeps the rest. `/admin spend` shows what quests cost.
+- **Admins** can write their own with `/admin quest add`, and take one down with `/admin quest remove`.
+
+`isekai-dm bot --dry-run quests` shows a safe solo quest, a Deadly one's warning, an adventure for two and the campaign hearing about it, offline.
 
 ### Rests
 

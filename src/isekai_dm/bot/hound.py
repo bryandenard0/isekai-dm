@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from isekai_dm.bot import BotError
-from isekai_dm.bot.parties import party_of
+from isekai_dm.bot.parties import playing_with
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import ABILITY_NAMES, ABILITY_OPTIONS, same_name
 from isekai_dm.combat.reactions import REACTIONS
@@ -23,7 +23,7 @@ ORDERS = ("**In a fight** it follows you and Dodges until you give it an order:\
 
 def _taken(srd: Srd, store, server: str, player: str) -> set[str]:
     """The names a hound of this player can't have, in small letters: the party, their hounds, and every monster."""
-    party = party_of(store, server, player)
+    party = playing_with(store, server, player)
     out = {m["name"] for m in srd.monsters()}
     for member in party["members"] if party else [player]:
         ch = store.character_of(server, member)

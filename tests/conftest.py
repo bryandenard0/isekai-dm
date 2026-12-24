@@ -7,6 +7,15 @@ from isekai_dm.rules.spellcasting import choose_spells
 from isekai_dm.srd import load_srd
 
 
+@pytest.fixture(autouse=True)
+def a_party_of_one(request, monkeypatch):
+    """Most tests play with one character, though a real campaign needs two (sessions.FEWEST). The rule itself is tested
+    with `@pytest.mark.real_party`, and the dry runs keep to it."""
+    if "real_party" not in request.keywords and request.path.name != "test_cli.py":
+        from isekai_dm.bot import sessions
+        monkeypatch.setattr(sessions, "FEWEST", 1)
+
+
 @pytest.fixture
 def srd():
     return load_srd()

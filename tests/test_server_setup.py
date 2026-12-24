@@ -76,7 +76,7 @@ def test_setup_builds_the_category_channels_and_role():
     [cat] = guild.categories
     assert cat.name == "Isekai"
     assert [(c.name, c.category) for c in guild.text_channels] == [
-        ("adventures", cat), ("white-void", cat), ("party-finder", cat), ("isekai-admin", cat)]
+        ("adventures", cat), ("adventurers-guild", cat), ("white-void", cat), ("party-finder", cat), ("isekai-admin", cat)]
     assert [r.name for r in guild.roles] == ["isekai-admin"] and owner.added == ["isekai-admin"]
     assert "Created" in report and "#party-finder" in report and "#white-void" in report
 
@@ -89,7 +89,7 @@ def test_the_admin_channel_is_hidden_and_thread_channels_take_no_loose_messages(
     hidden = by["isekai-admin"].overwrites
     assert hidden[guild.default_role].view_channel is False
     assert hidden[admin_role].view_channel is True and hidden[guild.me].view_channel is True
-    for name in ("adventures", "white-void"):
+    for name in ("adventures", "adventurers-guild", "white-void"):
         ow = by[name].overwrites[guild.default_role]
         assert ow.send_messages is False and ow.send_messages_in_threads is True
         assert by[name].overwrites[guild.me].send_messages is True
@@ -103,6 +103,7 @@ def test_setup_leaves_what_already_exists():
     report = _run(guild, owner)
     assert [c.name for c in guild.text_channels].count("adventures") == 1
     assert len(guild.roles) == 1 and owner.added == []
+    assert "#adventurers-guild" in report.split("Already there")[0]           # an older server gains the new one
     assert "Already there: role isekai-admin, #adventures." in report
     again = _run(guild, owner)
     assert "Created" not in again                                       # running it twice changes nothing
@@ -111,7 +112,7 @@ def test_setup_leaves_what_already_exists():
 def test_without_a_void_channel_setting_it_makes_no_white_void():
     guild = FakeGuild()
     _run(guild, FakeMember(1), Settings())
-    assert [c.name for c in guild.text_channels] == ["adventures", "party-finder", "isekai-admin"]
+    assert [c.name for c in guild.text_channels] == ["adventures", "adventurers-guild", "party-finder", "isekai-admin"]
 
 
 def test_missing_permissions_are_named():
