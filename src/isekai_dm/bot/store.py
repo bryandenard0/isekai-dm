@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS travels (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 CREATE TABLE IF NOT EXISTS quests (
     server TEXT NOT NULL, quest_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, quest_id));
+CREATE TABLE IF NOT EXISTS notices (
+    server TEXT NOT NULL, notice_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, notice_key));
+CREATE TABLE IF NOT EXISTS tickets (
+    server TEXT NOT NULL, ticket_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, ticket_id));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
@@ -59,7 +63,7 @@ DUEL_MARK = "⚔"                    # starts a duel's id, and so never a party'
 QUEST_MARK = "❖"                   # starts the name of a quest's group, and is in no party's name
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
           "journals", "wrapups", "profiles", "creations", "fights", "tournaments", "duels", "players",
-          "places", "travels", "quests")
+          "places", "travels", "quests", "notices", "tickets")
 
 
 @dataclass(frozen=True)
@@ -510,6 +514,48 @@ class SqlStore:
     def next_quest_id(self, server: str) -> str:
         """1, 2, …: a number is never given out twice, so an old button can't reach a new quest."""
         return str(self.update_board(server, lambda b: b.update(last=b["last"] + 1))["last"])
+
+    # --- the welcome's posts and tickets (Plan 17b) --------------------------------------------
+    def save_notice(self, server: str, key: str, data: dict) -> None:
+        self._exec("INSERT INTO notices (server, notice_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, notice_key) DO UPDATE SET data = excluded.data", (server, key, json.dumps(data)))
+
+    def notices(self, server: str) -> dict[str, dict]:
+        """Which message holds each post, by its key: "faq:1"."""
+        rows = self._exec("SELECT notice_key, data FROM notices WHERE server = ?", (server,))
+        return {key: json.loads(data) for key, data in rows}
+
+    def delete_notice(self, server: str, key: str) -> None:
+        self._exec("DELETE FROM notices WHERE server = ? AND notice_key = ?", (server, key))
+
+    _TICKET_COUNT = "#"               # the row that remembers the last number given out
+
+    def save_ticket(self, server: str, ticket: dict) -> None:
+        self._put_ticket(server, ticket["id"], ticket)
+
+    def _put_ticket(self, server: str, ticket_id: str, data: dict) -> None:
+        self._exec("INSERT INTO tickets (server, ticket_id, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, ticket_id) DO UPDATE SET data = excluded.data",
+                   (server, ticket_id, json.dumps(data)))
+
+    def load_ticket(self, server: str, ticket_id: str) -> dict | None:
+        rows = self._exec("SELECT data FROM tickets WHERE server = ? AND ticket_id = ?", (server, ticket_id))
+        return json.loads(rows[0][0]) if rows else None
+
+    def tickets(self, server: str) -> list[dict]:
+        """Every ticket still remembered, oldest first."""
+        rows = self._exec("SELECT data FROM tickets WHERE server = ? AND ticket_id <> ?", (server, self._TICKET_COUNT))
+        return sorted((json.loads(r[0]) for r in rows), key=lambda t: int(t["id"]))
+
+    def delete_ticket(self, server: str, ticket_id: str) -> None:
+        self._exec("DELETE FROM tickets WHERE server = ? AND ticket_id = ?", (server, ticket_id))
+
+    def next_ticket_id(self, server: str) -> str:
+        """1, 2, …: a number is never given out twice, so an old button can't close a new ticket."""
+        with self._lock:
+            n = (self.load_ticket(server, self._TICKET_COUNT) or {"last": 0})["last"] + 1
+            self._put_ticket(server, self._TICKET_COUNT, {"last": n})
+            return str(n)
 
     # --- tournaments (Plan 8c) --------------------------------------------------------------
     def save_tournament(self, server: str, party: str, data: dict) -> None:

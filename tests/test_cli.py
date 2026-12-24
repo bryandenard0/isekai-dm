@@ -570,3 +570,23 @@ def test_quests_dry_run(capsys):
         assert found >= 0, step
         at = found + 1
     assert "Wen's daughter signals" not in out and "own lost dog" not in out        # the secrets stay secret
+
+
+def test_welcome_dry_run(capsys):
+    pytest.importorskip("discord")
+    assert main(["bot", "--dry-run", "welcome"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "welcome"])
+    assert capsys.readouterr().out == out
+    steps = ["=== #welcome-to-aetheris ===", "# Welcome to Aetheris", "[Wake in the White Void]", "=== #faq ===",
+             "Do I need to know D&D?", "Who do I tell?", "=== #commands ===", "`/reincarnate`", "`/ticket open`", "=== #tickets ===",
+             "[Something's broken]", "=== A ticket ===", "My sword vanished", "only you and the admins", "[Close]",
+             "(#isekai-admin) 🎫 Ticket 1 from <@u1>: Something's broken.", "=== One too many ===", "You have 3 tickets open",
+             "=== Closing it ===", "Only the player who opened a ticket", "🔒 <@u9> closed this ticket.",
+             "(locked)", "(#isekai-admin, edited) ✅ Ticket 1", "=== What's still open ===", "Ticket 2"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + 1
+    assert out.count("My sword vanished") == 1                    # in the thread, and nowhere else

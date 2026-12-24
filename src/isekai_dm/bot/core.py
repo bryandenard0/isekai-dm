@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, quests, scenes, shops
+from isekai_dm.bot import BotError, duels, inventory, portraits, quests, scenes, shops, tickets
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -245,6 +245,10 @@ class Reply:
     archive: bool = False        # with channel: archive the thread after posting
     quest: str | None = None     # with thread: it's this quest's, so call BotCore.quest_thread_created instead
     board: str | None = None     # with server: this quest's post in the guild's channel, new or edited
+    form: str | None = None      # ask for a ticket of this kind with a form, then call BotCore.ticket_sent
+    ticket: str | None = None    # with private_thread: it's this ticket's, so put the player's words in it and call
+                                 # BotCore.ticket_thread_created instead; with admin: call BotCore.ticket_noticed
+    lock: str | None = None      # last of all: post the text (if any) in this thread, then lock and archive it
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
     job: portraits.Job | scenes.SceneJob | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
@@ -1085,11 +1089,18 @@ class BotCore:
             self.store.save_request(server, request)
 
     # --- buttons -----------------------------------------------------------------------------
-    def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False) -> list[Reply]:
+    def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False,
+               display: str = "") -> list[Reply]:
         """An Approve or Deny press in the admin channel, or a choice in a White Void. Admin rights and the request's
         state are checked on every press, so a decision is applied once."""
         if custom_id.startswith("isekai:void:"):
             return self._void_press(server, player, custom_id)
+        if custom_id.startswith("isekai:welcome:"):
+            if custom_id.split(":")[2] != server:
+                return [Reply("That button belongs to another server.", ephemeral=True)]
+            return self.command(server, player, "reincarnate", display=display)
+        if custom_id.startswith("isekai:ticket:"):
+            return self._ticket_press(server, player, custom_id, is_admin)
         if custom_id.startswith("isekai:retire:"):
             return self._retire_press(server, player, custom_id)
         if custom_id.startswith("isekai:fight:"):
@@ -1124,6 +1135,82 @@ class BotCore:
         except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
         return [Reply(f"{request_text(request)}\n{outcome_text(request)}", edit=True), Reply(dm, dm=request["player"])]
+
+    # --- tickets (Plan 17b) --------------------------------------------------------------------
+    def _cmd_ticket_open(self, server, player, kind: str):
+        tickets.may_open(self.store, server, player, kind, self.clock())      # before they write it, not after
+        return [Reply("", ephemeral=True, form=kind)]
+
+    def ticket_sent(self, server: str, player: str, kind: str) -> list[Reply]:
+        """The player sent the form. The adapter keeps what they wrote, and puts it in the thread itself."""
+        try:
+            ticket = tickets.open_ticket(self.store, server, player, kind, self.clock())
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply("", ephemeral=True, private_thread=tickets.title(ticket), for_player=player, ticket=ticket["id"])]
+
+    def ticket_thread_created(self, server: str, ticket_id: str, thread_id: str) -> list[Reply]:
+        """The ticket is open: what to say in its thread, and to the admins. Empty if it was given up on meanwhile."""
+        ticket = tickets.ticket_thread_created(self.store, server, ticket_id, thread_id)
+        if ticket is None:
+            return []
+        close = Button("Close", f"isekai:ticket:{server}:close:{ticket_id}", "danger")
+        return [Reply(tickets.greeting(ticket), channel=thread_id, buttons=(close,)),
+                Reply(tickets.notice(ticket), admin=True, server=server, ticket=ticket_id)]
+
+    def ticket_abandoned(self, server: str, ticket_id: str) -> None:
+        tickets.ticket_abandoned(self.store, server, ticket_id)
+
+    def ticket_noticed(self, server: str, ticket_id: str, message_id: str) -> None:
+        tickets.ticket_noticed(self.store, server, ticket_id, message_id)
+
+    def _close_ticket(self, server: str, player: str, ticket_id: str, is_admin: bool, here: bool) -> list[Reply]:
+        said = f"🔒 <@{player}> closed this ticket."
+        try:
+            ticket = tickets.close_ticket(self.store, server, ticket_id, player, is_admin, self.clock())
+            answer = Reply(said) if here else Reply(f"Ticket {ticket_id} is closed.", ephemeral=True)
+        except tickets.AlreadyClosed as e:          # Discord may have failed half-way last time: do the rest again
+            ticket, answer, said = self.store.load_ticket(server, ticket_id), Reply(str(e), ephemeral=True), ""
+        return [answer, Reply("" if here else said, lock=ticket["thread"]), *self._ticket_notice(server, ticket)]
+
+    def _ticket_notice(self, server: str, ticket: dict) -> list[Reply]:
+        """The admins' line, brought up to date."""
+        return [Reply(tickets.notice(ticket), admin=True, server=server, message_id=ticket["notice"])] if ticket["notice"] else []
+
+    def thread_deleted(self, server: str, thread_id: str) -> list[Reply]:
+        """Someone deleted a thread. If it was a ticket's, the ticket is closed."""
+        ticket = tickets.thread_deleted(self.store, server, thread_id, self.clock())
+        return self._ticket_notice(server, ticket) if ticket else []
+
+    def _ticket_press(self, server: str, player: str, custom_id: str, is_admin: bool) -> list[Reply]:
+        try:
+            _prefix, _kind, target, action, value = custom_id.split(":")
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target != server:
+            return [Reply("That button belongs to another server.", ephemeral=True)]
+        if action == "open":
+            return self.command(server, player, "ticket_open", kind=value)
+        try:
+            closed = self._close_ticket(server, player, value, is_admin, here=True)
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+        return [Reply(tickets.greeting(self.store.load_ticket(server, value)), edit=True), *closed]
+
+    def _cmd_ticket_close(self, server, player, thread: str, number: int | None = None, admin: bool = False):
+        """In the ticket's thread; or by number from anywhere, for one whose thread was deleted."""
+        here = tickets.in_thread(self.store, server, thread)
+        if number is None and here is None:
+            raise BotError("Use this in the ticket's thread, or give the ticket's number.")
+        ticket_id = here["id"] if number is None else str(number)
+        return self._close_ticket(server, player, ticket_id, admin, here=here is not None and here["id"] == ticket_id)
+
+    def _cmd_admin_tickets(self, server, player):
+        now_open = tickets.open_tickets(self.store, server)
+        if not now_open:
+            return [Reply("No open tickets.", ephemeral=True)]
+        lines = [f"{tickets.notice(t)} Opened <t:{int(t['opened'])}:R>." for t in now_open]
+        return _replies("\n".join(lines), ephemeral=True)
 
     # --- party chat --------------------------------------------------------------------------
     def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:
@@ -1174,6 +1261,7 @@ class BotCore:
         for server in servers:
             if now - self._tended.get(server, float("-inf")) >= portraits.DAY:
                 self._tended[server] = now
+                tickets.tidy(self.store, server, now)
                 if portraits.needs_tending(self.store, server, now):
                     turns.append(Turn(server, "", "", portraits=True))
         for server in servers:                       # wrap-ups first, so a new session's recap can use them

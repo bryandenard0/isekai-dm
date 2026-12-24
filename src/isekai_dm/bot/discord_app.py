@@ -3,22 +3,27 @@ back out as messages. Every decision stays in BotCore."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from weakref import WeakKeyDictionary
 
+import aiohttp
 import discord
 from discord import app_commands
 
 from isekai_dm.bot.bible import KINDS
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.core import BotCore, Reply
+from isekai_dm.bot.core import BotCore, Button, Reply
+from isekai_dm.bot.notices import TICKET_DESK, command_posts, notice_posts, read_notice, with_links
 from isekai_dm.bot.quests import BOARD
+from isekai_dm.bot.tickets import KINDS as TICKET_KINDS
 from isekai_dm.rules.quests import DIFFICULTIES
 
 log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
+TROUBLE = (discord.HTTPException, aiohttp.ClientError, OSError)     # Discord said no, or couldn't be reached
 # One painting at a time, in a thread of its own: friends waiting for portraits never take the threads DM turns need.
 ARTIST = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artist")
 PAINTINGS: set[asyncio.Task] = set()        # scenes a DM turn asked for, held on to until they're posted
@@ -39,8 +44,8 @@ def has_admin_role(member, settings: Settings) -> bool:
 
 SETUP_CATEGORY = "Isekai"
 SETUP_REASON = "Isekai-DM /admin setup"
-NEEDS_PERMISSIONS = ("I'm missing permissions: give my role Manage Channels and Manage Roles (Server Settings → "
-                     "Roles), then run /admin setup again. You can take them away afterwards.")
+NEEDS_PERMISSIONS = ("I'm missing permissions: give my role Manage Channels, Manage Roles and Manage Threads (Server "
+                     "Settings → Roles), then run /admin setup again. You can take the first two away afterwards.")
 
 
 def can_run_setup(guild, member, settings: Settings) -> bool:
@@ -50,10 +55,33 @@ def can_run_setup(guild, member, settings: Settings) -> bool:
             or has_admin_role(member, settings))
 
 
-async def setup_server(guild, member, settings: Settings) -> str:
-    """Create what the bot needs and is missing: the admin role (given to whoever ran setup), an Isekai category,
-    the thread channels (players talk only in their threads), the party finder and a hidden admin channel. Anything
-    already there by name is left as it is, so running it twice changes nothing."""
+_setting_up: WeakKeyDictionary = WeakKeyDictionary()       # a lock for each store
+
+
+async def setup_server(guild, member, settings: Settings, store, tree) -> str:
+    """Create what the bot needs and is missing: the admin role (given to whoever ran setup), an Isekai category, the
+    channels that greet a new player, the thread channels (players talk only in their threads), the party finder and a
+    hidden admin channel. Any channel already there by name is left as it is; then the greeting posts are brought up to
+    date. Running it twice changes nothing."""
+    async with _setting_up.setdefault(store, asyncio.Lock()):       # two at once would make everything twice
+        return await _set_up(guild, member, settings, store, tree)
+
+
+async def _place_first(channel, category, above: list) -> None:
+    """Move a new channel up under `above`, at the top of a category that was there before. Its place is worked out from
+    discord.py's cache, so wait until that has heard of the move before the next one."""
+    try:
+        await channel.move(beginning=True, offset=len(above), reason=SETUP_REASON)
+    except (discord.HTTPException, ValueError) as e:       # only its place in the list
+        log.warning("Couldn't move #%s up: %s", channel.name, e)
+        return
+    for _ in range(20):
+        if category.text_channels[:len(above) + 1] == [*above, channel]:
+            return
+        await asyncio.sleep(0.1)
+
+
+async def _set_up(guild, member, settings: Settings, store, tree) -> str:
     made, kept = [], []
     try:
         role = discord.utils.get(guild.roles, name=settings.admin_role)
@@ -72,7 +100,22 @@ async def setup_server(guild, member, settings: Settings) -> str:
         hidden = {guild.default_role: discord.PermissionOverwrite(view_channel=False),
                   role: discord.PermissionOverwrite(view_channel=True, send_messages=True),
                   guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True)}
-        wanted = [(settings.adventures_channel, "Party threads: sessions are played here, one thread per party.",
+        no_threads = {"create_public_threads": False, "create_private_threads": False}
+        read_only = {guild.default_role: discord.PermissionOverwrite(send_messages=False, send_messages_in_threads=False,
+                                                                     **no_threads),
+                     guild.me: discord.PermissionOverwrite(send_messages=True)}
+        desk = {guild.default_role: discord.PermissionOverwrite(send_messages=False, send_messages_in_threads=True,
+                                                                **no_threads),
+                role: discord.PermissionOverwrite(manage_threads=True),          # so admins see every ticket
+                guild.me: discord.PermissionOverwrite(send_messages=True, send_messages_in_threads=True,
+                                                      create_private_threads=True, manage_threads=True)}
+        greeters = [(settings.welcome_channel, "Start here: what this is, and how to begin.", read_only),
+                    (settings.faq_channel, "Questions and answers.", read_only),
+                    (settings.commands_channel, "Type any command here. The first messages list them all.", {}),
+                    (settings.tickets_channel, ("Something wrong, or a question? Tickets are private: only you and the "
+                                                "admins see yours."), desk)]
+        first = [name for name, _topic, _overwrites in greeters]
+        wanted = [*greeters, (settings.adventures_channel, "Party threads: sessions are played here, one thread per party.",
                    threads_only),
                   (settings.quest_channel, "The Adventurers' Guild: short quests for graduates, each played in a thread.",
                    threads_only)]
@@ -82,17 +125,21 @@ async def setup_server(guild, member, settings: Settings) -> str:
         finder = "Looking for a party? Post here. Leaders invite with /party invite; start your own with /party create."
         wanted += [(settings.party_finder_channel, finder, {}),
                    (settings.admin_channel, "Sibling claims and admin tools. Admins only.", hidden)]
-        category = None
+        category, older = None, False                # the category it's making channels in; was that there before?
         for name, topic, overwrites in wanted:
             if discord.utils.get(guild.text_channels, name=name) is not None:
                 kept.append(f"#{name}")
                 continue
             if category is None:
-                category = (discord.utils.get(guild.categories, name=SETUP_CATEGORY)
-                            or await guild.create_category(SETUP_CATEGORY, reason=SETUP_REASON))
-            await guild.create_text_channel(name, category=category, topic=topic, overwrites=overwrites,
-                                            reason=SETUP_REASON)
+                category = discord.utils.get(guild.categories, name=SETUP_CATEGORY)
+                older = category is not None
+                category = category or await guild.create_category(SETUP_CATEGORY, reason=SETUP_REASON)
+            channel = await guild.create_text_channel(name, category=category, topic=topic, overwrites=overwrites,
+                                                      reason=SETUP_REASON)
             made.append(f"#{name}")
+            if older and name in first:
+                above = [discord.utils.get(category.text_channels, name=n) for n in first[:first.index(name)]]
+                await _place_first(channel, category, [c for c in above if c is not None])
     except discord.Forbidden:
         return NEEDS_PERMISSIONS
     lines = []
@@ -101,7 +148,80 @@ async def setup_server(guild, member, settings: Settings) -> str:
     if kept:
         lines.append("Already there: " + ", ".join(kept) + ".")
     lines.append(f"You have the {settings.admin_role} role.")
-    return "\n".join(lines)
+    tickets = discord.utils.get(guild.text_channels, name=settings.tickets_channel)
+    if not all(tickets.permissions_for(who).manage_threads for who in (role, guild.me)):
+        lines.append(f"⚠️ In #{settings.tickets_channel}, give the {settings.admin_role} role and mine Manage Threads. Without "
+                     "it the admins can't see tickets, or I can't lock them.")
+    return "\n".join(lines + await publish_notices(guild, store, settings, tree))
+
+
+async def publish_notices(guild, store, settings: Settings, tree) -> list[str]:
+    """Put up the welcome, the FAQ, the command list and the ticket desk, or bring them up to date: what's missing is posted, what changed
+    is edited, what's no longer needed is deleted, and the rest is left alone. Returns what to tell the admin."""
+    server, defaults, ids = str(guild.id), Settings(), {}
+    for field in ("adventures_channel", "quest_channel", "party_finder_channel", "welcome_channel", "faq_channel",
+                  "commands_channel", "tickets_channel"):
+        found = discord.utils.get(guild.text_channels, name=getattr(settings, field))
+        if found is not None:                     # the words may use a channel's own name or its usual one
+            ids |= {getattr(defaults, field): found.id, getattr(settings, field): found.id}
+    begin = (Button("Wake in the White Void", f"isekai:welcome:{server}:begin", "success"),)
+    welcome, no_welcome = read_notice(settings.welcome_file)
+    faq, no_faq = read_notice(settings.faq_file)
+    lines = [f"⚠️ {trouble}, so #{name} wasn't changed." for trouble, name in
+             ((no_welcome, settings.welcome_channel), (no_faq, settings.faq_channel)) if trouble]
+    changed = []
+    for kind, name, posts, buttons in (
+            ("welcome", settings.welcome_channel, notice_posts(with_links(welcome, ids)), begin),
+            ("faq", settings.faq_channel, notice_posts(with_links(faq, ids)), ()),
+            ("commands", settings.commands_channel, command_posts(tree), ()),
+            ("tickets", settings.tickets_channel, [TICKET_DESK],
+             tuple(Button(label, f"isekai:ticket:{server}:open:{key}", "secondary") for key, label in TICKET_KINDS.items()))):
+        channel = discord.utils.get(guild.text_channels, name=name)
+        if channel is None or not posts:
+            continue
+        try:
+            if await _publish(store, server, kind, channel, posts, buttons):
+                changed.append(f"#{name}")
+        except discord.HTTPException as e:
+            log.warning("Couldn't post the %s: %s", kind, e)
+            lines.append(f"⚠️ I couldn't post in #{name}. Check that I can see it, read its history and send messages there, "
+                         "then run /admin setup again.")
+    return ([f"Brought up to date: {', '.join(changed)}."] if changed else []) + lines
+
+
+async def _publish(store, server: str, kind: str, channel, posts: list[str], buttons) -> bool:
+    """One channel's posts, with the buttons under the last. True if anything changed."""
+    saved = store.notices(server)
+    rows = {int(key.rpartition(":")[2]): row for key, row in saved.items() if key.startswith(f"{kind}:")}
+    messages = {}
+    for i, row in rows.items():
+        if row["channel"] == str(channel.id):
+            try:
+                messages[i] = await channel.fetch_message(int(row["message"]))
+            except discord.NotFound:
+                pass
+    # Discord adds posts only at the end, so when one is gone those after it are posted again, to keep the order.
+    good = next((i for i in range(len(posts)) if i not in messages), len(posts))
+    changed = False
+    for i in sorted(rows):
+        if i >= good:
+            if i in messages:
+                await messages[i].delete()
+            store.delete_notice(server, f"{kind}:{i}")
+            changed = True
+    for i, text in enumerate(posts):
+        view = make_view(buttons) if i == len(posts) - 1 else None
+        mark = hashlib.sha256(repr((text, buttons if view else ())).encode()).hexdigest()
+        if i < good:
+            if rows[i]["hash"] == mark:
+                continue
+            message = messages[i]
+            await message.edit(content=text, view=view)
+        else:
+            message = await channel.send(text, view=view)
+        store.save_notice(server, f"{kind}:{i}", {"channel": str(channel.id), "message": str(message.id), "hash": mark})
+        changed = True
+    return changed
 
 
 STYLES = {"success": discord.ButtonStyle.success, "danger": discord.ButtonStyle.danger,
@@ -197,17 +317,23 @@ def admin_channel(guild, settings: Settings):
 
 
 async def post_admin(core: BotCore, guild, r: Reply) -> None:
-    """Post a request into the admin channel (and remember its message), or edit one posted before."""
+    """Post a request into the admin channel (and remember its message), or edit one posted before, if it's still there."""
     channel = admin_channel(guild, core.settings)
     if channel is None:
         log.warning("No #%s channel on server %s; an admin message was dropped.", core.settings.admin_channel, guild.id)
         return
     if r.message_id:
-        message = await channel.fetch_message(int(r.message_id))
+        try:
+            message = await channel.fetch_message(int(r.message_id))
+        except discord.NotFound:
+            log.info("An admin message to edit was deleted.")
+            return
         await message.edit(content=r.text, view=make_view(r.buttons))
         return
     message = await channel.send(r.text, view=make_view(r.buttons))
-    if r.warned:
+    if r.ticket:
+        core.ticket_noticed(str(guild.id), r.ticket, str(message.id))
+    elif r.warned:
         core.portrait_warned(str(guild.id), r.warned)
     elif r.buttons:
         core.request_posted(str(guild.id), r.buttons[0].custom_id.split(":")[3], str(message.id))
@@ -277,10 +403,35 @@ async def run_job(core: BotCore, interaction, job) -> None:
 
 
 async def route_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
+    if any(r.lock for r in replies):
+        await finish_ticket(core, interaction, replies)
+        return
+    await _route(core, interaction, replies)
+
+
+async def finish_ticket(core: BotCore, interaction, replies: list[Reply]) -> None:
+    """The ticket is already closed in the store, so each step is taken whatever becomes of the others."""
+    for r in replies:
+        try:
+            if r.lock:
+                await lock_thread(interaction, r)
+            else:
+                await _route(core, interaction, [r])
+        except TROUBLE as e:
+            log.warning("A step of closing a ticket failed (error %s).", _code(e))
+
+
+def _code(e: Exception):
+    return getattr(e, "code", None) or type(e).__name__
+
+
+async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
     """Route each Reply: a DM, the admin channel, an edit of the pressed message, a party thread, or the answer."""
     answer, boards = [], []
     for r in replies:
-        if r.dm:
+        if r.form:
+            await ask_form(core, interaction, r.form)
+        elif r.dm:
             await send_dm(interaction.client, r.dm, r)
         elif r.admin:
             await post_admin(core, interaction.guild, r)
@@ -388,6 +539,95 @@ async def open_void_thread(core: BotCore, interaction, r: Reply, settings: Setti
     await post_replies(interaction.client, core.void_thread_created(server, r.for_player, str(thread.id)))
 
 
+# --- tickets (Plan 17b) -------------------------------------------------------------------------
+class TicketForm(discord.ui.Modal, title="Open a ticket"):
+    """What the player writes goes from here into the thread and nowhere else: not to the core, the store or a log."""
+    words = discord.ui.TextInput(label="What happened?", style=discord.TextStyle.paragraph, max_length=1000)
+
+    def __init__(self, core: BotCore, kind: str) -> None:
+        super().__init__()
+        self.core, self.kind = core, kind
+
+    async def on_submit(self, interaction) -> None:
+        text = self.words.value.strip()
+        if not text:
+            await interaction.response.send_message("Write a few words about it first, so the admins know what to look at.",
+                                                    ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        [r] = self.core.ticket_sent(str(interaction.guild_id), str(interaction.user.id), self.kind)
+        said = (await open_ticket_thread(self.core, interaction, r, text)) if r.ticket else f"{r.text}\n\n{give_back(text)}"
+        await interaction.followup.send(said, ephemeral=True)
+
+
+def give_back(text: str) -> str:
+    return f"This is what you wrote, so you can copy it:\n{text}"
+
+
+def tickets_channel(interaction, settings: Settings):
+    return discord.utils.get(interaction.guild.text_channels, name=settings.tickets_channel)
+
+
+async def ask_form(core: BotCore, interaction, kind: str) -> None:
+    if tickets_channel(interaction, core.settings) is None:
+        await interaction.response.send_message(f"There's no #{core.settings.tickets_channel} channel for tickets yet. Ask an "
+                                                "admin to run /admin setup.", ephemeral=True)
+        return
+    await interaction.response.send_modal(TicketForm(core, kind))
+
+
+async def open_ticket_thread(core: BotCore, interaction, r: Reply, text: str) -> str:
+    """The ticket's private thread, with only the player added and their words in it; then the admins are told. Returns
+    what to tell the player. If anything fails before the words are in, there is no ticket and no thread."""
+    server, thread, posts = str(interaction.guild_id), None, []
+    channel = tickets_channel(interaction, core.settings)
+    try:
+        if channel is not None:
+            thread = await channel.create_thread(name=r.private_thread, type=discord.ChannelType.private_thread,
+                                                 invitable=False, auto_archive_duration=10080)
+            await thread.add_user(interaction.user)
+            # Without this, anyone the text mentions would be added to the thread.
+            await thread.send(text, allowed_mentions=discord.AllowedMentions.none())
+            posts = core.ticket_thread_created(server, r.ticket, str(thread.id))
+    except TROUBLE as e:
+        log.warning("Couldn't open a ticket's thread (error %s).", _code(e))
+    if not posts:
+        core.ticket_abandoned(server, r.ticket)
+        if thread is not None:
+            try:
+                await thread.delete()
+            except TROUBLE as e:
+                log.warning("Couldn't delete a ticket's thread (error %s).", _code(e))
+        return f"I couldn't open a ticket. Try again, or ask an admin to check my permissions in #{core.settings.tickets_channel}.\n\n" \
+               + give_back(text)
+    greeting, notice = posts
+    told = admin_channel(interaction.guild, core.settings) is not None
+    try:
+        await thread.send(greeting.text, view=make_view(greeting.buttons))
+        await post_admin(core, interaction.guild, notice)
+    except TROUBLE as e:
+        log.warning("Couldn't announce a ticket (error %s).", _code(e))
+        told = False
+    return f"Your ticket is open: <#{thread.id}>" + ("" if told else "\nI couldn't tell the admins about it, so send one of "
+                                                                     "them a message too.")
+
+
+async def lock_thread(interaction, r: Reply) -> None:
+    """Close a ticket's thread for good. One that was deleted needs nothing."""
+    try:
+        client = interaction.client
+        thread = client.get_channel(int(r.lock)) or await client.fetch_channel(int(r.lock))
+        if r.text:
+            await thread.send(r.text)
+        await thread.edit(locked=True, archived=True)
+    except discord.NotFound:
+        log.info("A closed ticket's thread was already gone.")
+    except TROUBLE as e:
+        log.warning("Couldn't lock a ticket's thread (error %s).", _code(e))
+        await interaction.followup.send("The ticket is closed, but I couldn't lock its thread. My role needs Manage Threads; then close it again.",
+                                        ephemeral=True)
+
+
 class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
                   template=r"isekai:(?P<action>approve|deny):(?P<server>[^:]+):(?P<request>[^:]+)"):
     """Approve and Deny in the admin channel. Routed by custom id, so presses work after a restart."""
@@ -413,7 +653,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest|welcome|ticket):(?P<rest>.+)"):
     """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 
@@ -427,7 +667,8 @@ class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
     async def callback(self, interaction) -> None:
         core: BotCore = interaction.client.core
         replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id,
-                              is_admin=has_admin_role(interaction.user, core.settings))
+                              is_admin=has_admin_role(interaction.user, core.settings),
+                              display=getattr(interaction.user, "display_name", ""))
         await apply_replies(core, interaction, replies)
 
 
@@ -748,8 +989,8 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
                                                     "run setup.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
-        await interaction.followup.send(await setup_server(interaction.guild, interaction.user, bot.settings),
-                                        ephemeral=True)
+        report = await setup_server(interaction.guild, interaction.user, bot.settings, core.store, tree)
+        await interaction.followup.send(report, ephemeral=True)
 
     @admin.command(name="spend", description="This month's AI and image spend against the caps")
     async def admin_spend(interaction: discord.Interaction) -> None:
@@ -768,6 +1009,23 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     @app_commands.command(name="lessons", description="What a character has learned so far (yours, or anyone's)")
     async def lessons(interaction: discord.Interaction, name: str | None = None) -> None:
         await run(interaction, "lessons", name=name)
+
+    ticket = app_commands.Group(name="ticket", description="Get help from the admins, in private")
+
+    @ticket.command(name="open", description="Tell the admins about a problem or ask a question, in a private thread")
+    @app_commands.choices(kind=[app_commands.Choice(name=label, value=key) for key, label in TICKET_KINDS.items()])
+    async def ticket_open(interaction: discord.Interaction, kind: str) -> None:
+        await run(interaction, "ticket_open", kind=kind)
+
+    @ticket.command(name="close", description="Close your ticket, in its thread")
+    @app_commands.describe(number="Only if its thread is gone: the ticket's number")
+    async def ticket_close(interaction: discord.Interaction, number: app_commands.Range[int, 1] | None = None) -> None:
+        await run(interaction, "ticket_close", thread=str(interaction.channel_id), number=number,
+                  admin=has_admin_role(interaction.user, bot.settings))
+
+    @admin.command(name="tickets", description="The open tickets, oldest first")
+    async def admin_tickets(interaction: discord.Interaction) -> None:
+        await run(interaction, "admin_tickets")
 
     faces = app_commands.Group(name="portrait", description="Keep or delete a character's portrait", parent=admin)
 
@@ -841,7 +1099,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
 
     for cmd in (character, party, session, quest, duel, here, status, inventory, item_group, look, map_, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
-                senpai, portrait):
+                senpai, portrait, ticket):
         tree.add_command(cmd)
     return tree
 
@@ -867,6 +1125,10 @@ class IsekaiBot(discord.Client):
         replies = self.core.message(str(message.guild.id), str(message.author.id), str(message.channel.id),
                                     message.content)
         await post_replies(self, replies)
+
+    async def on_raw_thread_delete(self, event: discord.RawThreadDeleteEvent) -> None:
+        for r in self.core.thread_deleted(str(event.guild_id), str(event.thread_id)):
+            await post_admin(self.core, self.get_guild(event.guild_id), r)
 
     async def _tick_forever(self) -> None:
         await self.wait_until_ready()

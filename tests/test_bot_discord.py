@@ -146,7 +146,7 @@ def test_the_command_tree(core):
     assert _names(bot.tree.get_commands()) == {
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
         "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
-        "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "journal",
+        "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "admin tickets", "ticket open", "ticket close", "journal",
         "admin place edit", "admin place repaint", "admin place undo", "admin place remove", "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
         "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
         "board", "map", "look", "bracket", "senpai", "portrait", "admin setup", "ability", "quest board", "quest take", "quest start", "quest leave", "admin quest add", "admin quest remove", "hound", "inventory", "item wear", "item remove",
@@ -361,6 +361,32 @@ def test_a_void_press_edits_and_posts_the_next_step(core):
     assert press.sent[0][0] == "edit" and press.sent[0][1].endswith("✔️ Rogue") and press.sent[0][2] is None
     assert thread.sent[-1].endswith("Ask me anything about this before you choose.")
     assert [b.label for b in thread.views[-1].children] == ["Acolyte", "Criminal", "Sage", "Soldier", "← Back"]
+
+
+def test_begin(core):
+    """The welcome's button does what /reincarnate does. It's routed by its id, so it works after a restart."""
+    adventures = FakeChannel(5)
+    client = ThreadsClient(core, adventures)
+    item = discord.ui.Button(label="Wake in the White Void", custom_id="isekai:welcome:7:begin")
+
+    async def press():
+        i = interaction(user=3, channels=[adventures], client=client)
+        i.user.display_name = "Haru"
+        match = CoreButton.__discord_ui_compiled_template__.fullmatch(item.custom_id)
+        await (await CoreButton.from_custom_id(i, item, match)).callback(i)
+        return i
+    first = asyncio.run(press())
+    assert first.sent[0] == ("response", "✨ The White Void opens for you.", True)
+    assert adventures.threads == [("✨ The White Void · Haru", discord.ChannelType.private_thread)]
+    again = asyncio.run(press())
+    assert again.sent[0][2] is True and "still open" in again.sent[0][1] and len(adventures.threads) == 1
+
+
+def test_begin_with_a_living_character(core):
+    core.command("7", "3", "pregen", name="Rin")
+    [said] = core.command("7", "3", "reincarnate")
+    assert core.button("7", "3", "isekai:welcome:7:begin") == [said] and said.ephemeral
+    assert "another server" in core.button("7", "3", "isekai:welcome:8:begin")[0].text
 
 
 def test_core_button_template_matches_void_and_retire():

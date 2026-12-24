@@ -22,6 +22,10 @@ class Settings:
     void_channel: str = ""           # where White Void threads open; empty means the adventures channel
     party_finder_channel: str = "party-finder"
     quest_channel: str = "adventurers-guild"
+    welcome_channel: str = "welcome-to-aetheris"
+    faq_channel: str = "faq"
+    commands_channel: str = "commands"
+    tickets_channel: str = "tickets"
     batch_seconds: float = 4
     batch_max_seconds: float = 12
     pause_minutes: float = 30
@@ -36,6 +40,8 @@ class Settings:
     art_url: str = "art"             # where portraits are kept: a folder, or s3://bucket/prefix/
     world_primer: str = "lore/aetheris.md"
     senpai_file: str = "lore/senpai.md"
+    welcome_file: str = "lore/welcome.md"
+    faq_file: str = "lore/faq.md"
     dm_model: str = "claude-sonnet-5-5"
     helper_model: str = "claude-haiku-5-5"
     dm_effort: str = "low"
@@ -64,6 +70,10 @@ class Settings:
             void_channel=env.get("VOID_CHANNEL", "").strip(),
             party_finder_channel=env.get("PARTY_FINDER_CHANNEL", "").strip() or d.party_finder_channel,
             quest_channel=env.get("QUEST_CHANNEL", "").strip() or d.quest_channel,
+            welcome_channel=env.get("WELCOME_CHANNEL", "").strip() or d.welcome_channel,
+            faq_channel=env.get("FAQ_CHANNEL", "").strip() or d.faq_channel,
+            commands_channel=env.get("COMMANDS_CHANNEL", "").strip() or d.commands_channel,
+            tickets_channel=env.get("TICKETS_CHANNEL", "").strip() or d.tickets_channel,
             batch_seconds=float(env.get("BATCH_SECONDS") or d.batch_seconds),
             batch_max_seconds=float(env.get("BATCH_MAX_SECONDS") or d.batch_max_seconds),
             pause_minutes=float(env.get("PAUSE_MINUTES") or d.pause_minutes),
@@ -78,6 +88,8 @@ class Settings:
             art_url=env.get("ART_URL", "").strip() or d.art_url,
             world_primer=env.get("WORLD_PRIMER", "").strip() or d.world_primer,
             senpai_file=env.get("SENPAI_FILE", "").strip() or d.senpai_file,
+            welcome_file=env.get("WELCOME_FILE", "").strip() or d.welcome_file,
+            faq_file=env.get("FAQ_FILE", "").strip() or d.faq_file,
             dm_model=env.get("DM_MODEL", "").strip() or d.dm_model,
             helper_model=env.get("HELPER_MODEL", "").strip() or d.helper_model,
             dm_effort=env.get("DM_EFFORT", "").strip() or d.dm_effort,
