@@ -175,7 +175,7 @@ def test_the_runbook_covers_every_secret_and_alarm():
     for output in re.findall(r'^output "([a-z_]+)"', "".join(p.read_text(encoding="utf-8") for p in infra.glob("*.tf")),
                              re.MULTILINE):
         assert output in runbook, output
-    assert "AWS_DEPLOY_ROLE" in runbook and "set-me" in runbook and "Jan 23" in runbook
+    assert "AWS_DEPLOY_ROLE" in runbook and "set-me" in runbook and "## Turning on the AI DM" in runbook
 
 
 def test_the_runbook_never_asks_for_a_secret_on_the_command_line():

@@ -17,7 +17,7 @@ Try it offline first: `isekai-dm bot --dry-run` plays a scripted session (a part
 To run it on your own test server:
 
 1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
-2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History, Attach Files (the battle board is posted as an image) and Manage Threads (so admins can see tickets, and closed ones are locked).
+2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History, Attach Files (the battle board is posted as an image) Manage Threads (so admins can see tickets, and closed ones are locked) and Manage Nicknames (so players go by their character's name). In Server Settings → Roles, put the bot's role above the players' roles, or it can't rename them.
 3. Channels: once the bot is running (step 5), the server owner runs `/admin setup`. It needs **Manage Channels** and **Manage Roles** for that one run (add them to the bot's role, then take them away again). It creates what is missing, in an **Isekai** category:
    - `#welcome-to-aetheris`, `#faq`, `#commands` and `#tickets`: where a new player starts ([Welcome and help](#welcome-and-help)). `WELCOME_CHANNEL`, `FAQ_CHANNEL`, `COMMANDS_CHANNEL` and `TICKETS_CHANNEL` rename them.
    - `#adventures`: party threads, where sessions are played.
@@ -123,6 +123,7 @@ New players make their own character in the White Void, guided by the goddess.
 - **Name, look and story:** the player types a name and a description of how they look (the artist paints portraits from it), then answers three questions. The goddess drafts the backstory, goal and unfinished thing from the answers; the player keeps it, asks for one redraft, or writes their own later with `/character story`.
 - **The Gift, last:** three offers from the 120 Gifts, at least one of them for fights, and picking one finishes the character. The other two go back to the pool. Going back doesn't roll new ones.
 - **Arrival:** the Status screen with a guided tour, then the character steps into Aetheris and the thread is archived.
+- **Your name on the server:** the bot changes the player's nickname to their new character's name, also when they take a ready-made character. Discord doesn't let any bot rename the server's owner, who gets a private note to do it themselves. The name isn't changed back when the character dies or retires; the next one replaces it.
 - **`/reincarnate cancel`** abandons a creation; the offered Gifts go back to the pool. **`/character retire`** retires a living character for good (after a confirm button), returns its Gift to the world, and lets the player start over.
 
 Every character the White Void makes is built and checked by the rules engine; the AI writes only words. Ready-made characters stay available with `/character pregen`. `isekai-dm bot --dry-run void` shows a whole creation offline.

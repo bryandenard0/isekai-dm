@@ -498,6 +498,27 @@ async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
             await open_thread(core, interaction, r)
         if r.private_thread:
             await open_void_thread(core, interaction, r, core.settings)
+    if nick := next((r.nick for r in replies if r.nick), None):
+        await rename(interaction, nick)
+
+
+NICK_MAX = 32                                # Discord's limit
+OWNERS_NAME = ("Discord doesn't let a bot rename the server's owner. To go by {name} here, change your nickname "
+               "yourself: right-click your name (or hold it on a phone), then Edit Server Profile.")
+NO_RENAME = ("I couldn't change your name here to {name}. An admin can fix that for next time: give my role Manage "
+             "Nicknames, and move it above yours in Server Settings → Roles. You can also change it yourself.")
+
+
+async def rename(interaction, name: str) -> None:
+    """The player goes by their new character's name on this server. If Discord refuses, only they are told."""
+    try:
+        try:
+            await interaction.user.edit(nick=name[:NICK_MAX], reason="Their new character's name")
+        except discord.Forbidden:
+            owner = interaction.user.id == getattr(interaction.guild, "owner_id", None)
+            await interaction.followup.send((OWNERS_NAME if owner else NO_RENAME).format(name=name), ephemeral=True)
+    except TROUBLE as e:
+        log.warning("Couldn't change a player's name on the server (error %s).", _code(e))
 
 
 async def open_quest_thread(core: BotCore, client, guild, r: Reply, interaction=None) -> None:

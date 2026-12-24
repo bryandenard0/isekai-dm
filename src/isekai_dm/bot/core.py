@@ -253,6 +253,7 @@ class Reply:
     form: str | None = None      # ask for a ticket of this kind with a form, then call BotCore.ticket_sent
     ticket: str | None = None    # with private_thread: it's this ticket's, so put the player's words in it and call
                                  # BotCore.ticket_thread_created instead; with admin: call BotCore.ticket_noticed
+    nick: str | None = None      # give the player who's being answered this name on the server: a new character's
     lock: str | None = None      # last of all: post the text (if any) in this thread, then lock and archive it
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
@@ -395,7 +396,8 @@ class BotCore:
         offered = ", ".join(f"{g.name} (Rank {g.rank})" for g in offers)
         g = next(o for o in offers if o.id == ch.gift_id)
         return _replies(f"✨ {ch.name} wakes in this world. The goddess offered: {offered}.\n"
-                        f"🌀 {ch.name} takes {g.name}, Rank {g.rank} ({RANK_WORDS[g.rank]}). See it with /status.")
+                        f"🌀 {ch.name} takes {g.name}, Rank {g.rank} ({RANK_WORDS[g.rank]}). See it with /status.",
+                        nick=ch.name)
 
     def _cmd_status(self, server, player):
         ch = self.store.character_of(server, player)
@@ -624,7 +626,7 @@ class BotCore:
         out = _replies(lead, channel=c["thread"]) if lead else []
         out += _replies(render_status(self.srd, ch), channel=c["thread"], code=True)
         out += _replies(status_tour(self.srd, ch), channel=c["thread"])
-        arrival = _replies(arrival_text(ch), channel=c["thread"])
+        arrival = _replies(arrival_text(ch), channel=c["thread"], nick=ch.name)
         if self.painter and load_profile(self.store, server, ch.name)["appearance"].strip():
             return out + arrival + [self._offer(server, player, ch.name, thread=c["thread"])]
         return out + arrival[:-1] + [replace(arrival[-1], archive=True)]
