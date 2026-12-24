@@ -6,7 +6,7 @@ import io
 
 from PIL import Image
 
-GRID, COLORS, TIMES = 128, 64, 4
+GRID, COLORS, TIMES = 128, 128, 4
 
 
 def _png(img: Image.Image) -> bytes:
@@ -21,7 +21,8 @@ def pixelate(png: bytes, grid: int = GRID, colors: int = COLORS) -> bytes:
     side = min(img.size)
     left, top = (img.width - side) // 2, (img.height - side) // 2
     small = img.crop((left, top, left + side, top + side)).resize((grid, grid), Image.Resampling.BOX)
-    return _png(small.quantize(colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE))
+    # MAXCOVERAGE, not MEDIANCUT: that one shares the palette out by area, and gave eyes the color of a cloak or armor.
+    return _png(small.quantize(colors, method=Image.Quantize.MAXCOVERAGE, kmeans=8, dither=Image.Dither.NONE))
 
 
 def side_by_side(left: bytes, right: bytes, times: int = TIMES) -> bytes:

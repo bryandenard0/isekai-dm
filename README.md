@@ -237,7 +237,7 @@ All the art is 128×128 pixel art in one style, painted by an OpenAI image model
 - **The bracket** is drawn over the arena, with its text still there.
 - **Cost:** a portrait is about 1.3 cents, counted as 2, and all of them together stop at `MONTHLY_IMAGE_CAP_USD` ($5) a month.
 
-The 106 pictures every game shares are painted once, by the owner: `isekai-dm art paint` prints the cost (about $1.51), and adding `--yes` paints them. [art/README.md](src/isekai_dm/art/README.md) has the steps, and the [runbook](docs/runbook.md) turns portraits on.
+The 105 pictures every game shares are painted once, by the owner: `isekai-dm art paint` prints the cost (about $1.49), and adding `--yes` paints them. [art/README.md](src/isekai_dm/art/README.md) has the steps, and the [runbook](docs/runbook.md) turns portraits on.
 
 `isekai-dm bot --dry-run art` shows a portrait's whole life offline, and `--boards DIR` saves its pictures.
 
