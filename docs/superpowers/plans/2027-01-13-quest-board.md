@@ -12,6 +12,7 @@
 **Decided by the owner (Dec 23):**
 - **Quests build character depth; campaigns build story depth.** A quest's scenes are about the characters in it. It never settles the campaign's main plot.
 - **One shared board of eight quests: 4 solo, and 4 adventures for 2 to 4 players.** This replaces the roadmap's separate duo, trio and party sizes. An adventure is still a quest: one sitting, and no levels.
+- **The board lives in the Adventurers' Guild channel** (`#adventurers-guild`), in place of the roadmap's `#quest-board`. The guild is only a name here: its ranks and history are the owner's to write.
 - **One quest at a time** for each player.
 - **A solo quest lasts at least an hour.** A campaign adventure takes two or three sessions of about two hours.
 - **A campaign is for 2 or more players.** Today one person can start a session alone; Task 4 stops that.
@@ -59,11 +60,11 @@ The averages hide a split: two of the four characters won every fight, and the o
 
 **Spec:** [the Phase 2 roadmap](../roadmap-phase-2.md), "Campaigns and quests", Plan 17 and "Rules for every Phase 2 plan", as settled above.
 
-**Next plan:** 18, Raids. It uses the same board and groups.
+**Next plan:** [17b, Welcome, FAQ, commands and tickets](2027-01-14-welcome-and-tickets.md). Then 18, Raids, which uses the same board and groups.
 
 ## Portfolio screenshot checklist (capture during the build)
 
-- [ ] `#quest-board` with its eight quests and their Join buttons (Task 7; needs the Anthropic key, or `/admin quest add`)
+- [ ] `#adventurers-guild` with its eight quests and their Join buttons (Task 7; needs the Anthropic key, or `/admin quest add`)
 - [ ] A quest's thread as it opens (Task 5; needs the key)
 - [ ] The rewards at a quest's end (Task 6; the dry run has one)
 - [ ] `/character story` with a new lead (Task 6; the dry run has one)
@@ -288,9 +289,9 @@ Whatever happens, they keep what they found in fights. The board never offers an
 **Files:** modify `bot/{config,discord_app,core}.py`, `.env.example`; test `tests/test_bot_discord.py`, `tests/test_server_setup.py`, `tests/test_config_ssm.py`.
 
 **Interfaces:**
-- Produces: the setting `QUEST_CHANNEL`, default `quest-board`. `/admin setup` makes the channel with threads-only permissions, and adds it when run again on an older server.
+- Produces: the setting `QUEST_CHANNEL`, default `adventurers-guild`. `/admin setup` makes the channel with threads-only permissions, and adds it when run again on an older server.
 - Produces: `/quest board` (private: what's open, who is waiting, and your own quest first), `/quest take <name>`, `/quest leave`; `/admin quest add` (title, kind, difficulty with Deadly for solo only, hook, goal, secret), `/admin quest remove`. Names are suggested as you type.
-- Produces: one post for each quest, with a **Join** button (`isekai:quest:<server>:<id>:join`), edited as people join. From 2 players an adventure also has a **Start** button (`…:start`), and `/quest start` does the same. When it starts, the post says who went and loses its buttons. Quest threads open under `#quest-board`.
+- Produces: one post for each quest, with a **Join** button (`isekai:quest:<server>:<id>:join`), edited as people join. From 2 players an adventure also has a **Start** button (`…:start`), and `/quest start` does the same. When it starts, the post says who went and loses its buttons. Quest threads open under `#adventurers-guild`.
 
 - [ ] **Step 1: Write failing tests.**
   - `test_setup`: the channel is made once, with the right permissions, and added to an older server.
