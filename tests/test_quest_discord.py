@@ -264,7 +264,7 @@ def test_a_raid_post(raiders, hall):
     put_up(raiders, Client(raiders, hall), n)
     [said] = hall.sent
     assert "⚔️ Raid · 0 of 8 here · 5 can start" in said and "👑 Old Grist" in said
-    assert "You can die here only if the whole raid falls." in said and "brother" not in said
+    assert "You can die here only if the whole raid falls (a house rule)." in said and "brother" not in said
     assert labels(hall.messages[500]) == ["Join"]
 
 

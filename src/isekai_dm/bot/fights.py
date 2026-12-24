@@ -109,6 +109,7 @@ class Fight:
     firm: bool = False       # a raid's: no more time, a reminder, and no waiting for those who have gone
     missed: dict[str, int] = field(default_factory=dict)         # fighter -> rounds in a row without a plan
     reminded: bool = False   # this round's reminder has been posted
+    lost: bool = False       # a raid's: everyone fell and has rolled for their life; only the ending is left
 
     @property
     def secret(self) -> bool:
@@ -130,7 +131,8 @@ class Fight:
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
                 "hurt": sorted(self.hurt), "saved": sorted(self.saved), "kind": self.kind, "used": self.used, "hinted": self.hinted,
                 "ready_at": self.ready_at, "duel": self.duel, "practice": self.practice,
-                "last_stand": self.last_stand, "firm": self.firm, "missed": self.missed, "reminded": self.reminded}
+                "last_stand": self.last_stand, "firm": self.firm, "missed": self.missed, "reminded": self.reminded,
+                "lost": self.lost}
 
     @classmethod
     def from_doc(cls, doc: dict) -> Fight:
@@ -142,7 +144,8 @@ class Fight:
                    saved=set(doc.get("saved", ())), used=doc.get("used", {}), hinted=doc.get("hinted", {}),
                    ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"),
                    duel=doc.get("duel"), practice=doc.get("practice", False), last_stand=doc.get("last_stand", 0),
-                   firm=doc.get("firm", False), missed=doc.get("missed", {}), reminded=doc.get("reminded", False))
+                   firm=doc.get("firm", False), missed=doc.get("missed", {}), reminded=doc.get("reminded", False),
+                   lost=doc.get("lost", False))
 
 
 def save_fight(store, server: str, fight: Fight) -> None:
@@ -467,7 +470,11 @@ def board_image(fight: Fight, viewer: str | None = None, *, glow: bool = True, o
 
 def opening_text(fight: Fight) -> str:
     """The fight's first post: the board comes with the round's prompt."""
-    return f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}" + "".join(
+    boss = getattr(fight.enc, "boss", None)
+    rules = (f"\n👑 House rules for a raid's boss: {fight.enc.combatants[boss.id].name} also acts between your turns, "
+             "can turn two failed saves into successes (Resolve), and has Hit Points to match the raid's size."
+             if boss else "")
+    return f"⚔️ A fight! {fight.reason}\nInitiative:\n{explain_initiative(fight.enc, fight.names)}{rules}" + "".join(
         f"\n{n}" for n in fight.notes)
 
 
@@ -935,6 +942,12 @@ def away(fight: Fight, name: str) -> bool:
     return fight.firm and fight.missed.get(name, 0) >= AWAY_AFTER
 
 
+def abandoned(fight: Fight) -> bool:
+    """Everyone still up in a raid's fight has been away for rounds, and this one has run out as well."""
+    able = planners(fight)
+    return not fight.lost and bool(able) and all(away(fight, n) and n not in fight.plans for n in able)
+
+
 def to_remind(fight: Fight, now: float) -> list[str]:
     """The players to call before a raid's round ends without them: once a round, and only those who can still plan."""
     if not fight.firm or not fight.announced or fight.reminded or not 0 < fight.deadline - now <= REMIND_AT:
@@ -1309,6 +1322,9 @@ def _hound_turn(fight: Fight, srd: Srd) -> list[str]:
 def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     """Every turn of the round in initiative order: fighters' plans, then enemies by the engine's tactics."""
     enc = fight.enc
+    if fight.lost:                                       # the bot stopped after the death saves: nobody rolls twice
+        fallen = [f"✝ {n} has died." for n in fight.fighters.values() if enc.combatants[n].dead]
+        return RoundResult(["💀 The whole raid has fallen.", *fallen], {}, "enemy", [])
     lines = fill_timeouts(fight)
     hp = {n: enc.combatants[n].hp for n in fight.fighters.values()}
     dead = {n for n in fight.fighters.values() if enc.combatants[n].dead}
@@ -1358,6 +1374,7 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
     if fight.firm and over == "enemy":
         dying = [n for n in fight.fighters.values() if enc.combatants[n].hp == 0 and not enc.combatants[n].dead]
         lines += all_fall(fight)
+        fight.lost = True
     if over is not None and dying and not fight.duel:      # a duel's winner chooses first
         lines += settle_dying(fight)
     return RoundResult(lines, private, over, dying)

@@ -63,7 +63,7 @@ def headline(quest: dict) -> str:
 
 def danger(quest: dict) -> str:
     if quest["kind"] == RAID:
-        return "You can die here only if the whole raid falls."
+        return "You can die here only if the whole raid falls (a house rule)."
     return "You can die here." if can_die(quest) else "You can't die here."
 
 

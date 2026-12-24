@@ -1,4 +1,5 @@
 """Raids (Plan 18): the seat that waits, the call, the fights, and what a raid leaves behind."""
+import contextlib
 import random
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -436,7 +437,7 @@ def test_everyone_away(core, clock):
     pass_time(core, clock, 60)
     assert fight_of(core, n).round == 3                      # they still get the whole round
     pass_time(core, clock, 60)
-    assert fight_of(core, n).round == 4
+    assert fight_of(core, n) is None                         # then the raid breaks off
 
 
 def test_other_fights(core, clock):
@@ -752,6 +753,82 @@ def test_silence_kills_no_one(core, clock):
     out = pass_time(core, clock, core.settings.pause_minutes * 60 + 1)
     assert status(core, n) == ("ended", "unfinished") and "death saving" not in texts(out)
     assert core.store.character_of(G, P1).current_hp == 1 and not events(core)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_silent_raid_breaks_off(core, clock, seed):
+    """Everyone has wandered off: the boss mustn't kill them all for good while nobody is looking."""
+    core.rng = random.Random(seed)
+    n, _ = fighting(core, clock)
+    said = texts(pass_time(core, clock, 121)) + texts(pass_time(core, clock, 121))
+    assert "breaks off" not in said and fight_of(core, n) is not None
+    said = texts(pass_time(core, clock, 121)) + texts(core.tick([G]))
+    assert "breaks off" in said and "death saving" not in said and fight_of(core, n) is None
+    assert status(core, n) == ("ended", "unfinished") and not events(core)
+    assert all(core.store.character_of(G, p).current_hp >= 1 for p in RAIDERS[:5])
+
+
+def test_one_who_still_plays_keeps_it_going(core, clock):
+    n, _ = fighting(core, clock)
+    keep_up(core, n)
+    for _ in range(4):
+        dodge(core, P1)
+        pass_time(core, clock, 121)
+        assert status(core, n)[0] == "on" and fight_of(core, n) is not None
+
+
+def test_a_lost_raid_rolls_once(core, clock, srd):
+    """The bot stops after the death saves, before it could end the fight."""
+    n, _ = fighting(core, clock)
+    down(core, n)
+
+    def stop(*_a, **_kw):
+        raise RuntimeError("the bot stops")
+    core.dm.narrate_round = stop
+    with contextlib.suppress(RuntimeError):
+        pass_time(core, clock, 1)
+    before = {c.name: (c.hp, c.dead) for c in fight_of(core, n).enc.combatants.values() if c.character}
+    assert any(dead for _, dead in before.values()) and not all(dead for _, dead in before.values())
+    again = BotCore(core.store, srd, Settings(), clock=clock, rng=random.Random(9), primer="x", client=play.Talker([]))
+    clock.t += 200
+    out = texts(again.tick([G]))
+    assert "whole raid has fallen" in out and "death saving throw" not in out and " attacks " not in out
+    for p, who in zip(RAIDERS[:5], raidkit.WHO, strict=False):
+        assert (core.store.character_of(G, p) is None) == before[who][1]
+    assert core.store.load_quest(G, n)["outcome"] == "failure" and fight_of(core, n) is None
+
+
+def test_the_call_says_it_did_not_start(core, clock):
+    n, _ = called(core, 6)
+    core.call_posted(G, n, "555")
+    here(core, n, *RAIDERS[1:6])
+    clock.t += qs.THREAD_WAIT + 1                                  # the thread never came
+    [post_] = [r for r in core.tick([G]) if r.call]
+    assert "couldn't start" in post_.text and post_.message_id == "555"
+
+
+def test_the_call_when_someone_is_no_longer_free(core, clock, monkeypatch):
+    n, _ = called(core, 5)
+    core.call_posted(G, n, "555")
+    here(core, n, *RAIDERS[1:5])
+    monkeypatch.setattr(qs, "why_not_free", lambda *_a: "busy")
+    [post_] = [r for r in core.quest_thread_created(G, n, "t1") if r.call]
+    assert "couldn't start" in post_.text
+
+
+def test_house_rules_are_labelled(core):
+    n = raid(core)
+    assert "house rule" in core.quest_post(G, n).text
+    [ask] = core.button(G, P1, f"isekai:quest:{G}:{n}:join")
+    assert "house rule" in ask.text
+
+
+def test_a_boss_is_introduced(core):
+    n = raidkit.under_way(core, 5)
+    core.dm.client = play.Talker([play.tool_result("", ("a", BOSS_CALL, "start_boss_fight"), usage=play.SMALL)])
+    out = texts(play.say(core, P1, "We go in."))
+    assert "House rules" in out and "between your turns" in out and "Resolve" in out and "Hit Points" in out
+    assert fight_of(core, n).enc.boss
 
 
 def test_silence_after_the_boss(core, clock):

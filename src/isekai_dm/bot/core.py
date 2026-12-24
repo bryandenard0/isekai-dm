@@ -56,6 +56,7 @@ from isekai_dm.bot.fights import (
     TABLE_TALK,
     UNREADABLE,
     FightError,
+    abandoned,
     add_step,
     attack_names,
     board_image,
@@ -1423,6 +1424,8 @@ class BotCore:
         if fight is None:
             return []
         drop_leavers(self.store, server, fight)
+        if abandoned(fight):
+            return self._break_off(server, fight)
         fight.enc.auto_reactions = {n: list(load_profile(self.store, server, n)["reactions_off"])
                                     for n in fight.fighters.values()}        # switches flipped since last round
         idle = [p for p, n in fight.fighters.items() if can_plan(fight, n) and n not in fight.plans]
@@ -1473,6 +1476,15 @@ class BotCore:
             if tips_on(profile):
                 out.append(Reply(DEATH_SAVE_TIP.format(name=name), dm=fight.player_of(name)))
         return out
+
+    def _break_off(self, server: str, fight) -> list[Reply]:
+        """Nobody is playing a raid's fight any more. It ends here, with no reward and no deaths, before the monsters
+        can kill people who aren't looking."""
+        quest = quests.quest_on(self.store, server, fight.party)
+        if quest is not None:
+            quests.end_quest(self.srd, self.store, server, quest["id"], "unfinished", self.clock(), self.rng)
+        return [Reply("🌙 Nobody has acted for three rounds, so the raid breaks off. Everyone gets away.",
+                      channel=fight.thread), *self._fight_over(server, fight, "enemy")]
 
     def _fight_over(self, server: str, fight, winner: str) -> list[Reply]:
         """The result, HP back on the characters, the lessons, and a DM turn for the aftermath."""
@@ -2218,7 +2230,8 @@ class BotCore:
     def _tend_quests(self, server: str, now: float) -> list[Reply]:
         """Quests that end by themselves: decided before a restart, everyone gone, or 30 minutes of silence. Threads that
         never came are given up on, and ended groups forgotten."""
-        out = [self._quest_post(server, q) for q in quests.lapse_starting(self.store, server, now)]
+        out = [r for q in quests.lapse_starting(self.store, server, now)
+               for r in (*self._call_post(server, q), self._quest_post(server, q))]
         waiting = {t.party for t in (*self._plans, *self._openings) if t.server == server}
         for quest in self.store.quests(server):
             name = quests.quest_name(quest["id"])
@@ -2259,7 +2272,8 @@ class BotCore:
         if lines is None:
             quest = self.store.load_quest(server, quest_id)
             return [Reply("This quest can't start now: it was given up, or someone has begun something else. See /quest "
-                          "board.", channel=thread_id, archive=True), *([self._quest_post(server, quest)] if quest else [])]
+                          "board.", channel=thread_id, archive=True),
+                    *([*self._call_post(server, quest), self._quest_post(server, quest)] if quest else [])]
         group = quests.group_of(self.store, server, quest_id)
         for name in member_names(self.store, server, group):
             portraits.touch(self.store, server, name, now)
@@ -2361,7 +2375,8 @@ class BotCore:
         if (quest["difficulty"] == "deadly" or quest["kind"] == quests.RAID) and not sure:
             key = f"isekai:quest:{server}:{quest_id}"
             warning = (f"⚔️ **{quest['title']}** is a raid. Whoever falls is out cold until someone heals them or the "
-                       f"fight is won. If the whole raid falls, {who} can die for good, items and all."
+                       f"fight is won. If the whole raid falls, {who} can die for good, items and all. (That's a "
+                       "house rule.)"
                        if quest["kind"] == quests.RAID else
                        f"☠ **{quest['title']}** is Deadly. If {who} falls and doesn't get up, {who} dies for good, items "
                        "and all. Leaving a fight while still standing saves them, but gives up the quest and its reward.")
