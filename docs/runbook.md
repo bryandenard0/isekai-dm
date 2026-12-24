@@ -230,6 +230,8 @@ Do these in order. **The Terraform comes first:** before it, the backup bucket d
 
 4. Restart the bot. `/portrait` now offers a painting, about 2 cents each. `/admin spend` shows the month so far.
 
+If the OpenAI account runs out of credit, `#isekai-admin` hears of it, at most once a day. Add credit under **Billing** on platform.openai.com (a ChatGPT plan doesn't count); no restart is needed.
+
 A portrait nobody has used for 90 days is deleted, after a note in the admin channel a week before. For 30 days after that, its old version is still in the bucket under `portraits/`.
 
 ## Turning on the AI DM
