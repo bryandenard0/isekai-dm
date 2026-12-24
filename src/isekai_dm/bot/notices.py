@@ -13,7 +13,7 @@ HEADING = re.compile(r"#{1,3} ")
 # Every command a player has, by the first word. Admin commands aren't listed.
 GROUPS = {
     "Your character": ("reincarnate", "character", "status", "portrait", "journal", "lessons", "tips"),
-    "Your party": ("party", "here", "session", "senpai", "bracket"),
+    "Your party": ("tutorial", "party", "here", "session", "senpai", "bracket"),
     "The world": ("look", "map", "quest"),
     "Things and gold": ("inventory", "item", "shop", "buy", "sell"),
     "In a fight": ("move", "attack", "cast", "ability", "do", "plan", "board", "hound"),

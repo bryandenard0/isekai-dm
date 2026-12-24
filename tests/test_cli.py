@@ -612,3 +612,18 @@ def test_welcome_dry_run(capsys):
         assert found >= 0, step
         at = found + 1
     assert out.count("My sword vanished") == 1                    # in the thread, and nowhere else
+
+
+def test_solo_dry_run(capsys):
+    assert main(["bot", "--dry-run", "solo"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "solo"])
+    assert capsys.readouterr().out == out
+    steps = ["Kaito: /tutorial", "(only the player sees this)", "A thread named Kaito's Tale opens", "@Kaito This is your story.",
+             "Session started for Kaito's Tale", "🌸", "Rain drums", "one enemy, not 2", "A fight", "/session end",
+             "Another day", "Session started", "➡️ #Kaito's Tale", "Mira joins Kaito's Tale", "1 of 2 here"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + 1

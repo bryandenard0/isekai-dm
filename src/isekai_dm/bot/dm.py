@@ -62,6 +62,7 @@ from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.shops import open_shop
 from isekai_dm.bot.store import DUEL_MARK, QUEST_MARK
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
+from isekai_dm.bot.tutorial import alone, note
 from isekai_dm.gifts.use import NEXT_CHECK
 from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
@@ -181,7 +182,8 @@ class DM:
                                 senpai=prompt_text(senpai) if senpai else None,
                                 where=self._where(server, party_name, fighting),
                                 quest=self._quest(quest, chars, session, used) if quest else None,
-                                fight=fight_note(fight) if fighting else None)
+                                fight=fight_note(fight) if fighting else None,
+                                alone=self._alone(server, party, chars))
 
         posts: list[str] = []
         if opening and summaries:
@@ -319,6 +321,11 @@ class DM:
         """The things quests have just handed over, once, for their pictures."""
         out, self.given = self.given, []
         return out
+
+    def _alone(self, server: str, party: dict, chars: dict) -> str | None:
+        if not alone(self.store, server, party):
+            return None
+        return note(chars[party["members"][0]].level)
 
     def _where(self, server: str, party_name: str, fighting: bool) -> str:
         where = around(self.store, server, party_name)

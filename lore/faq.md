@@ -8,7 +8,7 @@ No. Write what your character does in your own words, and the game explains each
 Type `/reincarnate`, or press the button in #welcome-to-aetheris. You're guided through it in a private thread. `/character pregen` gives you a ready-made one instead.
 
 **Can I play alone?**
-The campaign needs at least 2 players. Once you've graduated from the tutorial, solo quests in #adventurers-guild are made for one.
+Yes. `/tutorial` starts your own story, with a Senpai beside you, and picks it up again another day. Friends can join at any time with `/party invite`. Once you've graduated, solo quests in #adventurers-guild are made for one; a campaign then needs at least 2 players.
 
 **Can I have more than one character?**
 One living character at a time. `/character retire` ends one's story for good, so you can begin another.

@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from isekai_dm.bot import BotError
+from isekai_dm.bot import BotError, sessions
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import (
     NEXT_ATTACK,
@@ -53,7 +53,7 @@ from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gear import weapon_in_hand
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.items import item_name
-from isekai_dm.rules.quests import limits, protects
+from isekai_dm.rules.quests import PAIR_XP, limits, protects
 from isekai_dm.rules.raids import FOLLOWERS, boss_for, boss_numbers, boss_speed, followers
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, expend_slot, slots_left
 from isekai_dm.rules.words import a_or_an
@@ -274,6 +274,15 @@ def _check_casters(enemies: list[Combatant]) -> None:
                          "Quasits may come in groups.")
 
 
+def _check_alone(level: int, enemies: int, xp: int) -> None:
+    """One newcomer and their Senpai: two enemies at the full budget beat most classes (tests/test_solo_balance.py)."""
+    if level < 2 and enemies > 1:
+        raise FightError(f"One player alone at level 1 can face only one enemy, not {enemies}.")
+    if enemies > 2 or (enemies == 2 and xp > PAIR_XP):
+        raise FightError(f"One player alone can face one enemy, or two worth {PAIR_XP} XP or less together; these "
+                         f"{enemies} are worth {xp}.")
+
+
 def start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: random.Random,
                 now: float, players=None, kind: str = "tutorial") -> Fight:
     """Check the DM's layout against the rules and the budget, then roll initiative. Fighters are `players` (the
@@ -333,6 +342,8 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     if allowed and allowed.enemies and len(enemies) > allowed.enemies:
         raise FightError("Someone alone can only face one enemy at a time." if allowed.enemies == 1 else
                          f"At most {allowed.enemies} enemies here, one for each raider, not {len(enemies)}.")
+    if kind == "tutorial" and not quest and len(fighters) < sessions.FEWEST:
+        _check_alone(level, len(enemies), xp)
     if kind in ("tutorial", "adventure") and xp > budget:
         raise FightError(f"Those enemies are worth {xp} XP; this party can face {budget} at most.")
     if kind in ("tutorial", "adventure"):

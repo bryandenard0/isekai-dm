@@ -1,6 +1,14 @@
 # Patch notes
 The bot posts these in #patch-notes, one message for each heading below. Newest first. Add a new one at the top; the bot posts it when it next starts. Each heading must be different, and a note can be up to 1,900 letters.
 
+## 24 December 2026: Play the tutorial alone
+**New**
+- **No party? No problem:** `/tutorial` starts your own story, with a Senpai at your side. Use it again to play on another day.
+- **New characters are asked** how they want to begin: alone, or with a party.
+- **Fair fights for one:** a single enemy at a time at first, and never more than two weak ones.
+- **Friends can join later:** `/party invite` brings them into the story you've started.
+- After you graduate, solo quests are open to you, and a campaign needs 2 or more players.
+
 ## 24 December 2026: A new status screen
 **New**
 - **A status card:** `/status` is now a picture, with your portrait, a health bar and your uses left. What your Gift does is written below it.

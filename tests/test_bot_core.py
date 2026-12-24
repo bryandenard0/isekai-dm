@@ -584,8 +584,9 @@ def test_keep_arrives_in_aetheris(core):
                  "🟡 **Saves**", "**Dexterity** and **Intelligence**", "🌀 **Gift**"):
         assert sum(part in line for line in guide.splitlines()) == 1, part        # one idea to a line
     assert [r.nick for r in out if r.nick] == ["Haru"]                       # their name on the server
-    assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
-                         "an invite.") and out[-1].archive
+    assert texts[-2] == "Haru opens their eyes in Aetheris." and not any(r.archive for r in out)
+    assert out[-1].channel == "v1" and [b.label for b in out[-1].buttons] == ["Start on my own", "Find a party"]
+    assert all(len(b.custom_id) <= 100 for b in out[-1].buttons)
     p = core.store.load_profile("g", "Haru")
     assert p["appearance"] == "Tall, with a scar." and p["backstory"] == "A clerk. Death: A truck."
     assert p["goal"] == "My brother."     # the longing answer is the goal, not lost

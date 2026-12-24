@@ -6,7 +6,7 @@ from isekai_dm.bot import BotError
 from isekai_dm.bot.parties import bound_to_quest, member_names, party_of
 
 HERE_WINDOW = 10 * 60.0     # a /here (or /session start) counts for 10 minutes
-FEWEST = 2                           # a campaign is for 2 or more players
+FEWEST = 2                  # a campaign is for 2 or more players, once they've graduated
 
 
 def quorum_needed(members: int) -> int:
@@ -21,7 +21,8 @@ def active_session(store, server: str, party_name: str) -> dict | None:
 def _member_party(store, server: str, player: str) -> dict:
     party = party_of(store, server, player)
     if party is None:
-        raise BotError("You're not in a party. Make one with /party create, or ask a leader for an invite.")
+        raise BotError("You're not in a party. Make one with /party create, or ask a leader for an invite. To "
+                       "learn the game on your own: /tutorial.")
     return party
 
 
@@ -52,9 +53,11 @@ def start_session(store, server: str, player: str, now: float) -> dict:
         raise BotError("Only the leader can start a session.")
     if active_session(store, server, party["name"]) is not None:
         raise BotError(f"A session is already running for {party['name']}.")
-    if len(party["members"]) < FEWEST and store.load_fight(server, party["name"]) is None:   # a fight is played out
+    from isekai_dm.bot.tutorial import alone
+    if (len(party["members"]) < FEWEST and not alone(store, server, party)
+            and store.load_fight(server, party["name"]) is None):                              # a fight is played out
         raise BotError("A campaign is for 2 or more players. Invite a friend with /party invite, or look in the party "
-                       "finder. Once you've graduated you can also play quests alone: /quest board.")
+                       "finder. On your own you can play quests: /quest board.")
     from isekai_dm.bot.fights import to_the_death
     away = [p for p in party["members"] if bound_to_quest(store, server, p)]
     if away:

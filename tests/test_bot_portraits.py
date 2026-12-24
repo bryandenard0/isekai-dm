@@ -459,11 +459,12 @@ def _arrival(core):
 
 def test_the_offer(t):
     out = _arrival(t.core)
-    *before, offer = out
+    *before, offer, begin = out
     assert before[-1].text.startswith("Haru opens their eyes") and not any(r.archive for r in out)
-    assert offer.channel == "v1" and labels(offer) == ["Paint me", "Not now"] and "OpenAI" in offer.text
+    assert offer.channel == "v1" and labels(offer) == ["Paint me", "Not now"] and "OpenAI" in offer.text and "begin?" in begin.text
     edit, bye = t.press(offer, "Not now", player="u5")
-    assert edit.edit and bye.channel == "v1" and bye.archive and "/portrait" in bye.text
+    assert edit.edit and bye.channel == "v1" and not bye.archive and "/portrait" in bye.text   # it still asks how to begin
+    t.core.store.save_party("g", {"name": "Lanterns", "leader": "u1", "members": ["u1", "u5"], "invites": [], "thread": None})
     shown = t.press(offer, "Paint me", player="u5")[-1]
     assert shown.channel == "v1" and shown.archive and shown.image and not shown.buttons and "/portrait" in shown.text
     assert t.of("Haru") and not shown.ephemeral
@@ -471,7 +472,14 @@ def test_the_offer(t):
 
 def test_no_offer_without_a_key(srd, tmp_path):
     out = _arrival(Table(srd, tmp_path, painter=False).core)
-    assert out[-1].archive and out[-1].text.startswith("Haru opens their eyes")
+    assert "OpenAI" not in out[-1].text and out[-2].text.startswith("Haru opens their eyes")
+
+
+def test_the_void_closes_for_someone_with_a_party(srd, tmp_path):
+    core = Table(srd, tmp_path, painter=False).core
+    core.store.save_party("g", {"name": "Lanterns", "leader": "u1", "members": ["u1", "u5"], "invites": [], "thread": None})
+    out = _arrival(core)
+    assert out[-1].archive and out[-1].text.startswith("Haru opens their eyes") and not out[-1].buttons
 
 
 def test_what_the_void_says_about_the_look(srd, tmp_path):
