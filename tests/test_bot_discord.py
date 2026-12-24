@@ -123,7 +123,8 @@ class FakeMember(SimpleNamespace):
 
 def interaction(user=1, guild=7, channels=(), roles=(), client=None, message=None):
     sent = []
-    guild_obj = SimpleNamespace(id=guild, text_channels=list(channels))
+    guild_obj = SimpleNamespace(id=guild, text_channels=list(channels), roles=[],
+                                default_role=SimpleNamespace(permissions=discord.Permissions(view_channel=True)))
     member = FakeMember(id=user, roles=[SimpleNamespace(name=r) for r in roles], nick=None, refuses=None)
     return SimpleNamespace(guild_id=guild, guild=guild_obj, user=member, client=client or FakeClient(),
                            message=message, response=FakeResponse(sent), followup=FakeFollowup(sent), sent=sent)
@@ -154,7 +155,7 @@ def test_the_command_tree(core):
     assert _names(bot.tree.get_commands()) == {
         "character pregen", "character sibling", "character withdraw", "status", "party create", "party invite",
         "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
-        "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin spend", "admin tickets", "ticket open", "ticket close", "journal",
+        "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin door", "admin spend", "admin tickets", "ticket open", "ticket close", "journal",
         "admin place edit", "admin place repaint", "admin place undo", "admin place remove", "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
         "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
         "board", "map", "look", "bracket", "senpai", "portrait", "admin setup", "ability", "quest board", "quest take", "quest start", "quest leave", "admin quest add", "admin quest remove", "hound", "inventory", "item wear", "item remove",

@@ -15,7 +15,7 @@ from isekai_dm.bot.notices import GROUPS, command_posts, notice_posts, read_noti
 from isekai_dm.bot.store import TABLES, SqliteStore
 
 FILES = ("lore/welcome.md", "lore/faq.md")
-QUESTIONS = """Do I need to know D&D? · How do I make a character? · Can I play alone? · Can I have more than one character?
+QUESTIONS = """Do I need to know D&D? · How do I make a character? · Can I play alone? · Can I have more than one character? · Where can we just talk?
 How do I say what I do? · Who rolls the dice? · How long is a session? · What if I miss one? · What's the difference between a quest and a campaign?
 Can my character die? · What happens then? · Can players fight each other?
 How do I level up? · What is a Gift, and can I change it? · How do I get gold and items? · How do portraits work?
@@ -90,8 +90,8 @@ def test_the_texts_are_true(tree):
     real = {name for name, _ in commands(tree.get_commands())}
     s = Settings()
     channels = {s.welcome_channel, s.faq_channel, s.commands_channel, s.tickets_channel, s.quest_channel,
-                s.party_finder_channel, s.adventures_channel}
-    for f in FILES:
+                s.party_finder_channel, s.adventures_channel, s.tavern_channel, s.patch_notes_channel}
+    for f in (*FILES, s.patch_notes_file):
         text = Path(f).read_text(encoding="utf-8")
         assert set(re.findall(r"`/([a-z ]+)`", text)) <= real
         assert set(re.findall(r"#([a-z][a-z-]+)", text)) <= channels

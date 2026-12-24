@@ -6,7 +6,7 @@ import random
 
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
-from isekai_dm.bot.notices import TICKET_DESK, command_posts, notice_posts, read_notice
+from isekai_dm.bot.notices import TICKET_DESK, command_posts, notice_posts, patch_notes, read_notice
 from isekai_dm.bot.store import SqliteStore
 from isekai_dm.bot.tickets import KINDS
 from isekai_dm.cli_bot import SERVER, DemoClock
@@ -37,6 +37,7 @@ def welcome_dry_run() -> None:
     _posts(s.faq_channel, notice_posts(read_notice(s.faq_file)[0]))
     _posts(s.commands_channel, command_posts(IsekaiBot(core, s).tree))
     _posts(s.tickets_channel, [TICKET_DESK], "  ".join(f"[{label}]" for label in KINDS.values()))
+    _posts(s.patch_notes_channel, [body for _title, body in patch_notes(read_notice(s.patch_notes_file)[0])[:1]])
 
     def send(kind: str, thread: str, words: str) -> None:
         [r] = core.ticket_sent(SERVER, "u1", kind)
