@@ -1,17 +1,51 @@
 """Parties of 1 to 8 players. The creator leads and invites; a leaver leaves the roster and the quorum.
 
-A party is a JSON record: name, leader, members (player ids in join order), invites, and its thread id."""
+A party is a JSON record: name, leader, members (player ids in join order), invites, and its thread id. A quest's
+group (Plan 17) is stored the same way, under a name no party can have, with the quest's id and title."""
 from __future__ import annotations
 
 from isekai_dm.bot import BotError
-from isekai_dm.bot.store import DUEL_MARK
+from isekai_dm.bot.store import DUEL_MARK, QUEST_MARK
 
 PARTY_CAP = 8
 NAME_MAX = 40
 
 
 def party_of(store, server: str, player: str) -> dict | None:
-    return next((p for p in store.parties(server) if player in p["members"]), None)
+    """The player's campaign party."""
+    return next((p for p in store.parties(server) if player in p["members"] and "quest" not in p), None)
+
+
+def quest_group(store, server: str, player: str) -> dict | None:
+    """The group of the quest they wait for or are on, until the quest has ended."""
+    for p in store.parties(server):
+        if "quest" in p and player in p["members"]:
+            quest = store.load_quest(server, p["quest"])
+            if quest is not None and quest["status"] != "ended":
+                return p
+    return None
+
+
+def on_quest(store, server: str, player: str) -> dict | None:
+    """The group of the quest they are on: it has started."""
+    group = quest_group(store, server, player)
+    return group if group and store.load_quest(server, group["quest"])["status"] == "on" else None
+
+
+def bound_to_quest(store, server: str, player: str) -> bool:
+    """On a quest, or its thread is being made: nothing else may start for them."""
+    group = quest_group(store, server, player)
+    return group is not None and store.load_quest(server, group["quest"])["status"] != "open"
+
+
+def playing_with(store, server: str, player: str) -> dict | None:
+    """Whom they adventure with now: the group of a quest that is on, else their campaign party."""
+    return on_quest(store, server, player) or party_of(store, server, player)
+
+
+def title_of(party: dict) -> str:
+    """What players are shown: a quest's title, a party's name."""
+    return party.get("title") or party["name"]
 
 
 def party_by_thread(store, server: str, thread_id: str) -> dict | None:
@@ -38,6 +72,8 @@ def create_party(store, server: str, player: str, name: str) -> dict:
         raise BotError(f"A party name needs 1 to {NAME_MAX} characters.")
     if name.startswith(DUEL_MARK):
         raise BotError(f"A party name can't start with {DUEL_MARK}: that marks a duel.")
+    if QUEST_MARK in name:
+        raise BotError(f"A party name can't have {QUEST_MARK} in it: that marks a quest.")
     _character(store, server, player)
     current = party_of(store, server, player)
     if current is not None:
@@ -79,6 +115,8 @@ def join(store, server: str, player: str, name: str) -> dict:
     from isekai_dm.bot.fights import to_the_death
     if to_the_death(store, server, player):
         raise BotError("You're in a fight to the death. Join once it's over.")
+    if bound_to_quest(store, server, player) and store.load_session(server, party["name"]) is not None:
+        raise BotError(f"You're on a quest, and {party['name']} has a session running. Join once one of them is over.")
     party["invites"].remove(player)
     party["members"].append(player)
     store.save_party(server, party)
@@ -103,6 +141,16 @@ def leave(store, server: str, player: str) -> tuple[dict | None, str]:
         note += f" {ch.name if ch else 'The longest-standing member'} now leads {party['name']}."
     store.save_party(server, party)
     return party, note
+
+
+def leave_group(store, server: str, group: dict, player: str) -> dict:
+    """Out of a quest's group. The record stays, even empty: the quest's ending needs it."""
+    group = store.load_party(server, group["name"]) or group
+    group["members"] = [p for p in group["members"] if p != player]
+    if group["leader"] == player and group["members"]:
+        group["leader"] = group["members"][0]
+    store.save_party(server, group)
+    return group
 
 
 def set_thread(store, server: str, name: str, thread_id: str) -> dict:

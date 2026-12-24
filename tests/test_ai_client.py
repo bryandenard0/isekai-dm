@@ -30,7 +30,7 @@ def _request(**kw):
 def test_ai_settings_and_defaults():
     s = Settings.from_env({})
     assert (s.dm_model, s.helper_model, s.dm_effort) == ("claude-sonnet-5-5", "claude-haiku-5-5", "low")
-    assert (s.dm_max_tokens, s.session_token_budget, s.dm_log_lines) == (1500, 400_000, 40)
+    assert (s.dm_max_tokens, s.session_token_budget, s.dm_log_lines) == (1500, 1_000_000, 40)
     assert s.world_primer == "lore/aetheris.md" and s.anthropic_api_key == ""
     s = Settings.from_env({"ANTHROPIC_API_KEY": "sk-secret", "DM_MODEL": "claude-opus-5-5", "DM_EFFORT": "medium",
                            "SESSION_TOKEN_BUDGET": "1000", "WORLD_PRIMER": "lore/x.md"})

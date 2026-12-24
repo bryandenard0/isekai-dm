@@ -34,6 +34,14 @@ WRAPUP_SCHEMA = {
 }
 
 
+LEAD_KINDS = ("lead", "contact", "rumour", "rival")
+LEAD_WORDS = 25
+QUEST_SCHEMA = {**WRAPUP_SCHEMA, "properties": {**WRAPUP_SCHEMA["properties"], "leads": {"type": "array", "items": {
+    "type": "object", "properties": {"character": _STR, "kind": {"type": "string", "enum": list(LEAD_KINDS)}, "text": _STR},
+    "required": ["character", "kind", "text"], "additionalProperties": False}}},
+    "required": [*WRAPUP_SCHEMA["required"], "leads"]}
+
+
 class WrapupError(ValueError):
     pass
 
@@ -44,6 +52,7 @@ class Wrapup:
     journals: dict[str, str] = field(default_factory=dict)        # character name -> journal
     facts: list[tuple[str, str, str]] = field(default_factory=list)   # (kind, name, text)
     spotlight: list[str] = field(default_factory=list)       # characters who had a story moment of their own
+    leads: dict[str, tuple[str, str]] = field(default_factory=dict)   # a quest's: character name -> (kind, text)
 
 
 def wrapup_rules() -> str:
@@ -51,13 +60,15 @@ def wrapup_rules() -> str:
 
 
 def wrapup_request(*, model: str, log: list[str], players: list[str], journals: dict[str, str],
-                   existing: list[str]) -> DMRequest:
-    parts = ["## Players", *players, "", "## Their journals so far"]
+                   existing: list[str], quest: str | None = None) -> DMRequest:
+    """`quest`: the title of the quest this session was, which also asks for its leads."""
+    parts = [f"## This session was a quest: {quest}", "Write `leads` too.", ""] if quest else []
+    parts += ["## Players", *players, "", "## Their journals so far"]
     parts += [f"{p}: {journals.get(p) or '(no journal yet)'}" for p in players]
     parts += ["", "## Already in the world bible", *(existing or ["(nothing yet)"]), "", "## The session's log", *log]
     return DMRequest(model=model, max_tokens=WRAPUP_MAX_TOKENS, effort="low", tools=[],
                      system=[{"type": "text", "text": wrapup_rules()}],
-                     messages=[{"role": "user", "content": "\n".join(parts)}], output_schema=WRAPUP_SCHEMA)
+                     messages=[{"role": "user", "content": "\n".join(parts)}], output_schema=QUEST_SCHEMA if quest else WRAPUP_SCHEMA)
 
 
 _SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]*_]*(?=\s|$)")
@@ -100,4 +111,17 @@ def validate(raw, players: list[str]) -> Wrapup:
         name = by_key.get(n.strip().casefold()) if isinstance(n, str) else None
         if name and name not in spotlight:
             spotlight.append(name)
-    return Wrapup(summary, journals, facts, spotlight)
+    return Wrapup(summary, journals, facts, spotlight, _leads(raw.get("leads"), by_key))
+
+
+def _leads(raw, by_key: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """One lead for each character, the first good one. A bad one is left out."""
+    out: dict[str, tuple[str, str]] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in ("character", "kind", "text")):
+            continue
+        name, kind = by_key.get(item["character"].strip().casefold()), item["kind"].strip().lower()
+        text = trim_words(item["text"], LEAD_WORDS)
+        if name and name not in out and kind in LEAD_KINDS and text:
+            out[name] = (kind, text)
+    return out

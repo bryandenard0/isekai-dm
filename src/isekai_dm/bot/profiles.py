@@ -64,7 +64,7 @@ def default_profile(name: str) -> dict:
     return {**threads, "appearance": PREGEN_LOOKS.get(_fold(name), ""), "tips": None, "reactions_off": [],
             "learned": [], "tipped": {}, "spotlight_sessions": 0, "spotlights": 0,
             "awakened": [], "picks": None, "prizes": [], "duels": {"won": 0, "lost": 0},
-            "portrait": None, "painting": None}
+            "portrait": None, "painting": None, "leads": []}
 
 
 def load_profile(store, server: str, name: str) -> dict:
@@ -114,3 +114,16 @@ def spotlight_nudge(present: list[tuple[str, dict]]) -> str | None:
     else:
         head = f"{name} has gone {n} session{'s' if n != 1 else ''} without a story moment of their own."
     return f"{head} {_MOMENT.format(name=name)}"
+
+
+LEADS_KEPT, LEADS_READ = 5, 3                      # on the profile; by the campaign's DM
+
+
+def add_lead(store, server: str, name: str, kind: str, text: str, quest: str, at: float) -> None:
+    """What a quest left open for this character. Newest first; the oldest make way."""
+    lead = {"kind": kind, "text": text, "quest": quest, "at": at}
+    change_profile(store, server, name, lambda p: p.update(leads=[lead, *p["leads"]][:LEADS_KEPT]))
+
+
+def lead_lines(profile: dict, limit: int = LEADS_KEPT) -> list[str]:
+    return [f"{x['kind'].title()}, from {x['quest']}: {x['text']}" for x in profile["leads"][:limit]]

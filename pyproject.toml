@@ -28,6 +28,7 @@ packages = ["src/isekai_dm"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+markers = ["real_party: keep the rule that a campaign session needs two members"]
 
 [tool.ruff]
 line-length = 120

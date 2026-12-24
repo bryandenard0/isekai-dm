@@ -3,6 +3,7 @@
 Admin rights belong to a Discord role; the adapter reads it and passes is_admin, and every admin action checks it."""
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -10,6 +11,7 @@ from isekai_dm.ai.pricing import most_cents
 from isekai_dm.bot import BotError
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.pregens import build_pregen
+from isekai_dm.bot.store import QUEST_MARK
 from isekai_dm.gifts.library import find, gift
 from isekai_dm.gifts.pool import BLOODLINE_CAP, CONSIDERING
 
@@ -66,14 +68,23 @@ def _usd(cents: int) -> str:
     return f"${cents // 100}.{cents % 100:02d}"
 
 
+_QUEST_NOTE = re.compile(rf"{QUEST_MARK}\d+$")       # "dm turn ❖12"; the board's writer is ❖0
+
+
+def counted_calls(n: int) -> str:
+    return f"{n} call{'s' if n != 1 else ''}"
+
+
 def spend_text(store, server: str, settings: Settings, now: float) -> str:
     totals = month_totals(store, server, now)
     parts = []
     for kind, label in (("ai", "🤖 AI"), ("image", "🎨 Images")):
         cents, calls = totals[kind]
         parts.append(f"{label}: {_usd(cents)} of {_usd(_cap_cents(kind, settings))} "
-                     f"({calls} call{'s' if calls != 1 else ''})")
-    return " · ".join(parts)
+                     f"({counted_calls(calls)})")
+    quests = [e.cents for e in store.spend_since(server, month_start(now)) if e.kind == "ai" and _QUEST_NOTE.search(e.note)]
+    of = f"\nof which quests: {_usd(sum(quests))} ({counted_calls(len(quests))})" if quests else ""
+    return " · ".join(parts) + of
 
 
 # --- the Gift switch -----------------------------------------------------------------------------
