@@ -284,7 +284,7 @@ def test_status_after_death(core):
     out = core.command("g", "u1", "status")
     assert out[0].text == ("✝ Kaito has fallen. Read their story with /journal Kaito (fallen), or begin again "
                            "with /reincarnate.")
-    card = out[1].text
+    card = out[1].alt
     assert "STATUS · Kaito (fallen) ✝" in card
     from isekai_dm.present.status import WIDTH
     assert all(len(line) <= WIDTH + 1 for line in card.strip("`\n").splitlines())

@@ -8,7 +8,7 @@ from isekai_dm.ai.client import DMRequest, DMResult, text_result, tool_result
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.store import SqliteStore
-from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to, pictured
+from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to, pictured, worded
 from isekai_dm.srd import load_srd
 
 LEVELS_SEED = 39
@@ -80,7 +80,7 @@ def levels_dry_run(seed: int = LEVELS_SEED) -> None:
         for r in replies:
             head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
                     else "   [#Lanterns thread] " if r.channel else "   ")
-            lines = r.text.split("\n") if r.text else []
+            lines = worded(r).split("\n") if worded(r) else []
             if r.image:
                 lines.append(pictured(r))
             for i, line in enumerate(lines):

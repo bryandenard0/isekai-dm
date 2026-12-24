@@ -50,7 +50,7 @@ def dry_run(seed: int = BOT_SEED) -> None:
         for r in replies:
             where = f"   [#{'Lanterns'} thread] " if r.channel else "   "
             private = f"   (only {who} sees this)" if r.ephemeral and who else ""
-            text = r.text
+            text = worded(r)
             for player, name in PLAYERS.items():           # Discord draws <@id> as a mention
                 text = text.replace(f"<@{player}>", f"@{name}")
             for i, line in enumerate(text.split("\n")):
@@ -237,7 +237,7 @@ def admin_dry_run(seed: int = ADMIN_SEED) -> None:
 
     def show(replies: list[Reply], who: str) -> None:
         for r in replies:
-            text = name(r.text)
+            text = name(worded(r))
             if r.dm:
                 head = f"   📨 DM to {ADMIN_PEOPLE[r.dm]}: "
             elif r.admin:
@@ -327,7 +327,7 @@ def dm_dry_run(seed: int = DM_SEED) -> None:
     def show(replies: list[Reply], who: str | None = None) -> None:
         for r in replies:
             head = "   [#Lanterns thread] " if r.channel else "   "
-            text = r.text
+            text = worded(r)
             for pid, name in DM_PEOPLE.items():
                 text = text.replace(f"<@{pid}>", f"@{name}")
             for i, line in enumerate(text.split("\n")):
@@ -429,7 +429,7 @@ def story_dry_run(seed: int = DM_SEED) -> None:
     def show(replies: list[Reply], who: str | None = None) -> None:
         for r in replies:
             head = f"   [{where[r.channel]}] " if r.channel else "   "
-            text = r.text
+            text = worded(r)
             for pid, name in STORY_PEOPLE.items():
                 text = text.replace(f"<@{pid}>", f"@{name}")
             for i, line in enumerate(text.split("\n")):
@@ -554,7 +554,7 @@ def teach_dry_run(seed: int = DM_SEED) -> None:
     def show(replies: list[Reply], who: str | None = None) -> None:
         for r in replies:
             head = "   [#Lanterns thread] " if r.channel else "   "
-            for i, line in enumerate(r.text.split("\n")):
+            for i, line in enumerate(worded(r).split("\n")):
                 print(f"{head if i == 0 else '   '}{line}")
             if r.thread:
                 core.thread_created(SERVER, r.thread, THREAD)
@@ -652,7 +652,7 @@ def void_dry_run(seed: int = DM_SEED) -> None:
         nonlocal last
         for r in replies:
             head = "   [✨ The White Void · Haru] " if r.channel else ("   [edited] " if r.edit else "   ")
-            lines = r.text.split("\n")
+            lines = worded(r).split("\n")
             if r.edit and not r.buttons:                   # the pressed message keeps its text and ends with the pick
                 lines = ["…", lines[-1]]
             for i, line in enumerate(lines):
@@ -792,7 +792,7 @@ def fight_dry_run(seed: int = FIGHT_SEED, boards: str | None = None) -> None:
                 pressed[b.label] = b.custom_id
             head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
                     else "   [#Lanterns thread] " if r.channel else "   ")
-            lines = r.text.split("\n") if r.text else []
+            lines = worded(r).split("\n") if worded(r) else []
             if r.image:
                 viewer = r.dm or (player if r.ephemeral else None)
                 whose = f"{who[viewer]}'s own board" if viewer else "the board"
@@ -917,9 +917,15 @@ class TournamentClient:
         return text_result(AFTERMATH[(self.after - 1) % len(AFTERMATH)], WARM)
 
 
+def worded(r: Reply) -> str:
+    """What a reply says, with its picture's words in place of the picture."""
+    return f"{r.text}\n```\n{r.alt}\n```".strip() if r.alt else r.text
+
+
 def pictured(r: Reply) -> str:
     """What a demo prints for a picture."""
-    what = "the board" if r.image_name != "level-up.png" else "the level-up card" if r.dm else "the level-up cards"
+    what = {"level-up.png": "the level-up card" if r.dm else "the level-up cards",
+            "status.png": "the status card"}.get(r.image_name, "the board")
     return f"🖼️ [{what}, as an image]"
 
 
@@ -941,7 +947,7 @@ def tournament_dry_run(seed: int = DM_SEED) -> None:
                 pressed[b.label] = b.custom_id
             head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
                     else "   [#Lanterns thread] " if r.channel else "   ")
-            lines = r.text.split("\n") if r.text else []
+            lines = worded(r).split("\n") if worded(r) else []
             if r.image:
                 lines.append(pictured(r))
             for i, line in enumerate(lines):
@@ -1091,7 +1097,7 @@ def death_dry_run(seed: int = DEATH_SEED) -> None:
             head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
                     else "   [the White Void] " if r.channel == "void-u1"
                     else "   [#Lanterns thread] " if r.channel else "   ")
-            lines = r.text.split("\n") if r.text else []
+            lines = worded(r).split("\n") if worded(r) else []
             if r.image:
                 lines.append(pictured(r))
             for i, line in enumerate(lines):

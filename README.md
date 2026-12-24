@@ -59,9 +59,10 @@ Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite
 
 ### Roles and the door
 
-- **Adventurer:** pressing the welcome's button (or `/reincarnate`, or `/character pregen`) gives the role at once. It's kept through death, and given again to someone who left and came back.
+- **Newcomers wait for an admin:** the first press of the welcome's button (or `/reincarnate`, `/character pregen` or `/character sibling`) only asks. The bot posts the request in `#isekai-admin`, pinging the owner, with the age of their account (⚠️ if it's under 30 days), **Approve** and **Decline**. Admins, and anyone who has or had a character, walk straight in. `/admin newcomers` lists who is waiting or declined.
+- **Adventurer:** approving gives the role at once. It's kept through death, and given again to someone who left and came back.
 - **Class roles:** a finished character gives its player a coloured role such as Fighter, in place of the last one. None of these roles has any permissions, and the bot never gives out a role by the same name that does.
-- **The door:** `/admin door close` shows what will happen, with a button. Once it's pressed, anyone without a role sees only the welcome, on the whole server, until they press its button. It won't close if newcomers would be stuck. `/admin door open` undoes it. Setup never closes it.
+- **The door:** `/admin door close` shows what will happen, with a button. Once it's pressed, anyone without a role sees only the welcome, on the whole server, until they're let in. It won't close if newcomers would be stuck. `/admin door open` undoes it. Setup never closes it.
 - **`#the-tavern`** is only for talk: the bot refuses its commands there, and the DM never reads it.
 - **`#patch-notes`:** the bot posts each `## ` heading of [lore/patch-notes.md](lore/patch-notes.md) once, when it starts after a deploy. No AI, no cost.
 
@@ -110,7 +111,7 @@ Two homebrew classes sit beside the twelve in the free rules, from the White Voi
 
 - **Pugilist:** a brawler who fights with bare fists, simple melee weapons or anything within reach. Tough without armor, and fueled by **Moxie Points**: brace for blows, throw a one-two punch, or slip away. Subclasses: Sweet Science (a boxer), Squared Circle (a wrestler), Street Saint, Piss and Vinegar, Dog and Hound (a dog that fights beside you) and Hand of Dread (a little Warlock magic, and an arm that turns monstrous).
 - **Iaijutsu Practitioner:** a duelist whose **draw** hits hardest. The first strike from the scabbard adds Charisma to its damage; **`/ability Sheathe`** readies the next one. Subclasses: the Schools of Resilience, Patience, Persistence and Silence.
-- **Your card:** **`/status`** shows Moxie, or whether the blade is sheathed, and in a fight it shows the fight's own numbers.
+- **Your card:** **`/status`** is a pixel-art card with the portrait, health bar and uses left; what the Gift does is written below it, and the whole sheet is its alt text. It shows Moxie, or whether the blade is sheathed, and in a fight it shows the fight's own numbers.
 - **Grappling and shoving, for everyone:** **`/do grapple`**, **`/do shove`**, **`/do knock down`**, **`/do escape`** and **`/do let go`**, by the free rules.
 - **They fire by themselves:** Cross Counter, Bloodied But Unbowed and Swagger Streak. **`/ability name:Cross Counter option:off`** switches one off.
 

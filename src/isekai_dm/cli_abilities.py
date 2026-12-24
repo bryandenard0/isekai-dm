@@ -8,7 +8,7 @@ from isekai_dm.ai.client import DMRequest, DMResult, json_result, text_result, t
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.store import SqliteStore
-from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to, _step
+from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to, _step, worded
 from isekai_dm.srd import load_srd
 
 ABILITIES_SEED = 80
@@ -79,7 +79,7 @@ def abilities_dry_run(seed: int = ABILITIES_SEED) -> None:
         for r in replies:
             head = (f"   [only {who[r.dm]} sees this, by direct message] " if r.dm
                     else "   [#Lanterns thread] " if r.channel else "   ")
-            lines = r.text.split("\n") if r.text else []
+            lines = worded(r).split("\n") if worded(r) else []
             if r.image:
                 lines.append("🖼️ [the board, as an image]")
             for i, line in enumerate(lines):

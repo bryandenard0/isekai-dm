@@ -4,7 +4,7 @@ You had a life in our world. It ended. Now you wake somewhere white and quiet, a
 Aetheris is a world reborn from the ashes of an ancient conflict, at peace, but only just. You'll live there as a character of your own, in a story told by an AI Dungeon Master and played with your friends, right here in Discord.
 
 ## What to expect
-**1. The White Void.** Press the button below and you become an Adventurer. You make your character in a private thread, where you're offered three Gifts, powers no one else here has, and keep one.
+**1. The White Void.** Press the button below to ask to come in. Once an admin says yes, press it again: you become an Adventurer, and make your character in a private thread, where you're offered three Gifts, powers no one else here has, and keep one.
 **2. Find your party.** A campaign needs 2 or more players. Look for one in the party finder, or start your own.
 **3. Learn as you go.** Write what your character does in your own words. A Senpai looks after new parties, and the game explains each rule when it comes up. You can't die yet.
 **4. The tournament.** At level 3 you fight to graduate.

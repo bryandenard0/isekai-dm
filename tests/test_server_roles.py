@@ -157,7 +157,7 @@ def test_closing_and_opening(store):
     assert "open" in asyncio.run(roles.open_door(guild)) and guild.default_role.permissions.view_channel
 
 
-@pytest.mark.parametrize("broken", ["welcome", "role", "post", "me", "void"])
+@pytest.mark.parametrize("broken", ["welcome", "role", "post", "me", "void", "desk"])
 def test_it_stays_open_if_someone_would_be_stuck(store, broken):
     guild = FakeGuild()
     _run(guild, FakeMember(1), store=store)
@@ -168,6 +168,8 @@ def test_it_stays_open_if_someone_would_be_stuck(store, broken):
     elif broken == "post":
         for key in [k for k in store.notices("7") if k.startswith("welcome")]:
             store.delete_notice("7", key)
+    elif broken == "desk":
+        guild.text_channels.remove(channel(guild, "isekai-admin"))
     elif broken == "void":
         guild.text_channels.remove(channel(guild, "white-void"))
     else:

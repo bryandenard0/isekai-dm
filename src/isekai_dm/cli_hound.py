@@ -9,7 +9,7 @@ from isekai_dm.ai.client import DMRequest, DMResult, text_result, tool_result
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore, Reply
 from isekai_dm.bot.store import SqliteStore
-from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to
+from isekai_dm.cli_bot import COLD, DM_START, HELPER, SERVER, THREAD, WARM, DemoClock, _next_to, worded
 from isekai_dm.srd import load_srd
 
 HOUND_SEED = 5
@@ -81,7 +81,7 @@ def hound_dry_run(seed: int = HOUND_SEED) -> None:
         for r in replies:
             head = (f"   [only {WHO[r.dm]} sees this, by direct message] " if r.dm
                     else "   [#Lanterns thread] " if r.channel == THREAD else "   ")
-            lines = r.text.split("\n") if r.text else []
+            lines = worded(r).split("\n") if worded(r) else []
             if r.image:
                 lines.append("🖼️ [the board, as an image]")
             for i, line in enumerate(lines):

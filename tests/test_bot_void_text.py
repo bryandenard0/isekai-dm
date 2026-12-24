@@ -76,7 +76,7 @@ def test_draft_screen_buttons():
 
 def test_status_tour(kaito):
     tour = status_tour(SRD, kaito)
-    assert "★ **Saves**" in tour and "trained in: **Dexterity** and **Intelligence**." in tour
+    assert "🟡 **Saves**" in tour and "trained in: **Dexterity** and **Intelligence**." in tour
     assert "◆" not in tour
 
 

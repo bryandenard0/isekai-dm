@@ -192,7 +192,7 @@ from isekai_dm.present.house_art import house, item_key, senpai_key
 from isekai_dm.present.inventory import inventory_text, look_text
 from isekai_dm.present.map_layout import layout as map_layout
 from isekai_dm.present.map_text import map_text
-from isekai_dm.present.status import render_status
+from isekai_dm.present.status import render_status, status_words
 from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.gear import items_of
@@ -259,6 +259,7 @@ class Reply:
     lock: str | None = None      # last of all: post the text (if any) in this thread, then lock and archive it
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
+    alt: str = ""                # the picture in words, for screen readers
     job: portraits.Job | scenes.SceneJob | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
 
 
@@ -421,13 +422,27 @@ class BotCore:
             if fallen is not None:
                 return [Reply(f"✝ {rested_name(fallen.name)} has fallen. Read their story with /journal {fallen.name}, "
                               "or begin again with /reincarnate.", ephemeral=True),
-                        *_replies(render_status(self.srd, fallen, fallen=True), ephemeral=True, code=True)]
+                        *self._sheet(server, fallen, fallen=True, ephemeral=True)]
             raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one "
                            "with /character pregen.")
         fighter = self._in_the_fight(server, player)
         ch = self._as_it_stands(server, player, ch)
-        return _replies(render_status(self.srd, ch, fallen=ch.dead, fighter=fighter,
-                                      duels=load_profile(self.store, server, ch.name)["duels"]), ephemeral=True, code=True)
+        return self._sheet(server, ch, fallen=ch.dead, fighter=fighter, ephemeral=True,
+                           duels=load_profile(self.store, server, ch.name)["duels"])
+
+    def _sheet(self, server: str, ch, *, fallen: bool = False, fighter=None, duels: dict | None = None, **kw) -> list[Reply]:
+        """The status card and the words that don't fit on it, or the sheet in text if it can't be drawn."""
+        text = render_status(self.srd, ch, fallen=fallen, fighter=fighter, duels=duels)
+        try:
+            from isekai_dm.present import status_card
+            face = portraits.portraits_of(self.store, self.gallery, server, [ch.name]).get(ch.name)
+            shown = replace(ch, name=rested_name(ch.name)) if fallen else ch
+            png = status_card.status_card(self.srd, shown, face, fallen=fallen, fighter=fighter)
+        except Exception:                                # a picture must never cost them their sheet
+            log.exception("Couldn't draw a status card on %s", server)
+            return _replies(text, code=True, **kw)
+        words = status_words(self.srd, ch, duels=duels)
+        return [Reply("", image=png, image_name="status.png", alt=text, **kw), *(_replies(words, **kw) if words else [])]
 
     def _as_it_stands(self, server: str, player: str, ch):
         """The character with the HP and uses they have this moment, their hound's too: a fight saves them at its end.
@@ -636,7 +651,7 @@ class BotCore:
         except (BotError, GiftError) as e:
             return _replies(f"{e} Start over with /reincarnate cancel, then /reincarnate.", channel=c["thread"])
         out = _replies(lead, channel=c["thread"]) if lead else []
-        out += _replies(render_status(self.srd, ch), channel=c["thread"], code=True)
+        out += self._sheet(server, ch, channel=c["thread"])
         out += _replies(status_tour(self.srd, ch), channel=c["thread"])
         arrival = _replies(arrival_text(ch), channel=c["thread"], nick=ch.name, class_index=ch.class_index)
         if self.painter and load_profile(self.store, server, ch.name)["appearance"].strip():

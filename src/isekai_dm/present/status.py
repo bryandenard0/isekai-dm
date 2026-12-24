@@ -94,6 +94,19 @@ def gift_lines(ch: Character) -> list[str]:
     return lines
 
 
+def status_words(srd: Srd, ch: Character, *, duels: dict | None = None) -> str:
+    """What the status card leaves out: the Gift's own words, what each trained save adds, and duels."""
+    lines = [line.strip() for line in gift_lines(ch)]
+    if lines:
+        lines[0] = f"**{lines[0]}**"
+    saves = ", ".join(f"{a.upper()} {save_bonus(ch, a):+d}" for a in ABILITIES if a in ch.save_proficiencies)
+    if saves:
+        lines.append(f"Saves: {saves}")
+    if duels and (duels["won"] or duels["lost"]):
+        lines.append(f"Duels: {duels['won']} won, {duels['lost']} lost")
+    return "\n".join(lines)
+
+
 def _width(line: str) -> int:
     """Columns a line takes in a terminal: emoji such as 🌀 are two wide."""
     return len(line) + sum(1 for ch in line if ord(ch) >= 0x1F300)

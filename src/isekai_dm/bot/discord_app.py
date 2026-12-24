@@ -13,9 +13,10 @@ import aiohttp
 import discord
 from discord import app_commands
 
+from isekai_dm.bot import newcomers
 from isekai_dm.bot.bible import KINDS
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.core import BotCore, Button, Reply
+from isekai_dm.bot.core import WAKING, BotCore, Button, Reply
 from isekai_dm.bot.notices import TICKET_DESK, command_posts, notice_posts, read_notice, with_links
 from isekai_dm.bot.quests import BOARD, BOSS_KINDS
 from isekai_dm.bot.server_roles import (
@@ -263,9 +264,15 @@ def make_view(buttons) -> discord.ui.View | None:
     return view
 
 
+ALT_MAX = 1024                               # Discord's limit for a picture's description
+
+
 def attach(r: Reply) -> dict:
-    """The board image as a file attachment (a fresh discord.File each send: one can only be sent once)."""
-    return {"file": discord.File(io.BytesIO(r.image), filename=r.image_name)} if r.image else {}
+    """The image as a file attachment (a fresh discord.File each send: one can only be sent once)."""
+    if not r.image:
+        return {}
+    alt = r.alt if len(r.alt) <= ALT_MAX else f"{r.alt[:ALT_MAX - 3]}..."
+    return {"file": discord.File(io.BytesIO(r.image), filename=r.image_name, description=alt or None)}
 
 
 async def send_replies(interaction, replies: list[Reply]) -> None:
@@ -596,9 +603,46 @@ async def open_thread(core: BotCore, interaction, r: Reply) -> None:
         await post_replies(interaction.client, core.duel_thread_created(server, r.duel, str(thread.id)))
 
 
+async def held_at_the_door(core: BotCore, interaction) -> bool:
+    """Whether they're new here and an admin hasn't let them in. If so they've been answered."""
+    guild, member = interaction.guild, interaction.user
+    if can_run_setup(guild, member, core.settings) or newcomers.may_enter(core.store, guild, member, core.settings):
+        return False
+    await newcomers.knock(interaction, core.settings, core.store, core.clock())
+    return True
+
+
+async def press_newcomer(core: BotCore, interaction, custom_id: str) -> None:
+    if not can_run_setup(interaction.guild, interaction.user, core.settings):
+        await interaction.response.send_message(ONLY_ADMINS, ephemeral=True)
+        return
+    player = await newcomers.decide(interaction, custom_id, core.settings, core.store)
+    if player:
+        await send_dm(interaction.client, player, newcomers.welcome_words(interaction.guild, core.settings))
+
+
+async def list_newcomers(core: BotCore, interaction) -> None:
+    """Who is waiting or was declined, for an admin alone, with their buttons."""
+    guild = interaction.guild
+    if not can_run_setup(guild, interaction.user, core.settings):
+        await interaction.response.send_message(ONLY_ADMINS, ephemeral=True)
+        return
+    rows = newcomers.undecided(core.store, str(guild.id))
+    if not rows:
+        await interaction.response.send_message("No one is waiting to be let in.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    for row in rows[:newcomers.MOST_LISTED]:
+        await interaction.followup.send(newcomers.words(row), view=newcomers.buttons(str(guild.id), row), ephemeral=True)
+    if len(rows) > newcomers.MOST_LISTED:
+        await interaction.followup.send(f"And {len(rows) - newcomers.MOST_LISTED} more.", ephemeral=True)
+
+
 async def run_command(core: BotCore, interaction, command: str, settings: Settings | None = None, **args) -> None:
     settings = settings or core.settings
     server, player = str(interaction.guild_id), str(interaction.user.id)
+    if command in WAKING and await held_at_the_door(core, interaction):
+        return
     if command in ("sibling", "duel_lethal") and admin_channel(interaction.guild, settings) is None:
         await interaction.response.send_message(
             f"{'The goddess' if command == 'sibling' else 'This'} can't reach the admins: ask the server owner to create #{settings.admin_channel}.",
@@ -744,7 +788,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest|welcome|ticket|door):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest|welcome|ticket|door|newcomer):(?P<rest>.+)"):
     """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 
@@ -760,12 +804,18 @@ class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
         if self.item.custom_id.startswith("isekai:door:"):
             await press_door(core, interaction, self.item.custom_id)
             return
+        if self.item.custom_id.startswith("isekai:newcomer:"):
+            await press_newcomer(core, interaction, self.item.custom_id)
+            return
+        if self.item.custom_id.startswith("isekai:welcome:") and await held_at_the_door(core, interaction):
+            return
         replies = core.button(str(interaction.guild_id), str(interaction.user.id), self.item.custom_id,
                               is_admin=has_admin_role(interaction.user, core.settings),
                               display=getattr(interaction.user, "display_name", ""))
         await apply_replies(core, interaction, replies)
 
 
+ONLY_ADMINS = "Only an admin can do that."
 ONLY_SETUP = "Only the server owner, or someone with Manage Server, can do that."
 
 
@@ -1112,6 +1162,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await interaction.response.defer(ephemeral=True, thinking=True)
         report = await setup_server(interaction.guild, interaction.user, bot.settings, core.store, tree)
         await interaction.followup.send(report, ephemeral=True)
+
+    @admin.command(name="newcomers", description="Who is waiting to be let in, or was declined, with their buttons")
+    async def admin_newcomers(interaction: discord.Interaction) -> None:
+        await list_newcomers(bot.core, interaction)
 
     @admin.command(name="door", description="Hide everything but the welcome from newcomers, or show it (server owner)")
     @app_commands.choices(setting=[app_commands.Choice(name="close", value="close"),
