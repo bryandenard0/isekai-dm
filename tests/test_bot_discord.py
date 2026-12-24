@@ -113,10 +113,18 @@ class FakeClient:
         return self.get_user(uid)
 
 
+class FakeMember(SimpleNamespace):
+    """Someone on the server, who may refuse a new name."""
+    async def edit(self, nick, reason=None):
+        if self.refuses:
+            raise self.refuses
+        self.nick = nick
+
+
 def interaction(user=1, guild=7, channels=(), roles=(), client=None, message=None):
     sent = []
     guild_obj = SimpleNamespace(id=guild, text_channels=list(channels))
-    member = SimpleNamespace(id=user, roles=[SimpleNamespace(name=r) for r in roles])
+    member = FakeMember(id=user, roles=[SimpleNamespace(name=r) for r in roles], nick=None, refuses=None)
     return SimpleNamespace(guild_id=guild, guild=guild_obj, user=member, client=client or FakeClient(),
                            message=message, response=FakeResponse(sent), followup=FakeFollowup(sent), sent=sent)
 
@@ -415,6 +423,43 @@ def test_private_boards_go_by_dm_and_thread_only_replies_still_answer():
         app.send_dm = real
     assert dms == [("42", "```board```")]
     assert i.sent == [("response", app.POSTED, True)]
+
+
+def _refusal(kind, status):
+    return kind(SimpleNamespace(status=status, reason="no"), "no")
+
+
+def test_a_new_character_names_its_player(core):
+    i = interaction()
+    asyncio.run(run_command(core, i, "pregen", Settings(), name="Kaito"))
+    assert i.user.nick == "Kaito" and len(i.sent) == 1 and "Kaito wakes in this world" in i.sent[0][1]
+
+
+def test_long_names_fit_discord():
+    import isekai_dm.bot.discord_app as app
+    i = interaction()
+    asyncio.run(app.apply_replies(None, i, [Reply("Hello.", nick="A" * 40)]))
+    assert i.user.nick == "A" * 32
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_a_name_discord_wont_let_us_change(core, owner):
+    """The owner can't be renamed by any bot; for others the bot's role is too low or lacks the permission."""
+    i = interaction()
+    i.guild.owner_id = 1 if owner else 2
+    i.user.refuses = _refusal(discord.Forbidden, 403)
+    asyncio.run(run_command(core, i, "pregen", Settings(), name="Kaito"))
+    where, text, private = i.sent[-1]
+    assert where == "followup" and private and "Kaito" in text
+    assert ("owner" in text) is owner and ("Manage Nicknames" in text) is not owner
+    assert core.store.character_of("7", "1").name == "Kaito"
+
+
+def test_a_name_change_that_fails_is_only_logged(core):
+    i = interaction()
+    i.user.refuses = _refusal(discord.HTTPException, 500)
+    asyncio.run(run_command(core, i, "pregen", Settings(), name="Kaito"))
+    assert len(i.sent) == 1
 
 
 def test_archive_after_posting():

@@ -583,6 +583,7 @@ def test_keep_arrives_in_aetheris(core):
     for part in (f"❤️ **HP {ch.max_hp}**", "🛡️ **AC ", "👟 **Speed 30 ft**", "💪 **STR to CHA**", "🎓 **Prof +2**",
                  "★ **Saves**", "**Dexterity** and **Intelligence**", "🌀 **Gift**"):
         assert sum(part in line for line in guide.splitlines()) == 1, part        # one idea to a line
+    assert [r.nick for r in out if r.nick] == ["Haru"]                       # their name on the server
     assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "
                          "an invite.") and out[-1].archive
     p = core.store.load_profile("g", "Haru")

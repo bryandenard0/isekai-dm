@@ -110,7 +110,7 @@ You need an AWS account and about an hour. Nothing costs money until step 5.
    $t = Read-Host "Discord bot token" -AsSecureString; aws ssm put-parameter --name /isekai-dm/prod/DISCORD_TOKEN --type SecureString --overwrite --value ([System.Net.NetworkCredential]::new("", $t).Password); Remove-Variable t
    ```
 
-   Leave `ANTHROPIC_API_KEY` as `set-me` until Jan 23; until then the bot runs with the offline DM. Other settings from `.env.example` (such as `ADVENTURES_CHANNEL`) can be added as plain `String` parameters under the same path, if you need to change a default.
+   Leave `ANTHROPIC_API_KEY` as `set-me` until you turn on the AI (see "Turning on the AI DM"); until then the bot runs with the offline DM. Other settings from `.env.example` (such as `ADVENTURES_CHANNEL`) can be added as plain `String` parameters under the same path, if you need to change a default.
 
 8. **Let GitHub deploy.** On GitHub: the repository's **Settings → Secrets and variables → Actions → Variables**, add `AWS_DEPLOY_ROLE` with the `deploy_role_arn` output (and `AWS_REGION` if you didn't use `us-east-1`). It is not a secret: the role can only be taken by this repository's `main` branch.
 
@@ -150,6 +150,7 @@ You need an AWS account and about an hour. Nothing costs money until step 5.
 
 - **A new channel:** when an update adds one (`#welcome-to-aetheris`, `#faq`, `#commands` and `#tickets` are the latest, and the quest board's `#adventurers-guild` before them), run `/admin setup` again. It makes only what's missing, and needs **Manage Channels** and **Manage Roles** for that one run. The bot's role also needs **Manage Threads**, for good, since tickets came. Until then quests open in `#adventures`, and `/quest board` shows the board.
 - **Changing the welcome or the FAQ:** edit `lore/welcome.md` or `lore/faq.md`, merge it into `main` and let it deploy. Then run `/admin setup` in Discord: it edits the posts that changed. Use the channels' usual names (`#faq`, `#tickets`) in the text, and they become links. The raids update (Plan 18) changed both files and some of `/quest`'s descriptions, so run it once after that deploy. A new player command joins the list in `#commands` the same way, at the next `/admin setup`.
+- **Players' names:** a new character's name becomes the player's nickname. For that the bot's role needs **Manage Nicknames**, and must stand above the players' roles (Server Settings → Roles). It can never rename the server's owner.
 - **A post or channel someone deleted:** `/admin setup` puts it back.
 - **Changing a setting:** put the new value in SSM, then restart the bot from a shell on the server:
 
@@ -226,7 +227,7 @@ Do these in order. **The Terraform comes first:** before it, the backup bucket d
 
 A portrait nobody has used for 90 days is deleted, after a note in the admin channel a week before. For 30 days after that, its old version is still in the bucket under `portraits/`.
 
-## Jan 23: turning on the AI DM
+## Turning on the AI DM
 
 Put the Anthropic key in SSM (as in step 7, with `/isekai-dm/prod/ANTHROPIC_API_KEY`), restart the bot, then from a shell on the server, as root, run the live check (it makes a few real calls, about 8 cents):
 
