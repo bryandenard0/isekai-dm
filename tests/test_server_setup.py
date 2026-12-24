@@ -22,7 +22,7 @@ ERROR = SimpleNamespace(status=403, reason="No")
 class FakeRole:
     def __init__(self, name, permissions=None, colour=None, guild=None):
         self.name, self.permissions, self.colour = name, permissions or discord.Permissions(), colour
-        self.guild, self.managed = guild, False
+        self.id, self.guild, self.managed = next(IDS), guild, False
 
     async def edit(self, permissions, reason=None):
         self.guild._check()
@@ -55,7 +55,7 @@ class FakeText:
         self.name, self.category, self.topic, self.overwrites = name, category, topic, overwrites or {}
         self.id, self.posts, self.guild, self.mute = next(IDS), [], guild, mute
 
-    async def send(self, content, view=None):
+    async def send(self, content, view=None, allowed_mentions=None):
         if self.mute:
             raise discord.Forbidden(ERROR, "Missing Access")
         self.posts.append(FakePost(self, content, view))

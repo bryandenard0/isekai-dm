@@ -522,7 +522,7 @@ def test_status_in_a_fight_shows_the_fight(iris):
     core, f, me = core_with(ch)
 
     def card():
-        return core.command("g", "u1", "status")[0].text
+        return core.command("g", "u1", "status")[0].alt
     before = card()
     me.hp -= 7
     me.sheathed, me.ac = False, me.ac - 1
@@ -620,15 +620,15 @@ def test_status_in_a_fight_shows_a_beast_temporary_hp_and_a_death(hana3, rocco):
     me.ac, me.speed = 12, 40
     from isekai_dm.bot.fights import save_fight
     save_fight(core.store, "g", f)
-    text = core.command("g", "u1", "status")[0].text
+    text = core.command("g", "u1", "status")[0].alt
     assert "AC 12   Speed 40 ft" in text
     core, f, me = core_with(rocco(3))
     me.temp_hp = 6
     save_fight(core.store, "g", f)
-    assert f"HP {me.hp}/{me.max_hp} +6 temp" in core.command("g", "u1", "status")[0].text
+    assert f"HP {me.hp}/{me.max_hp} +6 temp" in core.command("g", "u1", "status")[0].alt
     me.hp, me.dead = 0, True
     save_fight(core.store, "g", f)
-    assert "✝" in core.command("g", "u1", "status")[0].text
+    assert "✝" in core.command("g", "u1", "status")[0].alt
 
 
 @pytest.mark.parametrize("cls", ["Iaijutsu Practitioner", "Pugilist", "Monk", "Barbarian", "Sorcerer"])

@@ -199,7 +199,7 @@ def test_revive_without_a_party(owner):
 def test_status_and_the_dms_notes(owner):
     from isekai_dm.ai.prompt import party_lines
     core = table(owner)
-    text = "".join(r.text for r in core.command("g", "u1", "status"))
+    text = "".join(r.alt for r in core.command("g", "u1", "status"))
     assert text.count("Hound:") == 1 and "Biscuit" in text and "20/20" in text
     from isekai_dm.ai.prompt import MemberView
     from isekai_dm.bot.hound import hound_note
@@ -221,7 +221,7 @@ def test_status_in_a_fight_shows_the_hounds_hp_now(owner):
     f = now_fight(core)
     apply_damage(f.enc.hound_of("Rocco"), 6, "fire")
     save_fight(core.store, "g", f)
-    text = "".join(r.text for r in core.command("g", "u1", "status"))
+    text = "".join(r.alt for r in core.command("g", "u1", "status"))
     assert "14/20" in text and "14/20" in hound(core)[0].text
 
 

@@ -193,8 +193,8 @@ def test_approve_builds_the_sibling(core):
     assert pool.holders_of(kaito.gift_id) == ("Kaito", "Mei")
     assert "🩸 Family quest, shared with Kaito:" in dm.text           # Heart's Exchange is Rank S
     assert core.store.load_request("g", "claim-1")["status"] == "approved"
-    [r] = core.command("g", "u2", "status")
-    assert "STATUS · Mei" in r.text and "Heart's Exchange" in r.text
+    [card, words] = core.command("g", "u2", "status")
+    assert "STATUS · Mei" in card.alt and "Heart's Exchange" in words.text
 
 
 def test_no_family_quest_below_rank_a(core):

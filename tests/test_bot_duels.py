@@ -388,7 +388,7 @@ def test_the_last_one_standing(core):
     assert "🏁 Kaito wins the duel" in text and "Kaito: 1 duel won, 0 lost." in text and "Mira: 0 duels won, 1 lost." in text
     assert "📚 Kaito learned" in text and out[-1].archive
     assert core.store.duels("g") == [] and core.store.fights("g") == []
-    assert "Duels: 1 won, 0 lost" in core.command("g", "u1", "status")[0].text
+    assert "Duels: 1 won, 0 lost" in core.command("g", "u1", "status")[0].alt
     assert "Duels:" not in "".join(r.text for r in (core.command("g", "u4", "pregen", name="Sora"),
                                                     core.command("g", "u4", "status"))[1])
 

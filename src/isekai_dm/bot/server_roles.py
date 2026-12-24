@@ -99,6 +99,9 @@ async def give(guild, member, settings: Settings, class_index: str | None = None
 STUCK = ("I couldn't open the rest of the server to you. Tell its owner: my role needs Manage Roles, and must stand above "
          "the {role} role in Server Settings → Roles. Then press the button again.")
 
+STUCK_ADMIN = ("⚠️ I couldn't give them the {role} role, so nothing was decided. My role needs Manage Roles, and must stand above "
+               "{role} in Server Settings → Roles. If the role is missing, run /admin setup. Then press again.")
+
 
 async def wake(interaction, settings: Settings) -> None:
     """They become an Adventurer. If that fails while the door is closed, they're told: they see only the welcome."""
@@ -135,8 +138,8 @@ def door_preview(guild, settings: Settings) -> str:
              and c.overwrites_for(guild.default_role).view_channel]
     return "\n".join([
         (f"🚪 **Close the door?** Anyone without a role will see only #{settings.welcome_channel}, on this whole server and "
-         f"not just in my channels. Pressing the button there makes them an {settings.adventurer_role} and opens the rest."),
-        f"Everyone who already has a character is an {settings.adventurer_role}. Friends without one will have to press it too.",
+         f"not just in my channels. The button there asks you to let them in, which makes them an {settings.adventurer_role}."),
+        f"Everyone who already has a character is an {settings.adventurer_role}. Friends without one will have to ask too.",
         "Private channels stay private. Other bots need View Channels on a role of their own.",
         *([f"⚠️ These stay open to newcomers, because their own settings show them to everyone: {', '.join(still)}."]
           if still else []),
@@ -154,6 +157,8 @@ def _obstacle(guild, settings: Settings, store) -> str | None:
                 "delete it, then run /admin setup.")
     if discord.utils.get(guild.text_channels, name=settings.void_home) is None:
         return f"#{settings.void_home}, where the White Void opens, is missing. Run /admin setup first."
+    if discord.utils.get(guild.text_channels, name=settings.admin_channel) is None:
+        return f"#{settings.admin_channel}, where they ask to be let in, is missing. Run /admin setup first."
     if not any(r.permissions.view_channel or r.permissions.administrator for r in guild.me.roles
                if r is not guild.default_role):
         return "I'd lose sight of the channels too. Turn on View Channels for my own role in Server Settings → Roles."
@@ -185,7 +190,7 @@ async def close_door(guild, settings: Settings, store) -> str:
     except TROUBLE as e:
         log.warning("Couldn't close the door: %s", e)
         return NO_POWER.format(role=settings.adventurer_role, admin=settings.admin_role)
-    return (f"🚪 The door is closed: newcomers see only #{settings.welcome_channel} until they press its button. "
+    return (f"🚪 The door is closed: newcomers see only #{settings.welcome_channel} until they're let in. "
             "/admin door open undoes it.")
 
 

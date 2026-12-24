@@ -59,7 +59,7 @@ def chosen_text(srd: Srd, step: str, c: dict) -> str:
     """What the goddess says right after a choice."""
     if step == "class":
         return (f"{c['class']} it is. Your class sets your hit points, your saving throws and what you're trained "
-                "in. On your Status screen: the top line, HP, and the ★ beside the two saving throws your class is "
+                "in. On your Status screen: the top line, HP, and the two abilities in gold: the saving throws your class is "
                 "trained in.")
     if step == "background":
         return (f"{c['background']} it is. Your background raises your ability scores and gives you two skills and "
@@ -250,10 +250,10 @@ def status_tour(srd: Srd, ch: Character) -> str:
         f"> 🛡️ **AC {armor_class(srd, ch)}**: what an attack must reach to hit you.",
         f"> 👟 **Speed {speed(srd, ch)} ft**: how far you can move on your turn.",
         "**🎲 WHEN YOU ROLL**",
-        ("> 💪 **STR to CHA**: your six abilities. The number in brackets is what you add to the roll. Your best is "
+        ("> 💪 **STR to CHA**: your six abilities. The number with a + or - is what you add to the roll. Your best is "
          f"**{best.upper()} {modifier(ch.ability_scores[best]):+d}**."),
         f"> 🎓 **Prof {proficiency_bonus(ch.level):+d}**: a bonus on top, for anything you're trained in.",
-        f"> ★ **Saves**: rolls to resist danger. The star marks the two you're trained in: {trained}.",
+        f"> 🟡 **Saves**: rolls to resist danger. The two names in gold are the two you're trained in: {trained}.",
         "**✨ ONLY IN THIS WORLD**",
         "> 🌀 **Gift**: your own power, and its drawback. It's a house rule, not standard D&D.",
     ])

@@ -114,10 +114,10 @@ def test_party_create_asks_for_a_thread(core):
     assert core.store.load_party("g", "Lanterns")["thread"] == "t9"
 
 
-def test_status_is_private_and_fenced(core):
+def test_status_is_private(core):
     core.command("g", "u1", "pregen", name="Kaito")
-    [r] = core.command("g", "u1", "status")
-    assert r.ephemeral and r.code and "STATUS · Kaito" in r.text and "🌀" in r.text
+    [card, words] = core.command("g", "u1", "status")
+    assert card.ephemeral and "STATUS · Kaito" in card.alt and words.ephemeral and "🌀" in words.text
     [r] = core.command("g", "u7", "status")
     assert r.ephemeral and "/character pregen" in r.text
 
@@ -577,11 +577,11 @@ def test_keep_arrives_in_aetheris(core):
     ch = core.store.character_of("g", "u5")
     assert ch.name == "Haru" and ch.class_index == "rogue" and ch.gift_id
     texts = [r.text for r in out]
-    status = next(r for r in out if r.code)
-    assert "STATUS · Haru" in status.text and status.channel == "v1"
+    status = next(r for r in out if r.image)
+    assert "STATUS · Haru" in status.alt and status.channel == "v1"
     guide = next(t for t in texts if t.startswith("### 📖 How to read your Status"))
     for part in (f"❤️ **HP {ch.max_hp}**", "🛡️ **AC ", "👟 **Speed 30 ft**", "💪 **STR to CHA**", "🎓 **Prof +2**",
-                 "★ **Saves**", "**Dexterity** and **Intelligence**", "🌀 **Gift**"):
+                 "🟡 **Saves**", "**Dexterity** and **Intelligence**", "🌀 **Gift**"):
         assert sum(part in line for line in guide.splitlines()) == 1, part        # one idea to a line
     assert [r.nick for r in out if r.nick] == ["Haru"]                       # their name on the server
     assert texts[-1] == ("Haru opens their eyes in Aetheris. Find a party with /party create, or ask a leader for "

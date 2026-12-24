@@ -120,23 +120,35 @@ def _face(name: str, picture: bytes | None) -> Image.Image:
     return img
 
 
-def level_card(srd: Srd, before: Character, after: Character, face: bytes | None = None,
-               gift: str | None = None) -> bytes:
-    """The PNG for `before` reaching `after`'s level. `gift`: the name of the Gift that awakened with it."""
-    img = Image.new("RGB", (W, H), NIGHT)
+def _panel(height: int, main) -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    """An empty card with its border and corners."""
+    img = Image.new("RGB", (W, height), NIGHT)
     draw = ImageDraw.Draw(img)
-    main, light = (VIOLET, LILAC) if gift else (GOLD, PALE)
-    draw.rectangle((0, 0, W - 1, H - 1), outline=INK, width=2)
-    draw.rectangle((2, 2, W - 3, H - 3), outline=EDGE)
+    draw.rectangle((0, 0, W - 1, height - 1), outline=INK, width=2)
+    draw.rectangle((2, 2, W - 3, height - 3), outline=EDGE)
     for x in (3, W - 7):
-        for y in (3, H - 7):
+        for y in (3, height - 7):
             draw.rectangle((x, y, x + 3, y + 3), fill=main)
-    for out, color in GLOW if gift else ():
-        draw.rectangle((10 - out, 10 - out, 137 + out, 137 + out), outline=color)
+    return img, draw
+
+
+def _framed(img: Image.Image, name: str, face: bytes | None, main, light) -> None:
+    """The portrait in its frame, at the top left."""
+    draw = ImageDraw.Draw(img)
     draw.rectangle((7, 7, 140, 140), fill=INK)
     draw.rectangle((8, 8, 139, 139), outline=main)
     draw.rectangle((9, 9, 138, 138), outline=light)
-    img.paste(_face(after.name, face), (10, 10))
+    img.paste(_face(name, face), (10, 10))
+
+
+def level_card(srd: Srd, before: Character, after: Character, face: bytes | None = None,
+               gift: str | None = None) -> bytes:
+    """The PNG for `before` reaching `after`'s level. `gift`: the name of the Gift that awakened with it."""
+    main, light = (VIOLET, LILAC) if gift else (GOLD, PALE)
+    img, draw = _panel(H, main)
+    for out, color in GLOW if gift else ():
+        draw.rectangle((10 - out, 10 - out, 137 + out, 137 + out), outline=color)
+    _framed(img, after.name, face, main, light)
     for x, y in SPARKS if gift else ():
         draw.line((x - 3, y, x + 3, y), fill=LILAC)
         draw.line((x, y - 3, x, y + 3), fill=LILAC)
