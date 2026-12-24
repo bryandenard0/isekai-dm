@@ -5,20 +5,21 @@
 **Goal:** graduates can play a short adventure any time, alone or with one to three others, for gold, items and story, without their campaign party.
 
 **Decided (Dec 20, in the roadmap):**
-- Four sizes: solo (1), duo (2), trio (3) and party (4). A quest starts when its group is full, is played in one sitting in its own thread, and has no attendance check.
+- A quest is played in one sitting in its own thread, and has no attendance check.
 - Quests give gold, items and story elements. **They never give a level.**
 - A quest group is separate from the campaign party.
 
 **Decided by the owner (Dec 23):**
 - **Quests build character depth; campaigns build story depth.** A quest's scenes are about the characters in it. It never settles the campaign's main plot.
+- **One shared board of eight quests: 4 solo, and 4 adventures for 2 to 4 players.** This replaces the roadmap's separate duo, trio and party sizes. An adventure is still a quest: one sitting, and no levels.
 - **One quest at a time** for each player.
 - **A solo quest lasts at least an hour.** A campaign adventure takes two or three sessions of about two hours.
 - **A campaign is for 2 or more players.** Today one person can start a session alone; Task 4 stops that.
 
 **To approve (my recommendations):**
 1. **Graduates only.** Characters still in the tutorial can read the board but not join. Their campaign is where they learn, and practice quests would need their own rewards and lessons. Someone who dies and reincarnates graduates again before questing.
-2. **Solo quests are safe, unless you pick a Deadly one.** In an easy, normal or hard solo quest, someone who falls wakes at 1 HP and the quest has failed. **Deadly** is a fourth difficulty, for solo quests only: the same fights as Hard with the safety off, for the best rewards. The Join button asks "are you sure?" first, and leaving a fight while still standing saves the character but loses the reward. Duo, trio and party quests are lethal at every difficulty, as the roadmap says.
-3. **Six quests on the board:** 2 solo (one safe, one Deadly), 2 duo, 1 trio, 1 party. Empty places are refilled at most once a day, and only when someone looks at the board, so an unused board costs nothing. A quest nobody takes leaves after 14 days.
+2. **Solo quests are safe, unless you pick a Deadly one.** In an easy, normal or hard solo quest, someone who falls wakes at 1 HP and the quest has failed. **Deadly** is a fourth difficulty, for solo quests only: the same fights as Hard with the safety off, for the best rewards. The Join button asks "are you sure?" first, and leaving a fight while still standing saves the character but loses the reward. Adventures are lethal at every difficulty, as the roadmap says of group quests.
+3. **One solo quest of each difficulty** (easy, normal, hard, Deadly), and one easy, two normal and one hard adventure. **An adventure starts by itself with 4 players,** or as soon as anyone in it presses Start with 2 or 3. Its fights and treasure fit however many went. Empty places are refilled at most once a day, and only when someone looks at the board, so an unused board costs nothing. A quest nobody takes leaves after 14 days.
 4. **Anyone who has graduated can join,** with or without a campaign party.
 5. **One adventure at a time.** A quest can't start while a member's campaign party is in a session or a fight, and a campaign session can't start while a member is on a quest. Fights to the death already work this way. Without it, a level gained in one could be lost when a fight in the other ends.
 6. **New quests stop at 80% of the month's AI limit,** so the campaign keeps the rest.
@@ -45,7 +46,7 @@ At most 60 fights each, so read them as about ±13 points. Real players use spel
 
 The averages hide a split: two of the four characters won every fight, and the other two won 32% to 80% against one enemy and as few as 0% against two. So **a solo fight has one enemy.** Alone and dying, a character has about a 60% chance to stabilize by death saves, so losing a Deadly fight kills about 4 times in 10.
 
-**Alternatives set aside:** putting quests in the campaign party's own thread (friends without that party couldn't join, and milestones would mix in); a separate copy of the session, fight and DM code for quests (two of everything to keep right); quests written by hand (they'd run out, and would invent canon for Aetheris); one long message for the whole board (every change would redraw it, with 6 rows of buttons).
+**Alternatives set aside:** putting quests in the campaign party's own thread (friends without that party couldn't join, and milestones would mix in); a separate copy of the session, fight and DM code for quests (two of everything to keep right); quests written by hand (they'd run out, and would invent canon for Aetheris); one long message for the whole board (every change would redraw it, with 8 rows of buttons).
 
 **Architecture:**
 - **A quest group is stored as a party record** under a name no party can have, `❖12`, as a duel's fight already is with `⚔`. Its session, fight, log, travels, scenes and wrap-up then work through the code that exists. `party_of` keeps meaning the campaign party; a new `playing_with` means "whoever I'm adventuring with now".
@@ -62,7 +63,7 @@ The averages hide a split: two of the four characters won every fight, and the o
 
 ## Portfolio screenshot checklist (capture during the build)
 
-- [ ] `#quest-board` with its six quests and their Join buttons (Task 7; needs the Anthropic key, or `/admin quest add`)
+- [ ] `#quest-board` with its eight quests and their Join buttons (Task 7; needs the Anthropic key, or `/admin quest add`)
 - [ ] A quest's thread as it opens (Task 5; needs the key)
 - [ ] The rewards at a quest's end (Task 6; the dry run has one)
 - [ ] `/character story` with a new lead (Task 6; the dry run has one)
@@ -88,7 +89,7 @@ The averages hide a split: two of the four characters won every fight, and the o
 ## Review Focus
 
 - **A campaign command used during a quest, or the reverse** (`/shop`, `/map`, `/item give`, `/party leave`, `/session end`): it acts on the right group, never the other (Tasks 1 and 4).
-- **Two players press Join for the last seat together:** one gets it, and the quest starts once (Task 4).
+- **Two players press Join for the last seat together, or Join and Start together:** the quest starts once, and nobody is half in it (Task 4).
 - **Someone leaves, retires or dies in the middle:** the others play on, and the last one out ends the quest without an orphaned fight, session or thread (Tasks 4 and 6).
 - **The DM never calls `finish_quest`,** or calls it in the first reply: the quest still ends, once, and is paid once (Tasks 5 and 6).
 - **A restart** while the thread is opening, between the ending and the payment, or before the wrap-up: nobody is stuck, unpaid or paid twice (Tasks 4 and 6).
@@ -102,7 +103,7 @@ The averages hide a split: two of the four characters won every fight, and the o
 
 **Interfaces:**
 - Produces the table `quests (server, quest_id, data)`, in `TABLES`, with `store.save_quest / load_quest / quests / delete_quest / next_quest_id`.
-- Produces a quest: `{"id": "12", "title", "size": 1–4, "difficulty": "easy" | "normal" | "hard" | "deadly", "giver", "place", "hook", "goal", "secret", "status": "open" | "starting" | "on" | "ended", "by": "board" | "admin:<id>", "at", "message": id | None, "fights": 0, "outcome": None | "success" | "failure" | "unfinished", "owed": {}}`.
+- Produces a quest: `{"id": "12", "title", "kind": "solo" | "adventure", "difficulty": "easy" | "normal" | "hard" | "deadly", "giver", "place", "hook", "goal", "secret", "status": "open" | "starting" | "on" | "ended", "by": "board" | "admin:<id>", "at", "message": id | None, "fights": 0, "outcome": None | "success" | "failure" | "unfinished", "owed": {}}`.
 - Produces a group, saved with `save_party` when the first player joins: `{"name": "❖12", "quest": "12", "title", "leader", "members", "invites": [], "thread": None}`.
 - Produces in `store.py`: `QUEST_MARK = "❖"`. `create_party` refuses a name with it anywhere.
 - Produces in `parties.py`: `party_of` skips quest groups; `quest_group(store, server, player) -> dict | None` (a group whose quest hasn't ended); `playing_with(store, server, player) -> dict | None` (the quest group once its quest is on, else the campaign party); `title_of(party) -> str` (a quest's title, a party's name).
@@ -127,20 +128,20 @@ The averages hide a split: two of the four characters won every fight, and the o
 **Files:** create `src/isekai_dm/ai/quest_ai.py`, `src/isekai_dm/ai/prompts/quest_rules.md`, `tests/test_ai_quests.py`; modify `bot/quests.py`.
 
 **Interfaces:**
-- Produces: `BOARD = {1: 2, 2: 2, 3: 1, 4: 1}` (size → how many; one of the two solo quests is always Deadly), `RESTOCK = 86400`, `EXPIRES = 14 * 86400`, both in seconds.
-- Produces: `board_request(*, model, primer, bible, wanted: list[tuple[int, str]], titles: list[str]) -> DMRequest`, with a strict output schema; `read_board(raw, wanted, titles) -> list[dict]`.
+- Produces: `BOARD = {"solo": ("easy", "normal", "hard", "deadly"), "adventure": ("easy", "normal", "normal", "hard")}`, `SEATS = {"solo": (1, 1), "adventure": (2, 4)}` (fewest and most players), `RESTOCK = 86400`, `EXPIRES = 14 * 86400`, both in seconds.
+- Produces: `board_request(*, model, primer, bible, wanted: list[tuple[str, str]], titles: list[str]) -> DMRequest`, with a strict output schema; `read_board(raw, wanted, titles) -> list[dict]`.
 - Produces: `needs_restock(store, server, now) -> bool`; `restock(store, server, written, now) -> list[dict]`; `add_quest(...) -> dict`, which checks a quest whoever wrote it.
 - Consumes: `DM.helper`, which checks the monthly limit and records the spend.
 
-**What a quest holds:** `title` up to 60 letters, `giver` and `place` up to 60, `hook` up to 50 words (what the board shows), `goal` up to 25 words (how it's won), `secret` up to 50 words (for the DM only: a twist, or who is really behind it). Code picks each quest's size and difficulty; the writer only fills them in. `add_quest` refuses `deadly` for any size but 1.
+**What a quest holds:** `title` up to 60 letters, `giver` and `place` up to 60, `hook` up to 50 words (what the board shows), `goal` up to 25 words (how it's won), `secret` up to 50 words (for the DM only: a twist, or who is really behind it). Code picks each quest's kind and difficulty; the writer only fills them in. `add_quest` refuses `deadly` for an adventure.
 
-**What the writer is told (about 150 words):** use places, people and factions from the bible when there are any; otherwise small local troubles; each playable in one sitting of about an hour, with four or five scenes; each putting whoever takes it to a personal choice, with something to lose besides HP; at least one of the set solvable without a fight; nothing that needs one particular character's past, since anyone may take it (the DM ties it to them in play).
+**What the writer is told (about 150 words):** use places, people and factions from the bible when there are any; otherwise small local troubles; each playable in one sitting of about an hour, with four or five scenes; each putting whoever takes it to a personal choice, with something to lose besides HP; at least one of the set solvable without a fight; an adventure works for 2 players or for 4; nothing that needs one particular character's past, since anyone may take it (the DM ties it to them in play).
 
 - [ ] **Step 1: Write failing tests.**
   - `test_the_request`: the primer, the bible, what's wanted and the titles already up; no player's name or id.
   - `test_read_board`: too long is cut at a sentence; a missing field, a repeated title or a blank drops that quest and keeps the others.
   - `test_only_when_looked_at`: a tick writes nothing. Opening the board with a free place does, once a day, however many people look.
-  - `test_the_mix`: six quests, 2/2/1/1, with one Deadly solo, and the same mix after one of each is taken.
+  - `test_the_mix`: eight quests with exactly `BOARD`'s kinds and difficulties, and the same again after some are taken: a taken Deadly solo is replaced by a Deadly solo.
   - `test_expired`: an open quest goes after 14 days; one with someone waiting in it stays until they leave.
   - `test_no_dm`: offline, over the limit or a failed call: the board shows what it has, says why there's nothing new, and tries again the next day (after a failed call, in an hour).
   - `test_nothing_leaks`: no text a player can see holds a quest's `secret`.
@@ -153,7 +154,7 @@ The averages hide a split: two of the four characters won every fight, and the o
 **Files:** create `src/isekai_dm/rules/quests.py`, `tests/test_quest_rules.py`, `tests/test_quest_balance.py`; modify `rules/treasure.py`, `bot/fights.py`.
 
 **Interfaces:**
-- Produces: `SHARE = {1: (.25, .35, .50), 2: (.25, .40, .50), 3: (.35, .50, .60), 4: (.40, .55, .70)}`, by group size, for easy, normal and hard (Deadly uses hard's): starting values for the part of today's budget a quest's fight may use.
+- Produces: `SHARE = {1: (.25, .35, .50), 2: (.25, .40, .50), 3: (.35, .50, .60), 4: (.40, .55, .70)}`, by how many are playing, for easy, normal and hard (Deadly uses hard's): starting values for the part of today's budget a quest's fight may use.
 - Produces: `MOST_FIGHTS = {"easy": 1, "normal": 2, "hard": 3}`, with at most 2 in any solo quest, and `SOLO_ENEMIES = 1`: one enemy in a solo fight.
 - Produces: `quest_budget(levels: list[int], difficulty) -> int`. A group that has lost someone is measured by who is left.
 - Produces: `quest_reward(srd, fighters, difficulty, rng) -> Treasure`, shared out with `share`. Coins are what enemies worth the group's full budget would leave, times ½, 1 or 1½. There is one item for the group: easy, a Common one half the time; normal, a Common one; hard, an Uncommon one. Solo is the exception, since nobody shares: a safe Hard gives a Common one, and **Deadly gives 3 times normal's coins and an Uncommon item.**
@@ -163,17 +164,17 @@ The averages hide a split: two of the four characters won every fight, and the o
 
 | Won at least | Easy | Normal | Hard | Deadly |
 | --- | --- | --- | --- | --- |
-| Duo, trio, party | 85% | 70% | 55% | – |
+| Adventure with 2, 3 or 4 | 85% | 70% | 55% | – |
 | Solo, average of the four | 70% | 65% | 55% | 55% |
 
 If the starting values miss a target, lower `SHARE`, not the target. These are for each fight, with no spells or Gifts used.
 
 - [ ] **Step 1: Write failing tests.**
-  - `test_the_budget`: each size, level and difficulty, and mixed levels.
+  - `test_the_budget`: 1 to 4 players at each level and difficulty, and mixed levels.
   - `test_refused`: over the budget, a second enemy against one, or one fight too many. Each answer tells the DM what is allowed.
-  - `test_solo_falls`: at 0 HP in a solo quest they fall stable and wake at 1 HP. In a Deadly solo or a duo they are dying, and can die.
+  - `test_solo_falls`: at 0 HP in a solo quest they fall stable and wake at 1 HP. In a Deadly solo or an adventure they are dying, and can die.
   - `test_the_campaign_is_unchanged`: a campaign fight's budget and danger are what they were.
-  - `test_deadly_pays_best`: at every level, a Deadly solo's reward is worth more than a safe solo's and more than one share of a hard duo's.
+  - `test_deadly_pays_best`: at every level, a Deadly solo's reward is worth more than a safe solo's and more than one share of a hard adventure's with 2 players.
   - `test_the_reward`: the coins by level and difficulty, the item's rarity, and someone in the group can use it.
   - `test_quests_are_fair`: the table above.
   - `test_treasure_stays_in_bounds`: ten quests at each level, fights included, give each player at most twice what ten campaign fights do.
@@ -186,15 +187,16 @@ If the starting values miss a target, lower `SHARE`, not the target. These are f
 **Files:** modify `bot/{quests,parties,sessions,core}.py`; test `tests/test_bot_quests.py`.
 
 **Interfaces:**
-- Produces: `join_quest(store, server, player, quest_id, now) -> tuple[dict, bool]` (the group, and whether that filled it); `leave_quest(store, server, player, now) -> dict`; `why_not_free(store, server, player) -> str | None`; `begin_quest(store, server, quest_id, thread, now) -> list[str]`; `quest_abandoned(store, server, quest_id)`, for a thread that couldn't be opened.
+- Produces: `join_quest(store, server, player, quest_id, now) -> tuple[dict, bool]` (the group, and whether that filled it); `leave_quest(store, server, player, now) -> dict`; `start_group(store, server, player, now) -> dict` (the Start button); `why_not_free(store, server, player) -> str | None`; `begin_quest(store, server, quest_id, thread, now) -> list[str]`; `quest_abandoned(store, server, quest_id)`, for a thread that couldn't be opened.
 - Produces: `Reply.quest: str | None`, beside `Reply.duel`: with `thread`, it's this quest's, so the adapter calls `BotCore.quest_thread_created`.
 - Consumes: `rest_between_sessions`, `active_session`, `fighting`, `step_out`.
 
 **Rules the tests pin:**
 - Joining needs a living, graduated character, not already waiting for or on another quest. Waiting for one blocks nothing else.
-- The last seat needs everyone free. If someone isn't, that press is refused, names who and why, and the seat stays open.
+- A quest starts by itself when its last seat is taken. An adventure with 2 or 3 also starts when a member presses **Start**; someone who hasn't joined can't press it.
+- Either way, everyone must be free. If someone isn't, that press is refused, and names who and why. The group stays as it was.
 - Starting saves a session with every member as its players, gives everyone the Long Rest a campaign session starts with, and queues the opening scene.
-- A quest `starting` for more than 60 seconds without a thread goes back to `open`, without its last member.
+- A quest `starting` for more than 60 seconds without a thread goes back to `open`. An adventure's group stays together and can press Start again; a solo's player is let go.
 - `/session start` is refused while a member is on a quest, and says who. So is `/party join` into a party whose session is running.
 - **One quest at a time:** waiting for one counts. The refusal names it and offers `/quest leave`.
 - **Deadly** needs a second press: the first shows, privately, that this character can die for good, and what happens if they leave. `/quest take` asks the same way.
@@ -202,9 +204,9 @@ If the starting values miss a target, lower `SHARE`, not the target. These are f
 - After the start nobody joins, and whoever leaves can't come back. Leaving during a fight follows `/party leave`: yes while standing, not while dying.
 
 - [ ] **Step 1: Write failing tests.**
-  - `test_a_solo_starts_at_once`, `test_a_trio_fills`, `test_strangers` (from two campaign parties and from none).
-  - `test_the_last_seat`: two threads press together; one gets it, and one thread is asked for.
-  - `test_one_at_a_time`: someone waiting for a duo can't take a solo until they leave the duo.
+  - `test_a_solo_starts_at_once`, `test_four_start_by_themselves`, `test_two_press_start`, `test_one_cannot_start_an_adventure`, `test_an_outsider_cannot_press_start`, `test_strangers` (from two campaign parties and from none).
+  - `test_the_last_seat`: two players press together; one gets it, and one thread is asked for. `test_join_and_start_together`: whoever joined in time is in, anyone later is told it has left, and it starts once.
+  - `test_one_at_a_time`: someone waiting for an adventure can't take a solo until they leave it.
   - `test_deadly_asks_first`: one press joins nothing; the second starts it. Someone else can't press the first one's button.
   - `test_leaving_a_deadly_fight`: standing, they live and get nothing. Dying, they can't leave.
   - `test_a_campaign_needs_two`: one member is refused; two can start; a lone member with a Senpai is refused.
@@ -287,16 +289,16 @@ Whatever happens, they keep what they found in fights. The board never offers an
 
 **Interfaces:**
 - Produces: the setting `QUEST_CHANNEL`, default `quest-board`. `/admin setup` makes the channel with threads-only permissions, and adds it when run again on an older server.
-- Produces: `/quest board` (private: what's open, who is waiting, and your own quest first), `/quest take <name>`, `/quest leave`; `/admin quest add` (title, size, difficulty with Deadly for solo only, hook, goal, secret), `/admin quest remove`. Names are suggested as you type.
-- Produces: one post for each quest, with a **Join** button (`isekai:quest:<server>:<id>`), edited as people join. When it starts, the post says who went and loses its button. Quest threads open under `#quest-board`.
+- Produces: `/quest board` (private: what's open, who is waiting, and your own quest first), `/quest take <name>`, `/quest leave`; `/admin quest add` (title, kind, difficulty with Deadly for solo only, hook, goal, secret), `/admin quest remove`. Names are suggested as you type.
+- Produces: one post for each quest, with a **Join** button (`isekai:quest:<server>:<id>:join`), edited as people join. From 2 players an adventure also has a **Start** button (`…:start`), and `/quest start` does the same. When it starts, the post says who went and loses its buttons. Quest threads open under `#quest-board`.
 
 - [ ] **Step 1: Write failing tests.**
   - `test_setup`: the channel is made once, with the right permissions, and added to an older server.
-  - `test_a_post`: size, difficulty, giver, place, hook and seats: "Trio · Hard · 1 of 3 here". A safe solo says "you can't die here". The others say "you can die here", and a Deadly solo starts with ☠. Under 2,000 characters.
-  - `test_join_by_button`, `test_join_by_command`: the same rules and the same words.
+  - `test_a_post`: kind, difficulty, giver, place, hook and seats: "Adventure · Hard · 2 of 4 here · 2 can start". A safe solo says "you can't die here". The others say "you can die here", and a Deadly solo starts with ☠. Under 2,000 characters.
+  - `test_start_by_button`: it appears with the second player and goes when only one is left. `test_join_by_button`, `test_join_by_command`: the same rules and the same words.
   - `test_the_button_after_a_restart`.
   - `test_no_channel`: commands work, and the thread opens in `#adventures`. `test_a_deleted_post`: it's posted again.
-  - `test_admin_quests`: admins only; an added quest skips the writer and isn't counted in the six; one being played can't be removed.
+  - `test_admin_quests`: admins only; an added quest skips the writer and isn't counted in the eight; one being played can't be removed.
   - `test_first_look_answers_in_time`: `/quest board` answers at once, and new quests are posted when they're written.
   - `test_the_command_tree` gains `quest`.
 - [ ] **Step 2: Run them.** Expected: FAIL.
@@ -314,10 +316,10 @@ Whatever happens, they keep what they found in fights. The board never offers an
 
 - [ ] **Step 1: Write failing tests.**
   - `test_the_quest_line`: board writing, turns, fight rounds and the wrap-up count; a campaign's don't. The total is unchanged.
-  - `test_the_stop`: at 80% the last seat is refused with a reason, and a running quest goes on.
-  - `test_quests_dry_run`: reproducible, free, and shows in order: the board, a newcomer refused, a safe solo won with its reward and lead, a Deadly solo's warning, a duo with a lethal fight, `/session start` refused meanwhile, a quest left in silence, the campaign DM hearing of a lead, and the spend line.
+  - `test_the_stop`: at 80% a solo's Join and an adventure's start are refused with a reason, and a running quest goes on.
+  - `test_quests_dry_run`: reproducible, free, and shows in order: the board, a newcomer refused, a safe solo won with its reward and lead, a Deadly solo's warning, an adventure started by 2 with a lethal fight, `/session start` refused meanwhile, a quest left in silence, the campaign DM hearing of a lead, and the spend line.
 - [ ] **Step 2: Implement.**
-- [ ] **Step 3: README, runbook and roadmap.** The README gains a Quests section, including who can die, and says a campaign needs 2 players. The runbook says to run `/admin setup` again for the new channel. The roadmap marks 17 built and 18 next, and settles its open questions for quests, with the owner's lengths for a quest and a campaign adventure.
+- [ ] **Step 3: README, runbook and roadmap.** The README gains a Quests section, including who can die, and says a campaign needs 2 players. The runbook says to run `/admin setup` again for the new channel. The roadmap marks 17 built and 18 next, and settles its open questions for quests, replaces the four sizes with solo and adventure, with the owner's lengths for a quest and a campaign adventure.
 - [ ] **Step 4: Run** the full suite and ruff. Read the dry run's output. Commit: `feat: quest spending, the dry run and readme`.
 - [ ] **Step 5: One fresh review of the whole branch,** then fix what it finds, each fix with a test seen failing first.
 - [ ] **Step 6: Push and open one PR, with the owner's go-ahead.**
@@ -332,8 +334,8 @@ Whatever happens, they keep what they found in fights. The board never offers an
 
 ## After Jan 23, with the owner
 
-1. Run `/admin setup` for the new channel, then `/quest board`. Read the six quests: do they fit Aetheris, and is anything invented that shouldn't be?
-2. Play one safe solo and one duo quest. Check that each takes about an hour or more, tells you something about your character, and that the DM calls `finish_quest` by itself.
+1. Run `/admin setup` for the new channel, then `/quest board`. Read the eight quests: do they fit Aetheris, and is anything invented that shouldn't be?
+2. Play one safe solo and one adventure for two. Check that each takes about an hour or more, tells you something about your character, and that the DM calls `finish_quest` by itself.
 3. Compare `/admin spend` with the estimate above.
 
 ## Not in this plan (ledger if touched)
