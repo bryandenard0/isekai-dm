@@ -18,10 +18,14 @@ GROUPS = {
     "Things and gold": ("inventory", "item", "shop", "buy", "sell"),
     "In a fight": ("move", "attack", "cast", "ability", "do", "plan", "board", "hound"),
     "Player against player": ("duel",),
-    "Help": ("credits",),
+    "Help": ("ticket", "credits"),
 }
 COMMANDS_INTRO = ("# Commands\nType any of these here, or in your party's thread. Type / to see them all as you write. In your "
                   "party's thread you can mostly just say what your character does.")
+
+TICKET_DESK = ("# Tickets\nPress a button and say what happened. It opens a private thread that only you and the admins can "
+               "read. Neither the bot nor the AI keeps what you write there.\n\nYou can have 3 open at once. When it's "
+               "sorted, press Close in the thread.")
 
 
 def read_notice(path: str | Path) -> tuple[str, str]:

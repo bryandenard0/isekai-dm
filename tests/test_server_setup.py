@@ -310,6 +310,25 @@ def test_a_channel_i_cant_post_in(words):
     assert "couldn't" not in _run(guild, FakeMember(1), words, store) and len(channel(guild, "faq").posts) == 3
 
 
+def test_the_ticket_desk(words):
+    guild, store = FakeGuild(), SqliteStore()
+    _run(guild, FakeMember(1), words, store)
+    [desk] = channel(guild, "tickets").posts
+    assert [(b.label, b.custom_id) for b in desk.view.children] == [
+        ("Something's broken", "isekai:ticket:7:open:broken"), ("A rules question", "isekai:ticket:7:open:rules"),
+        ("My character or story", "isekai:ticket:7:open:story"), ("Something else (private)", "isekai:ticket:7:open:private")]
+    assert list(store.notices("7")) and store.notices("7")["tickets:0"]["message"] == str(desk.id)
+
+
+def test_admins_can_see(words):
+    """Manage Threads on #tickets shows every private thread there: the admin role and the bot have it, nobody else."""
+    guild = FakeGuild()
+    _run(guild, FakeMember(1), words)
+    ow = channel(guild, "tickets").overwrites
+    assert {who.name if isinstance(who, FakeRole) else "bot" for who, o in ow.items() if o.manage_threads} == {"isekai-admin", "bot"}
+    assert ow[guild.default_role].create_private_threads is False and ow[guild.default_role].send_messages_in_threads is True
+
+
 def test_missing_permissions(words):
     guild, store = FakeGuild(forbid=True), SqliteStore()
     _run(guild, FakeMember(1), words, store)

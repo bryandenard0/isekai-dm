@@ -77,6 +77,10 @@ def test_every_command_is_listed(tree):
     assert "/admin" not in said and all(len(p) < 2000 for p in command_posts(tree))
 
 
+def test_ticket_help_is_listed(tree):
+    assert "`/ticket open`" in "\n".join(command_posts(tree))
+
+
 def test_the_texts_are_true(tree):
     real = {name for name, _ in commands(tree.get_commands())}
     s = Settings()
