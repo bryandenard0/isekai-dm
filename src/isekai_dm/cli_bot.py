@@ -917,6 +917,12 @@ class TournamentClient:
         return text_result(AFTERMATH[(self.after - 1) % len(AFTERMATH)], WARM)
 
 
+def pictured(r: Reply) -> str:
+    """What a demo prints for a picture."""
+    what = "the board" if r.image_name != "level-up.png" else "the level-up card" if r.dm else "the level-up cards"
+    return f"🖼️ [{what}, as an image]"
+
+
 def tournament_dry_run(seed: int = DM_SEED) -> None:
     """Two milestone level-ups with their Status Updates, then the tutorial's tournament: the format vote, the
     bracket, and the matches played out by command."""
@@ -937,7 +943,7 @@ def tournament_dry_run(seed: int = DM_SEED) -> None:
                     else "   [#Lanterns thread] " if r.channel else "   ")
             lines = r.text.split("\n") if r.text else []
             if r.image:
-                lines.append("🖼️ [the board, as an image]")
+                lines.append(pictured(r))
             for i, line in enumerate(lines):
                 print(f"{head if i == 0 else '   '}{line}")
             if r.buttons:
@@ -1087,7 +1093,7 @@ def death_dry_run(seed: int = DEATH_SEED) -> None:
                     else "   [#Lanterns thread] " if r.channel else "   ")
             lines = r.text.split("\n") if r.text else []
             if r.image:
-                lines.append("🖼️ [the board, as an image]")
+                lines.append(pictured(r))
             for i, line in enumerate(lines):
                 print(f"{head if i == 0 else '   '}{line}")
             if r.buttons:

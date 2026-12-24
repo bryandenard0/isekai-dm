@@ -1343,7 +1343,7 @@ class BotCore:
         else:
             posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)
         out = [r for text in posts for r in _replies(text, channel=turn.thread)]
-        out += [r for player, text in self.dm.take_private() for r in _replies(text, dm=player)]
+        out = self._with_cards(turn.server, out, self.dm.take_levels())
         if turn.wrapup:
             return out
         self._prizes += self.dm.take_given()
@@ -2689,6 +2689,29 @@ class BotCore:
             return replies
         from isekai_dm.present.item_image import item_strip
         return [*replies[:-1], replace(replies[-1], image=item_strip(self.srd, items), image_name="treasure.png")]
+
+    def _with_cards(self, server: str, posts: list[Reply], ups: list) -> list[Reply]:
+        """A milestone's posts with everyone's cards under the last line about it, then each player's own card and
+        Status Update, privately. Without the pictures if they can't be drawn."""
+        cards, together = {}, None
+        if ups:
+            try:
+                from isekai_dm.present import level_card
+                faces = portraits.portraits_of(self.store, self.gallery, server, [u.name for u in ups])
+                cards = {u.player: level_card.level_card(self.srd, u.before, u.after, faces.get(u.name), u.awakened)
+                         for u in ups}
+                together = level_card.party_cards(list(cards.values()))
+            except Exception:                            # a picture must never cost them their level-up
+                log.exception("Couldn't draw the level-up cards on %s", server)
+                cards = {}
+        lines = {f"⬆️ {u.name} reaches level {u.level}." for u in ups} | {f"🌀 {u.name}'s Gift awakens." for u in ups}
+        at = max((n for n, r in enumerate(posts) if r.text in lines), default=None)
+        if together and at is not None:
+            posts = [*posts[:at], replace(posts[at], image=together, image_name="level-up.png"), *posts[at + 1:]]
+        own = [r for u in ups for r in (
+            *([Reply("", dm=u.player, image=cards[u.player], image_name="level-up.png")] if u.player in cards else []),
+            *_replies(u.update, dm=u.player))]
+        return [*posts, *own]
 
     def _with_prizes(self, replies: list[Reply]) -> list[Reply]:
         """The same posts, with the prizes just won under the last one that names a prize."""

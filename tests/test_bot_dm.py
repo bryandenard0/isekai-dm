@@ -474,9 +474,9 @@ def test_a_milestone_levels_everyone_and_sends_status_updates(srd, world):
     assert posts[:3] == ["⬆️ Kaito reaches level 2.", "⬆️ Mira reaches level 2.", "⬆️ Goro reaches level 2."]
     assert posts[-1] == "Something settles in each of you."
     assert all(world.character_of("g", p).level == 2 for p in ("u1", "u2", "u3"))   # Goro is absent, still levels
-    private = dm.take_private()
-    assert [p for p, _ in private] == ["u1", "u2", "u3"] and private[0][1].startswith("⬆️ Level 2 Rogue")
-    assert dm.take_private() == []
+    ups = dm.take_levels()
+    assert [u.player for u in ups] == ["u1", "u2", "u3"] and ups[0].update.startswith("⬆️ Level 2 Rogue")
+    assert [(u.before.level, u.after.level) for u in ups] == [(1, 2)] * 3 and dm.take_levels() == []
     answer = client.requests[1].messages[-1]["content"][0]
     assert answer["is_error"] is False and "Kaito reached level 2" in answer["content"]
     assert active_session(world, "g", "Lanterns")["milestone"] is True

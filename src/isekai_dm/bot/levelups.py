@@ -384,7 +384,9 @@ class LevelUp:
     name: str
     level: int
     update: str          # the private Status Update
-    awakened: str | None = None     # the Gift that awakened, if one did
+    awakened: str | None     # the Gift that awakened, if one did
+    before: Character        # for the card
+    after: Character
 
 
 def level_cap(profile: dict) -> int:
@@ -461,7 +463,7 @@ def milestone(srd: Srd, store, server: str, party_name: str) -> list[LevelUp]:
         change_profile(store, server, ch.name, lambda p, now=told, r=record: p.update(awakened=now, picks=r))
         out.append(LevelUp(player, ch.name, new.level,
                            status_update(srd, ch, new, picks.reasons, awakening=awakening),
-                           g.name if awakening else None))
+                           g.name if awakening else None, ch, new))
     session = store.load_session(server, party_name)
     session["milestone"] = True
     store.save_session(server, party_name, session)
