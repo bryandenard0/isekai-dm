@@ -260,5 +260,4 @@ def status_tour(srd: Srd, ch: Character) -> str:
 
 
 def arrival_text(ch: Character) -> str:
-    return (f"{ch.name} opens their eyes in Aetheris. Find a party with /party create, or ask a leader for an "
-            "invite.")
+    return f"{ch.name} opens their eyes in Aetheris."

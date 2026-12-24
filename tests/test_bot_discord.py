@@ -157,7 +157,7 @@ def test_the_command_tree(core):
         "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
         "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin door", "admin newcomers", "admin spend", "admin tickets", "ticket open", "ticket close", "journal",
         "admin place edit", "admin place repaint", "admin place undo", "admin place remove", "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
-        "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
+        "tutorial", "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
         "board", "map", "look", "bracket", "senpai", "portrait", "admin setup", "ability", "quest board", "quest take", "quest start", "quest leave", "admin quest add", "admin quest remove", "hound", "inventory", "item wear", "item remove",
         "item attune", "item look", "item use", "item give", "item pay", "shop", "buy", "sell"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
@@ -179,6 +179,30 @@ def test_party_create_makes_a_public_thread_under_adventures(core):
     assert adventures.threads == [("Lanterns", discord.ChannelType.public_thread)]
     assert core.store.load_party("7", "Lanterns")["thread"] == "1000"
     assert "Party Lanterns created" in i.sent[0][1]
+
+
+def test_the_tutorial_begins_in_its_new_thread(core):
+    adventures, thread = FakeChannel(5), FakeChannel(1000)
+    asyncio.run(run_command(core, interaction(), "pregen", name="Kaito"))
+    i = interaction(channels=[adventures], client=FakeClient(channels=[thread]))
+    asyncio.run(run_command(core, i, "tutorial"))
+    assert adventures.threads == [("Kaito's Tale", discord.ChannelType.public_thread)]
+    assert i.sent[0][2] and "<@1>" in thread.sent[0] and any("Session started" in t for t in thread.sent)
+
+
+def test_the_button_to_start_alone(core):
+    adventures, tale, void = FakeChannel(5), FakeChannel(1000), FakeChannel(9)
+    client = FakeClient(core, channels=[tale, void])
+    asyncio.run(run_command(core, interaction(), "pregen", name="Kaito"))
+    item = discord.ui.Button(label="Start on my own", custom_id="isekai:solo:7:1:alone:9")
+    i = interaction(channels=[adventures], client=client)
+
+    async def press():
+        match = CoreButton.__discord_ui_compiled_template__.fullmatch(item.custom_id)
+        await (await CoreButton.from_custom_id(i, item, match)).callback(i)
+    asyncio.run(press())
+    assert len(adventures.threads) == 1 and any("Session started" in t for t in tale.sent)
+    assert "<#1000>" in void.sent[-1] and void.archived
 
 
 def test_party_create_without_the_channel_says_so(core):

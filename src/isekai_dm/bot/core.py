@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, quests, raids, scenes, shops, tickets
+from isekai_dm.bot import BotError, duels, inventory, portraits, quests, raids, scenes, shops, tickets, tutorial
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -348,6 +348,8 @@ class BotCore:
         self.senpai = load_cast(settings.senpai_file, srd) if senpai is None else senpai     # (): no one has any
         self.batcher = Batcher(settings.batch_seconds, settings.batch_max_seconds)
         self._where: dict[str, tuple[str, str]] = {}     # thread -> (server, party name), for open batches
+        self._beginning: dict[tuple[str, str], tuple[str, str, float]] = {}   # (server, party) -> a tutorial whose
+        # thread is being made: the player, the White Void it was asked for in, and when
         self._openings: list[Turn] = []                  # sessions started since the last tick
         self._prizes: list[Item] = []                    # just won, waiting for the post that names them
         self._plans: list[Turn] = []                     # fighters' messages waiting to be read into plans
@@ -653,10 +655,16 @@ class BotCore:
         out = _replies(lead, channel=c["thread"]) if lead else []
         out += self._sheet(server, ch, channel=c["thread"])
         out += _replies(status_tour(self.srd, ch), channel=c["thread"])
-        arrival = _replies(arrival_text(ch), channel=c["thread"], nick=ch.name, class_index=ch.class_index)
-        if self.painter and load_profile(self.store, server, ch.name)["appearance"].strip():
-            return out + arrival + [self._offer(server, player, ch.name, thread=c["thread"])]
-        return out + arrival[:-1] + [replace(arrival[-1], archive=True)]
+        out += _replies(arrival_text(ch), channel=c["thread"], nick=ch.name, class_index=ch.class_index)
+        painting = self.painter and load_profile(self.store, server, ch.name)["appearance"].strip()
+        if painting:
+            out.append(self._offer(server, player, ch.name, thread=c["thread"]))
+        if tutorial.undecided(self.store, server, player):        # its thread stays open for the answer
+            key = f"isekai:solo:{server}:{player}"
+            return [*out, Reply(tutorial.HOW_TO_BEGIN, channel=c["thread"], buttons=(
+                Button("Start on my own", f"{key}:alone:{c['thread']}", "success"),
+                Button("Find a party", f"{key}:party:{c['thread']}")))]
+        return out if painting else [*out[:-1], replace(out[-1], archive=True)]
 
     # --- portraits (Plan 16) ----------------------------------------------------------------------
     def _offer(self, server: str, player: str, name: str, thread: str = "") -> Reply:
@@ -744,7 +752,8 @@ class BotCore:
                 return [Reply(f"✔️ You kept the {action} one.", edit=True), self._portrait_reply(server, player, name)]
             if action == "later":
                 bye = "You can be painted any time: /portrait."
-                return ([Reply("🎨 Not now.", edit=True), Reply(bye, channel=what, archive=True)] if what
+                return ([Reply("🎨 Not now.", edit=True),
+                         Reply(bye, channel=what, archive=self._begun(server, player))] if what
                         else [Reply(f"🎨 {bye}", edit=True)])
             return self._start_painting(server, player, action, what)
         except BotError as e:
@@ -768,7 +777,8 @@ class BotCore:
         """Make the painting a press, a command or the DM asked for. Slow (up to two minutes), so it runs in the artist's own thread."""
         if isinstance(job, scenes.SceneJob):
             return self._paint_scene(job)
-        where = {"channel": job.thread, "archive": True} if job.thread else {"ephemeral": True}
+        where = ({"channel": job.thread, "archive": self._begun(job.server, job.player)} if job.thread
+                 else {"ephemeral": True})
         try:
             png = portraits.paint(self.store, self.gallery, self.painter, self.settings, job, self.clock())
         except BotError as e:
@@ -904,8 +914,56 @@ class BotCore:
         c = set_draft(self.store, server, player, draft)
         return self._void_posts(server, player, c, lead=lead)
 
-    def thread_created(self, server: str, party_name: str, thread_id: str) -> None:
+    def thread_created(self, server: str, party_name: str, thread_id: str) -> list[Reply]:
+        """A party's thread is there. If it's for the tutorial of one player, their first session begins in it."""
         set_thread(self.store, server, party_name, thread_id)
+        asked = self._beginning.pop((server, party_name), None)
+        if asked is None:
+            return []
+        player, void, _when = asked
+        out = _replies(tutorial.HOW_TO.format(who=f"<@{player}>"), channel=thread_id)
+        out += [replace(r, channel=thread_id, ephemeral=False) for r in self.command(server, player, "session_start")]
+        if void:
+            out.append(Reply(f"🧭 Your story begins in <#{thread_id}>.", channel=void, archive=True))
+        return out
+
+    # --- the tutorial for one ------------------------------------------------------------------
+    def _begun(self, server: str, player: str) -> bool:
+        """The White Void has nothing left to ask them: how to begin is settled."""
+        return not tutorial.undecided(self.store, server, player)
+
+    def _cmd_tutorial(self, server, player, void: str = ""):
+        now = self.clock()
+        with self.store.locked():
+            party = tutorial.party_for(self.store, server, player)
+            if not party.get("thread"):
+                key = (server, party["name"])
+                if key in self._beginning and now - self._beginning[key][2] < tutorial.OPENING:
+                    raise BotError(tutorial.OPENING_NOW)
+                self._beginning[key] = (player, void, now)
+                return [Reply("🧭 Your story is opening. I'll call you there.", ephemeral=True, thread=party["name"])]
+        first, *rest = self._cmd_session_start(server, player)
+        out = [replace(first, text=f"{first.text}\n➡️ {tutorial.place(party)}"), *rest]
+        if void:
+            out.append(Reply(f"🧭 Your story goes on in {tutorial.place(party)}.", channel=void, archive=True))
+        return out
+
+    def _solo_press(self, server: str, player: str, custom_id: str) -> list[Reply]:
+        """How a new character begins: alone, or by finding a party."""
+        try:
+            _prefix, _kind, target, owner, choice, void = custom_id.split(":", 5)
+        except ValueError:
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        if target != server or owner != player:
+            return [Reply("That isn't your choice to make.", ephemeral=True)]
+        if choice == "party":
+            return [Reply("✔️ Find a party", edit=True),
+                    Reply(tutorial.FIND_A_PARTY.format(finder=self.settings.party_finder_channel), channel=void,
+                          archive=True)]
+        try:
+            return [Reply("✔️ Start on my own", edit=True), *self._cmd_tutorial(server, player, void)]
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
 
     def _cmd_party_invite(self, server, player, invitee: str):
         party = invite(self.store, server, player, invitee)
@@ -1145,6 +1203,8 @@ class BotCore:
             return self._duel_press(server, player, custom_id)
         if custom_id.startswith("isekai:quest:"):
             return self._quest_press(server, player, custom_id)
+        if custom_id.startswith("isekai:solo:"):
+            return self._solo_press(server, player, custom_id)
         if custom_id.startswith("isekai:art:"):
             return self._art_press(server, player, custom_id, is_admin)
         try:

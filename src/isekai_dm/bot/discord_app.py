@@ -596,7 +596,7 @@ async def open_thread(core: BotCore, interaction, r: Reply) -> None:
                 raise
             log.warning("Couldn't open a duel's thread: %s", e)
     if not r.duel:
-        core.thread_created(server, r.thread, str(thread.id))
+        await post_replies(interaction.client, core.thread_created(server, r.thread, str(thread.id)))
     elif thread is None:
         await send_replies(interaction, core.duel_abandoned(server, r.duel))
     else:
@@ -788,7 +788,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|quest|welcome|ticket|door|newcomer):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|solo|quest|welcome|ticket|door|newcomer):(?P<rest>.+)"):
     """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 
@@ -885,6 +885,10 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
         await run(interaction, "withdraw")
 
     party = app_commands.Group(name="party", description="Parties of 1 to 8 players")
+
+    @app_commands.command(name="tutorial", description="Learn the game on your own, with a Senpai; later, play on")
+    async def tutorial(interaction: discord.Interaction) -> None:
+        await run(interaction, "tutorial")
 
     @party.command(name="create", description="Create a party; you lead it")
     async def party_create(interaction: discord.Interaction, name: str) -> None:
@@ -1292,7 +1296,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
 
     for cmd in (character, party, session, quest, duel, here, status, inventory, item_group, look, map_, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
-                senpai, portrait, ticket):
+                senpai, portrait, ticket, tutorial):
         tree.add_command(cmd)
     return tree
 

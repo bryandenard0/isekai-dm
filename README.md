@@ -40,7 +40,7 @@ To run it on your own test server:
 
 With Docker installed, `docker compose up --build` runs the bot with Postgres instead. The Postgres store tests run when `ISEKAI_TEST_DATABASE_URL` points at an empty test database.
 
-Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/quest board|take|start|leave`, `/ticket open|close`, `/credits`, and for admins `/admin gift off|on`, `/admin gifts`, `/admin claims`, `/admin tickets`, `/admin spend`.
+Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite|join|leave|roster`, `/tutorial`, `/here`, `/session start|end`, `/quest board|take|start|leave`, `/ticket open|close`, `/credits`, and for admins `/admin gift off|on`, `/admin gifts`, `/admin claims`, `/admin tickets`, `/admin spend`.
 
 ### Welcome and help
 
@@ -253,9 +253,20 @@ The DM records each place as the party arrives: what it looks like, which way it
 
 `isekai-dm bot --dry-run places` shows it all offline, and `--boards DIR` saves the pictures and maps.
 
+### The tutorial for one
+
+Someone whose character hasn't graduated can play without a party. The White Void ends by asking how to begin: **Start on my own** or **Find a party**. **`/tutorial`** starts alone at any time, and starts the next session too.
+
+- It's an ordinary party of one, named for the character, with its own thread, a Senpai, milestones and a tournament at level 3. `/party invite` brings a friend in.
+- **Fights:** one enemy at level 1. From level 2, one enemy, or two worth 50 XP or less together. The engine refuses more. `tests/test_solo_balance.py` plays all 14 classes through such fights.
+- The DM is told there's one player, so it sets no problem that takes two.
+- It costs about as much AI for one player as for a party. Everything stays within the monthly limit.
+
+`isekai-dm bot --dry-run solo` shows it offline.
+
 ### Quests
 
-A campaign builds the party's story. Quests build each character's: short adventures from the board in `#adventurers-guild`, for graduates, alone or with friends from any party. **A campaign session needs at least 2 members;** a solo quest is how you play alone.
+A campaign builds the party's story. Quests build each character's: short adventures from the board in `#adventurers-guild`, for graduates, alone or with friends from any party. **A campaign session needs at least 2 members** once you've graduated; a solo quest is then how you play alone. Before that, there's the tutorial for one.
 
 - **One board for everyone:** 4 solo quests and 4 adventures for 2 to 4 players, written from the world as play has left it. When there are gaps, looking at **`/quest board`** fills them, at most once a day. A quest nobody takes comes down after 14 days.
 - **Joining:** press **Join** on a quest's post, or use **`/quest take`**. A solo quest starts at once. An adventure starts when its fourth player joins, or when anyone in it presses **Start** once there are 2. **`/quest leave`** gives up your place, or the quest.

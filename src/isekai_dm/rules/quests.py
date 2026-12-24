@@ -19,6 +19,7 @@ SOLO_FIGHTS = 2                                    # the most in a solo quest
 SOLO_ENEMIES = 1                                   # against someone alone, a second enemy decides the fight
 RAID_SHARE, RAID_FIGHTS = 0.35, 2                  # a raid's guards: their part of the budget, and the fights with them
 RAID_COINS, RAID_PER_ITEM = 2.0, 3                 # what a raid pays: one Rare item, and one Uncommon for every three
+PAIR_XP = 50                                       # the most two enemies may be worth against one newcomer
 COINS = {"easy": 0.25, "normal": 0.5, "hard": 0.75, "deadly": 1.5}      # in average campaign fights
 
 

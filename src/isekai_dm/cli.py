@@ -605,13 +605,13 @@ def main(argv: list[str] | None = None) -> int:
     bot.add_argument("scene", nargs="?", choices=("party", "admin", "dm", "story", "teach", "void", "fight",
                                                         "tournament", "death", "abilities", "levels", "classes", "hound",
                                                         "casters", "treasure", "duels", "senpai", "art",
-                                                        "places", "quests", "raids", "welcome"),
+                                                        "places", "quests", "raids", "welcome", "solo"),
                      default="party",
                      help="With --dry-run: a party's evening (default), the admin desk, an evening with the DM, "
                           "story memory across two sessions, teaching, the White Void, a fight, or levelling up "
                           "and the tournament, death for graduates, class abilities, levels 4 and 5, the two "
                           "homebrew classes, a Pugilist's hound and the Dread Hand, enemies that cast spells, treasure, "
-                          "shops and prizes, duels between players, the Senpai, portraits, or places and maps.")
+                          "shops and prizes, duels between players, the Senpai, portraits, places and maps, or the tutorial for one.")
     bot.add_argument("--boards", default=None, metavar="DIR",
                      help="With --dry-run fight or art: save every picture it posts into this folder.")
     bot.add_argument("--live-check", action="store_true",
@@ -686,6 +686,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "bot" and args.dry_run and args.scene == "senpai":
         from isekai_dm.cli_senpai import senpai_dry_run
         senpai_dry_run()
+    elif args.command == "bot" and args.dry_run and args.scene == "solo":
+        from isekai_dm.cli_solo import solo_dry_run
+        solo_dry_run()
     elif args.command == "bot" and args.dry_run and args.scene == "welcome":
         from isekai_dm.cli_welcome import welcome_dry_run
         welcome_dry_run()
