@@ -17,11 +17,11 @@ Try it offline first: `isekai-dm bot --dry-run` plays a scripted session (a part
 To run it on your own test server:
 
 1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
-2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History, Attach Files (the battle board is posted as an image) Manage Threads (so admins can see tickets, and closed ones are locked) and Manage Nicknames (so players go by their character's name). In Server Settings → Roles, put the bot's role above the players' roles, or it can't rename them.
+2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History, Attach Files (the battle board is posted as an image), Manage Threads (so admins can see tickets, and closed ones are locked), Manage Messages (so only the players in an adventure can type in its thread) and Manage Nicknames (so players go by their character's name). In Server Settings → Roles, put the bot's role above the players' roles, or it can't rename them.
 3. Channels: once the bot is running (step 5), the server owner runs `/admin setup`. It needs **Manage Channels** for that one run, and **Manage Roles** for good (it gives players their roles). It creates what is missing, in an **Isekai** category:
    - `#welcome-to-aetheris`, `#faq`, `#commands` and `#tickets`: where a new player starts ([Welcome and help](#welcome-and-help)). `WELCOME_CHANNEL`, `FAQ_CHANNEL`, `COMMANDS_CHANNEL` and `TICKETS_CHANNEL` rename them.
    - `#patch-notes` and `#the-tavern` (`PATCH_NOTES_CHANNEL`, `TAVERN_CHANNEL`): what's new, and a place just to talk.
-   - `#adventures`: party threads, where sessions are played.
+   - `#adventures`: party threads, where sessions are played. Everyone can read them, but only the party can type: the bot removes other people's messages and tells them why. Admins can type anywhere, players whose character fell there can still say goodbye, and duels are open to the crowd.
    - `#adventurers-guild` (`QUEST_CHANNEL`): the quest board; each quest is played in a thread under it.
    - `#white-void`: private character-creation threads. Only made when `VOID_CHANNEL` is set (for example `white-void`); otherwise those threads open in `#adventures`.
    - `#party-finder` (`PARTY_FINDER_CHANNEL`): players looking for a party post here.

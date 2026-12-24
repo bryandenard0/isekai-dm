@@ -15,6 +15,12 @@ def rested_name(label: str) -> str:
     return label.rsplit(" (", 1)[0] if label.endswith(")") else label
 
 
+def _keep_a_voice(store, server: str, party: dict | None, player: str, why: str) -> None:
+    """The fallen may go on typing in the thread they fell in, to say goodbye."""
+    if why == "fallen" and party is not None and player not in party.get("fallen", ()):
+        store.save_party(server, {**party, "fallen": [*party.get("fallen", ()), player]})
+
+
 def leave_the_world(store, server: str, player: str, name: str, now: float, log_line: str,
                     why: str = "fallen") -> str:
     """Shared by retiring and dying: out of the party and any quest (with `log_line` in its log), the Gift back to the pool, and the
@@ -23,7 +29,8 @@ def leave_the_world(store, server: str, player: str, name: str, now: float, log_
     party = party_of(store, server, player)
     if party is not None:
         store.append_log(server, party["name"], now, "note", "bot", log_line)
-        leave(store, server, player)
+        left, _note = leave(store, server, player)
+        _keep_a_voice(store, server, left, player, why)
     for group in (quest_group(store, server, player), raid_seat(store, server, player)):
         if group is None:
             continue
@@ -31,6 +38,8 @@ def leave_the_world(store, server: str, player: str, name: str, now: float, log_
         group = leave_group(store, server, group, player)
         if not group["members"] and store.load_quest(server, group["quest"])["status"] == "open":
             store.delete_party(server, group["name"])        # nobody waits for it now
+        else:
+            _keep_a_voice(store, server, group, player, why)
     pool = store.load_pool(server)
     pool.died(name)
     store.save_pool(server, pool)

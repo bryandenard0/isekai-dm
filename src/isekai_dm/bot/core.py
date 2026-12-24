@@ -1307,6 +1307,12 @@ class BotCore:
         return _replies("\n".join(lines), ephemeral=True)
 
     # --- party chat --------------------------------------------------------------------------
+    def outsider(self, server: str, player: str, thread_id: str) -> bool:
+        """Whether this is an adventure's thread and they're not in it: they may read along, not type. Those who fell in
+        it may still say goodbye. A duel has no party, so its crowd can cheer."""
+        party = party_by_thread(self.store, server, thread_id)
+        return party is not None and player not in (*party["members"], *party.get("fallen", ()))
+
     def message(self, server: str, player: str, thread_id: str, text: str) -> list[Reply]:
         """A message in a channel the bot can read. Saved and batched in a party thread with a session; else ignored.
         Never answers directly: the batch reply comes from tick()."""

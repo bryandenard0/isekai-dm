@@ -1,6 +1,12 @@
 # Patch notes
 The bot posts these in #patch-notes, one message for each heading below. Newest first. Add a new one at the top; the bot posts it when it next starts. Each heading must be different, and a note can be up to 1,900 letters.
 
+## 24 December 2026: Your adventure, your words
+**New**
+- **Only the players in an adventure can type in its thread.** Everyone can still read along. If you type in someone else's, your message is removed and sent back to you privately.
+- **Fallen, not silent:** if your character dies, you can still say goodbye in that thread.
+- Duels are open to the crowd, and #the-tavern is there for talking about it all.
+
 ## 24 December 2026: Play the tutorial alone
 **New**
 - **No party? No problem:** `/tutorial` starts your own story, with a Senpai at your side. Use it again to play on another day.

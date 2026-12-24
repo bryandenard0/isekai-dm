@@ -16,7 +16,7 @@ from isekai_dm.bot.store import TABLES, SqliteStore
 
 FILES = ("lore/welcome.md", "lore/faq.md")
 QUESTIONS = """Do I need to know D&D? · How do I make a character? · Can I play alone? · Can I have more than one character? · Where can we just talk?
-How do I say what I do? · Who rolls the dice? · How long is a session? · What if I miss one? · What's the difference between a quest and a campaign?
+How do I say what I do? · Can I read other people's adventures? · Who rolls the dice? · How long is a session? · What if I miss one? · What's the difference between a quest and a campaign?
 Can my character die? · What happens then? · Can players fight each other?
 How do I level up? · What is a Gift, and can I change it? · How do I get gold and items? · How do portraits work?
 Is the DM a real person? · Why has the DM stopped answering? · What does the bot do with what I write? · Something's wrong. Who do I tell?"""

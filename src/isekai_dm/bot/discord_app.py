@@ -70,6 +70,35 @@ def can_run_setup(guild, member, settings: Settings) -> bool:
             or has_admin_role(member, settings))
 
 
+HUSH_SECONDS = 600                      # how long before someone is told again why their messages go
+HUSHED = ("Only the players in {thread} can type there, so I removed your message. You're welcome to read along{tavern}.")
+
+
+async def hush(message, settings: Settings, tell: bool) -> bool:
+    """Remove an outsider's message from an adventure's thread, and (if `tell`) say why: privately, with their words
+    given back, or in a note that soon goes. Returns whether it's gone."""
+    try:
+        await message.delete()
+    except discord.NotFound:                 # someone else was quicker
+        pass
+    except TROUBLE as e:
+        log.warning("Couldn't remove an outsider's message (error %s). Does my role have Manage Messages?", _code(e))
+        return False
+    if not tell:
+        return True
+    tavern = discord.utils.get(message.guild.text_channels, name=settings.tavern_channel)
+    why = HUSHED.format(thread=message.channel.mention, tavern=f", and to talk in {tavern.mention}" if tavern else "")
+    words = f"\n\nYou wrote:\n{message.content[:1500]}" if message.content else ""
+    try:
+        try:
+            await message.author.send(why + words)
+        except discord.Forbidden:            # they take no private messages
+            await message.channel.send(f"{message.author.mention} {why}", delete_after=10)
+    except TROUBLE as e:
+        log.warning("Couldn't tell an outsider why their message went (error %s).", _code(e))
+    return True
+
+
 _setting_up: WeakKeyDictionary = WeakKeyDictionary()       # a lock for each store
 
 
@@ -175,6 +204,11 @@ async def _set_up(guild, member, settings: Settings, store, tree) -> str:
     if not all(tickets.permissions_for(who).manage_threads for who in (role, guild.me)):
         lines.append(f"⚠️ In #{settings.tickets_channel}, give the {settings.admin_role} role and mine Manage Threads. Without "
                      "it the admins can't see tickets, or I can't lock them.")
+    stories = [c for name in dict.fromkeys((settings.adventures_channel, settings.quest_channel))
+               if (c := discord.utils.get(guild.text_channels, name=name)) is not None]
+    if untidy := [f"#{c.name}" for c in stories if not c.permissions_for(guild.me).manage_messages]:
+        lines.append(f"⚠️ Give my role Manage Messages, for {' and '.join(untidy)}. Without it I can't remove what people outside "
+                     "an adventure type in its thread.")
     if too_strong:
         lines.append(f"⚠️ I won't give out {', '.join(too_strong)}: there's a role by that name with permissions that not everyone "
                      "has. Rename it, or take them away, then run /admin setup again.")
@@ -1307,6 +1341,7 @@ class IsekaiBot(discord.Client):
         self.core, self.settings = core, settings
         self.tree = _build_tree(self)
         self._ticker: asyncio.Task | None = None
+        self._hushed: dict[tuple[int, int], float] = {}      # (thread, player) → when they were last told
 
     async def setup_hook(self) -> None:
         self.add_dynamic_items(ClaimButton, CoreButton)
@@ -1324,9 +1359,23 @@ class IsekaiBot(discord.Client):
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or message.guild is None:
             return
+        if (self.core.outsider(str(message.guild.id), str(message.author.id), str(message.channel.id))
+                and not can_run_setup(message.guild, message.author, self.settings)):
+            if not message.is_system():
+                await self._hush(message)
+            return
         replies = self.core.message(str(message.guild.id), str(message.author.id), str(message.channel.id),
                                     message.content)
         await post_replies(self, replies)
+
+    async def _hush(self, message) -> None:
+        now, key = self.core.clock(), (message.channel.id, message.author.id)
+        self._hushed = {k: at for k, at in self._hushed.items() if now - at < HUSH_SECONDS}
+        tell = key not in self._hushed
+        if tell:
+            self._hushed[key] = now
+        if not await hush(message, self.settings, tell):
+            self._hushed.pop(key, None)
 
     async def on_raw_thread_delete(self, event: discord.RawThreadDeleteEvent) -> None:
         for r in self.core.thread_deleted(str(event.guild_id), str(event.thread_id)):

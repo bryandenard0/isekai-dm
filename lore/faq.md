@@ -20,6 +20,9 @@ In #the-tavern. There are no commands there, and the DM isn't listening. What's 
 **How do I say what I do?**
 Write it in your party's thread while a session is on: "I ask the ferryman about the bell." In a fight, commands such as `/attack` and `/move` work too, and a message that starts with ( is only table talk.
 
+**Can I read other people's adventures?**
+Yes, open any thread and read along. Only the players in it can type there, so anything else is removed. Talk about it in #the-tavern.
+
 **Who rolls the dice?**
 The game does, by the rules, and your rolls are posted in the thread. The AI tells the story but never makes up a number.
 
