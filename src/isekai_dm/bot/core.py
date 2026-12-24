@@ -64,6 +64,7 @@ from isekai_dm.bot.fights import (
     castable,
     check_steps,
     disengage_first,
+    drop_leavers,
     echo,
     end_fight,
     everyone_planned,
@@ -1292,6 +1293,8 @@ class BotCore:
                 if key in self._rounds or (not doc.get("duel") and active_session(self.store, server, doc["party"]) is None):
                     continue
                 fight = load_fight(self.store, server, doc["party"], now)
+                if fight is not None:
+                    drop_leavers(self.store, server, fight)
                 if fight is not None and round_due(fight, now):
                     self._rounds.add(key)
                     turns.append(Turn(server, doc["party"], fight.thread, fight_round=True))
@@ -1419,6 +1422,7 @@ class BotCore:
         fight = load_fight(self.store, server, party, self.clock())
         if fight is None:
             return []
+        drop_leavers(self.store, server, fight)
         fight.enc.auto_reactions = {n: list(load_profile(self.store, server, n)["reactions_off"])
                                     for n in fight.fighters.values()}        # switches flipped since last round
         idle = [p for p, n in fight.fighters.items() if can_plan(fight, n) and n not in fight.plans]
@@ -2230,7 +2234,9 @@ class BotCore:
                 gone = not group["members"] or session is None
                 if not gone and (now - session["last"] < self.settings.pause_minutes * 60 or (server, name) in self._rounds):
                     continue
-                quests.end_quest(self.srd, self.store, server, quest["id"], "unfinished", now, self.rng)
+                beaten = quest["kind"] == quests.RAID and quest.get("boss_fight") == "won"
+                quests.end_quest(self.srd, self.store, server, quest["id"], "success" if beaten else "unfinished", now,
+                                 self.rng)
                 fight = load_fight(self.store, server, name, now)
                 if fight is not None and not gone:               # it's lost, and the dying still roll
                     out += self._fight_over(server, fight, "enemy")

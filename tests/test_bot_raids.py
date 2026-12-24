@@ -19,6 +19,7 @@ from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.fights import Fight, load_fight, save_fight, start_fight, to_remind
 from isekai_dm.bot.parties import party_of, playing_with, quest_group, raid_seat
 from isekai_dm.bot.store import SqliteStore
+from isekai_dm.combat.hp import apply_damage, heal
 
 core, clock = raidkit.core, raidkit.clock          # its fixtures
 P1, P2, P3, P4, P5, P6, P7, P8 = RAIDERS
@@ -621,3 +622,198 @@ def test_eight_voices(core, clock):
 def test_a_raids_budget():
     assert Settings.from_env({}).raid_token_budget == 1_000_000
     assert Settings.from_env({"RAID_TOKEN_BUDGET": "7"}).raid_token_budget == 7
+
+
+# --- what it wins, costs and leaves behind ---------------------------------------------------------------------
+def down(core, n, *names):
+    """These raiders fall."""
+    f = fight_of(core, n)
+    for name in names or f.fighters.values():
+        apply_damage(f.enc.combatants[name], f.enc.combatants[name].hp, "slashing")
+    save_fight(core.store, G, f)
+    return f
+
+
+def won(core, n, what="The quarry is quiet again."):
+    """The boss falls and the DM ends the raid."""
+    raidkit.boss_fight(core, n)
+    beat(core, n)
+    core.dm.client = play.Talker([play.tool_result("", ("t1", {"outcome": "success", "what": what}, "finish_quest"),
+                                                   usage=play.SMALL), play.text_result("It ends.", play.SMALL)])
+    return core.tick([G])
+
+
+def events(core):
+    return [e for e in core.store.entries(G) if e["kind"] == "event" and not e["name"].startswith("The Fall")]
+
+
+def test_who_is_paid(core):
+    n = raidkit.under_way(core, 6)
+    core.command(G, P6, "quest_leave")
+    start = {p: play.purse(core, p) for p in RAIDERS}
+    out = won(core, n)
+    assert "Reward for The Quarry King" in texts(out) and status(core, n) == ("ended", "success")
+    assert [play.purse(core, p) > start[p] for p in RAIDERS] == [True] * 5 + [False] * 3
+    core.tick([G])
+    now = {p: play.purse(core, p) for p in RAIDERS}
+    core.tick([G])
+    assert now == {p: play.purse(core, p) for p in RAIDERS} and core.store.load_quest(G, n)["owed"] == {}
+
+
+def test_nobody_dies_in_a_win(core):
+    n = raidkit.under_way(core, 5)
+    raidkit.boss_fight(core, n)
+    f = down(core, n, "Kaito", "Mira")
+    for _ in range(5):
+        apply_damage(f.enc.combatants["Kaito"], 500, "slashing", critical=True)
+    save_fight(core.store, G, f)
+    out = beat(core, n)
+    assert "died" not in texts(out)
+    assert [core.store.character_of(G, p).current_hp for p in (P1, P2)] == [1, 1]
+
+
+def test_healed_back_up(core, clock):
+    n, _ = fighting(core, clock)
+    keep_up(core, n)
+    f = down(core, n, "Kaito")
+    heal(f.enc.combatants["Kaito"], 100)
+    save_fight(core.store, G, f)
+    for p in RAIDERS[:5]:
+        core.command(G, p, "do", action="dodge")
+    assert "Kaito takes the Dodge action" in texts(pass_time(core, clock, 1))
+
+
+def test_all_fall(core, clock):
+    n, _ = fighting(core, clock)
+    down(core, n)
+    out = texts(pass_time(core, clock, 1))
+    assert "whole raid has fallen" in out and out.count("death saving throw") >= 10
+    for p, who in zip(RAIDERS[:5], raidkit.WHO, strict=False):
+        ch = core.store.character_of(G, p)
+        assert (ch is None) == (f"✝ {who} has died." in out)
+        assert ch is None or ch.current_hp >= 1
+        assert (core.store.load_entry(G, f"The Fall of {who}") is not None) == (ch is None)
+    assert "✝" in out and any(core.store.character_of(G, p) for p in RAIDERS[:5])     # with this seed, some of each
+    assert core.store.load_quest(G, n)["outcome"] == "failure"
+    core.tick([G])
+    assert status(core, n) == ("ended", "failure")
+
+
+def test_the_last_one_leaves(core, clock):
+    n, _ = fighting(core, clock)
+    down(core, n, "Kaito", "Mira", "Sora", "Rin")
+    assert "Stay until the fight is over" in texts(core.command(G, P1, "quest_leave"))
+    core.command(G, P5, "quest_leave")
+    out = texts(pass_time(core, clock, 1))
+    assert "whole raid has fallen" in out and "Kaito's death saving throw" in out and "Goro's" not in out
+    assert core.store.load_quest(G, n)["outcome"] == "failure" and core.store.character_of(G, P5).current_hp > 1
+
+
+def test_someone_leaves_a_fight_that_goes_on(core, clock):
+    n, _ = fighting(core, clock)
+    keep_up(core, n)
+    core.command(G, P5, "quest_leave")
+    dodge(core, P1, P2, P3, P4)
+    out = texts(pass_time(core, clock, 1))                   # nobody waits for Goro
+    assert "Goro hesitates" not in out and fight_of(core, n).round == 2
+    assert P5 not in fight_of(core, n).fighters
+
+
+def test_silence_kills_no_one(core, clock):
+    n, _ = fighting(core, clock)
+    f = down(core, n, "Kaito")
+    f.deadline = clock.t + 99_999
+    save_fight(core.store, G, f)
+    out = pass_time(core, clock, core.settings.pause_minutes * 60 + 1)
+    assert status(core, n) == ("ended", "unfinished") and "death saving" not in texts(out)
+    assert core.store.character_of(G, P1).current_hp == 1 and not events(core)
+
+
+def test_silence_after_the_boss(core, clock):
+    n = raidkit.under_way(core, 5)
+    raidkit.boss_fight(core, n)
+    beat(core, n)
+    core._plans.clear()                                      # a restart, before the DM could end it
+    before = play.purse(core, P1)
+    pass_time(core, clock, core.settings.pause_minutes * 60 + 1)
+    assert status(core, n) == ("ended", "success") and play.purse(core, P1) > before and events(core)
+
+
+def test_the_event(core):
+    n = raidkit.under_way(core, 8)
+    won(core, n)
+    [e] = events(core)
+    assert e["name"] == "The Quarry King" and e["source"] == f"raid:{n}"
+    assert e["text"] == ("Kaito, Mira and six others brought down Old Grist at Saltmere. The quarry is quiet again.")
+    for _ in range(3):
+        core.tick([G])                                       # the wrap-up fails
+    assert core.store.wrapups(G) == [] and len(events(core)) == 1
+
+
+def test_the_event_of_a_defeat(core, clock):
+    n, _ = fighting(core, clock)
+    down(core, n)
+    pass_time(core, clock, 1)
+    [e] = events(core)
+    assert e["text"] == "Old Grist threw back a raid on Saltmere by Kaito, Mira and three others."
+
+
+def test_the_event_is_written_once(core, srd):
+    n = raidkit.under_way(core, 5)
+    core.store.save_quest(G, {**core.store.load_quest(G, n), "boss_fight": "won"})
+    before = core.store.load_quest(G, n)
+    for _ in range(2):                                       # as if a crash came before the outcome was saved
+        core.store.save_quest(G, before)
+        qs.end_quest(srd, core.store, G, n, "success", core.clock(), random.Random(1))
+    assert not qs.end_quest(srd, core.store, G, n, "success", core.clock(), random.Random(1))
+    assert len(events(core)) == 1
+
+
+def test_the_events_name_is_taken(core):
+    from isekai_dm.bot.bible import admin_add
+    title = "The Long and Terrible Night of the King Beneath the Quarry"          # 58 letters
+    admin_add(core.store, G, "1", "place", title, "An inn.", 1.0)
+    n = raidkit.under_way(core, 5, title=title)
+    won(core, n)
+    [e] = events(core)
+    assert e["name"].endswith(f" (raid {n})") and len(e["name"]) <= 60 and e["name"].startswith("The Long")
+    assert core.store.load_entry(G, title)["text"] == "An inn."
+
+
+def test_long_names():
+    names = [f"Aramantha the {i} Seventh Daughter of the Old Salt Road" for i in range(8)]
+    quest = {"boss_name": "The King of All That Creeps Under a Hill",
+             "place": "The Mill at the End of the Old North Road"}
+    for outcome in ("success", "failure"):
+        text = rs.event_text(quest, names, "word " * 80, outcome)
+        assert len(text.split()) <= 60 and "Hill" in text and "Road" in text
+    short = rs.event_text(quest, ["Kaito", "Mira", "Sora"], "", "success")
+    assert short.startswith("Kaito, Mira and one other brought down The King")
+    assert rs.event_text(quest, ["Kaito", "Mira"], None, "success").startswith("Kaito and Mira brought")
+    assert rs.event_text(quest, ["Kaito"], "", "success").startswith("Kaito brought")
+
+
+def test_the_campaigns_hear(core):
+    campaign(core, P1, P6)
+    campaign(core, P2, P7, name="Foxes")
+    n = raidkit.under_way(core, 5)
+    play.say(core, P1, "I climb.", "I listen.", "I go in.")
+    won(core, n)
+    leads = [{"character": "Kaito", "kind": "rival", "text": "Grist has a son."},
+             {"character": "Mira", "kind": "lead", "text": "Wen owes her."}]
+    play.write_up(core, play.json_result(play.account(leads=leads), play.SMALL))
+    assert "Grist has a son." in core.store.read_log(G, "Lanterns")[-1].text
+    assert "Wen owes her." in core.store.read_log(G, "Foxes")[-1].text
+    session(core, "Lanterns", (P1, P6))
+    core.dm.client = play.Talker([])
+    core.dm.turn(G, "Lanterns", ["Kaito: I'm back."])
+    assert "brought down Old Grist at Saltmere" in str(core.dm.client.requests[-1].system)
+
+
+def test_no_levels_ever(core):
+    n = raidkit.under_way(core, 5)
+    before = [core.store.character_of(G, p).level for p in RAIDERS]
+    won(core, n)
+    for _ in range(4):
+        core.tick([G])
+    assert [core.store.character_of(G, p).level for p in RAIDERS] == before

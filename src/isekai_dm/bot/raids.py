@@ -1,9 +1,10 @@
-"""Calling a raid together (Plan 18). Its raiders wait on the board, some for weeks, so one of them calls: whoever
-answers within 15 minutes goes, if there are 5. The call is kept with the raid's group, so a restart settles it all the
-same."""
+"""Calling a raid together, and what the world remembers of it (Plan 18). Its raiders wait on the board, some for
+weeks, so one of them calls: whoever answers within 15 minutes goes, if there are 5. The call is kept with the raid's
+group, so a restart settles it all the same."""
 from __future__ import annotations
 
 from isekai_dm.bot import BotError
+from isekai_dm.bot.bible import NAME_MAX, TEXT_WORDS, record_fact
 from isekai_dm.bot.parties import leave_group, member_names, quest_group, raid_seat
 from isekai_dm.bot.quests import RAID, SEATS, group_of, why_not_free
 
@@ -141,3 +142,34 @@ def call_text(store, server: str, group: dict) -> str:
             f"Press **I'm here** if you can play now. It sets out once everyone has, or <t:{int(call['at'] + CALL_SECONDS)}:R> with "
             f"whoever is here, if that's at least {FEWEST}. Whoever isn't loses their seat.\n"
             f"Here: {_named(store, server, here) or 'nobody yet'} ({len(here)} of {len(group['members'])})")
+
+
+# --- what the world remembers ----------------------------------------------------------------------------------
+_COUNT = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight")
+
+
+def event_text(quest: dict, names: list[str], what: str | None, outcome: str) -> str:
+    """The raid in the world's history: who, whom and where, then how it ended if the DM said, in at most 60 words."""
+    rest = len(names) - 2
+    if rest > 0:
+        who = f"{names[0]}, {names[1]} and {_COUNT[rest]} other{'s' if rest > 1 else ''}"
+    else:
+        who = " and ".join(names) or "A raid"
+    boss, place = quest["boss_name"], quest["place"]
+    text = (f"{who} brought down {boss} at {place}." if outcome == "success" else
+            f"{boss} threw back a raid on {place} by {who}.")
+    return " ".join([*text.split(), *str(what or "").split()][:TEXT_WORDS])
+
+
+def raid_event(store, server: str, quest: dict, names: list[str], what: str | None, outcome: str, now: float) -> None:
+    """Write it as an event named after the raid, or "<title> (raid 12)" if that name is taken. Written again, after a
+    crash, it replaces its own entry."""
+    source, title = f"raid:{quest['id']}", quest["title"]
+    mark = f" (raid {quest['id']})"
+    text = event_text(quest, names, what, outcome)
+    for name in (title, f"{title[:NAME_MAX - len(mark)].rstrip()}{mark}"):
+        mine = store.load_entry(server, name)
+        if mine is not None and mine["source"] == source:
+            store.delete_entry(server, name)
+        if record_fact(store, server, "event", name, text, source, now):
+            return

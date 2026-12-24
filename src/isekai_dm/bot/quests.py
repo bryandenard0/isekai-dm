@@ -303,7 +303,8 @@ def begin_quest(store, server: str, quest_id: str, thread: str, now: float, rng=
         store.save_session(server, group["name"], {"started": now, "last": now, "players": list(group["members"]),
                                                    "messages": 0, "names": {p: store.character_of(server, p).name
                                                                             for p in group["members"]}})
-        store.save_quest(server, {**quest, "status": "on", "began": now})
+        raiders = {p: store.character_of(server, p).name for p in group["members"]} if quest["kind"] == RAID else {}
+        store.save_quest(server, {**quest, "status": "on", "began": now, **({"raiders": raiders} if raiders else {})})
         names = ", ".join(member_names(store, server, group))
         store.append_log(server, group["name"], now, "session", "bot", f"The quest {quest['title']} begins with {names}.")
         rested = rest_between_sessions(store, server, group["name"], rng)
@@ -360,6 +361,9 @@ def leave_quest(store, server: str, player: str, now: float) -> dict:
             step_out(store, server, player, group["name"], now)
             who = member_names(store, server, {"members": [player]})[0]
             store.append_log(server, group["name"], now, "note", "bot", f"{who} left the quest.")
+            if quest["kind"] == RAID:
+                quest["raiders"].pop(player, None)
+                store.save_quest(server, quest)
         group = leave_group(store, server, group, player)
         if not group["members"] and quest["status"] == "open":
             store.delete_party(server, group["name"])
@@ -403,9 +407,11 @@ def out_of_time(store, server: str, quest_id: str) -> str:
     return "success" if quest["kind"] != "raid" or quest.get("boss_fight") == "won" else "unfinished"
 
 
-def end_quest(srd: Srd, store, server: str, quest_id: str, outcome: str, now: float, rng: random.Random) -> list[str]:
-    """Decide how it ended, with what each player is owed, in one step; pay_quest hands it over. The thread's lines, or []
-    if it was already decided."""
+def end_quest(srd: Srd, store, server: str, quest_id: str, outcome: str, now: float, rng: random.Random,
+              what: str | None = None) -> list[str]:
+    """Decide how it ended, with what each player is owed, in one step; pay_quest hands it over. A raid goes into the
+    world's history, with `what` the DM says of it. The thread's lines, or [] if it was already decided."""
+    from isekai_dm.bot import raids
     from isekai_dm.bot.fights import full_budget
     with store.locked():
         quest, group = store.load_quest(server, quest_id), group_of(store, server, quest_id)
@@ -420,6 +426,8 @@ def end_quest(srd: Srd, store, server: str, quest_id: str, outcome: str, now: fl
                 had = len(gear.items_of(srd, ch))
                 owed[p] = {"name": ch.name, "copper": after[ch.name].copper - ch.copper,
                            "items": [i.to_dict() for i in gear.items_of(srd, after[ch.name])[had:]]}
+        if quest["kind"] == RAID and outcome != "unfinished":
+            raids.raid_event(store, server, quest, list(quest.get("raiders", {}).values()), what, outcome, now)
         store.save_quest(server, {**quest, "outcome": outcome, "owed": owed, "decided": now})
         store.append_log(server, quest_name(quest_id), now, "note", "bot", f"The quest {quest['title']} ended: {outcome}.")
     return [f"💰 **Reward for {quest['title']}** (house rule)", *lines] if lines else []

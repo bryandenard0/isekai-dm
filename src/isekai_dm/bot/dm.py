@@ -210,7 +210,7 @@ class DM:
                     outcome = call.get("input", {}).get("outcome")
                     refusal = finish_refusal(self.store, server, party_name, outcome, last=final)
                     if refusal is None:
-                        lines, got = self._finish(server, party_name, quest, outcome)
+                        lines, got = self._finish(server, party_name, quest, outcome, call.get("input", {}).get("what"))
                         posts += lines
                         refusal, is_error = (f"{QUEST_OVER} It was a {outcome}."
                                              + (f" Their reward, already handed over: {'; '.join(got)}." if got else "")), False
@@ -299,9 +299,10 @@ class DM:
         quest = quest_on(self.store, server, party_name)
         return quest is None or bool(quest["outcome"])
 
-    def _finish(self, server: str, party_name: str, quest: dict, outcome: str) -> tuple[list[str], list[str]]:
+    def _finish(self, server: str, party_name: str, quest: dict, outcome: str,
+                what: str | None = None) -> tuple[list[str], list[str]]:
         """End the quest and pay it: (the posts, who got what). Nothing the second time."""
-        lines = end_quest(self.srd, self.store, server, quest["id"], outcome, self.clock(), self.rng)
+        lines = end_quest(self.srd, self.store, server, quest["id"], outcome, self.clock(), self.rng, what)
         got = pay_quest(self.srd, self.store, server, quest["id"], self.given)
         return (self._post(server, party_name, ["reward"], ["\n".join(lines)]) if lines else []), got
 

@@ -201,9 +201,20 @@ def step_out(store, server: str, player: str, party_name: str, now: float) -> No
     if fight is None or fight.practice or not fights_for(store, server, fight.fighters, party_name, player):
         return
     c = fight.enc.combatants[fight.fighters[player]]
-    if c.dead or fight.enc.dying(c):
-        raise FightError(f"{c.name} is {'dead' if c.dead else 'dying'}. Stay until the fight is over.")
+    if c.dead or fight.enc.dying(c) or (fight.firm and c.down):          # a raid's fallen share its fate
+        raise FightError(f"{c.name} is {'dead' if c.dead else 'dying' if fight.enc.dying(c) else 'down'}. "
+                         "Stay until the fight is over.")
     store.save_character(server, player, _as_the_fight_leaves(fight, c))
+
+
+def drop_leavers(store, server: str, fight: Fight) -> None:
+    """In a raid, those who have left walk off the board, so that the others don't wait for them, nor win or lose by
+    them. The caller saves the fight."""
+    for player, name in list(fight.fighters.items()) if fight.firm else []:
+        if not fights_for(store, server, fight.fighters, fight.party, player):
+            del fight.fighters[player]
+            fight.plans.pop(name, None)
+            fight.enc.leave(name)
 
 
 def _as_the_fight_leaves(fight: Fight, c: Combatant) -> Character:
@@ -1344,9 +1355,21 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         if fight.last_stand >= LAST_STAND:
             over = "enemy"
             lines.append(f"🌸 {enc.combatants[SENPAI].name} can't win this alone, and gets everyone out.")
+    if fight.firm and over == "enemy":
+        dying = [n for n in fight.fighters.values() if enc.combatants[n].hp == 0 and not enc.combatants[n].dead]
+        lines += all_fall(fight)
     if over is not None and dying and not fight.duel:      # a duel's winner chooses first
         lines += settle_dying(fight)
     return RoundResult(lines, private, over, dying)
+
+
+def all_fall(fight: Fight) -> list[str]:
+    """The whole raid lies at 0 HP: now it can cost them their lives. Each rolls until they are stable or dead."""
+    lost = [c for n in fight.fighters.values() if (c := fight.enc.combatants[n]).hp == 0 and not c.dead]
+    for c in lost:
+        c.protected = c.stable = False
+    said = "💀 The whole raid has fallen. Now each of them fights for their life."
+    return [said, *settle_dying(fight)] if lost else []
 
 
 def _tender(fight: Fight) -> Combatant | None:

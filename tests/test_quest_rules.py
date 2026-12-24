@@ -1,5 +1,6 @@
 """A quest's budget, its fights and its reward (Plan 17)."""
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -146,3 +147,16 @@ def test_treasure_stays_in_bounds(srd, kaito):
                 one = limits(q, full, players)
                 quest = sum(quest_reward(srd, q, full, [kaito], random.Random(s)).copper for s in range(200)) / 200 / 100
                 assert quest + one.fights * part * campaign <= 3 * campaign, (level, players, d)
+
+
+@pytest.mark.parametrize(("raiders", "fine"), [(2, 0), (5, 1), (6, 2), (8, 2)])
+def test_a_raids_reward(srd, kaito, mira, raiders, fine):
+    raid = {"kind": "raid", "difficulty": "hard", "fights": 2}
+    hard = {"kind": "adventure", "difficulty": "hard", "fights": 2}
+    group = [replace(ch, name=f"{ch.name} {i}") for i in range(4) for ch in (kaito, mira)][:raiders]
+    found = [quest_reward(srd, raid, 225 * raiders, group, random.Random(s)) for s in range(30)]
+    for t in found:
+        assert sorted(rarity(i) for i in t.items) == ["Rare"] + ["Uncommon"] * fine
+        assert all(any(usable_by(srd, ch, i) for ch in group) for i in t.items)
+    less = [quest_reward(srd, hard, 225 * raiders, group, random.Random(s)) for s in range(30)]
+    assert 2.4 < sum(t.copper for t in found) / sum(t.copper for t in less) < 2.9
