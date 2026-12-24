@@ -29,7 +29,7 @@ from isekai_dm.combat.abilities import (
 )
 from isekai_dm.combat.blessings import _names
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
-from isekai_dm.combat.boss import boss_moment
+from isekai_dm.combat.boss import boss_moment, make_boss
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
@@ -53,7 +53,8 @@ from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gear import weapon_in_hand
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.items import item_name
-from isekai_dm.rules.quests import can_die, limits
+from isekai_dm.rules.quests import limits, protects
+from isekai_dm.rules.raids import FOLLOWERS, boss_for, boss_numbers, boss_speed, followers
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, expend_slot, slots_left
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, load_srd
@@ -66,6 +67,7 @@ EXTEND_SECONDS = 120.0
 XP_PER_FIGHTER = {1: 75, 2: 150, 3: 225, 4: 375, 5: 750}     # house rule: the enemies' total XP for each fighter, by their own level
 LIGHT = {"bright": "bright", "dim": "dim", "dark": "darkness"}
 MAX_PER_MONSTER = 8
+BOSS, BOSS_BOARD = "boss", [12, 12]                   # a raid's boss, and the board it's fought on
 LAST_STAND = 3               # rounds a Senpai fights on once every character is down
 LOST = "The fight was lost to a change in the world's rules; the story goes on."
 FIGHT_WON = "🏁 The fight is over: the party wins."
@@ -309,7 +311,8 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     if not enemies:
         raise FightError("A fight needs at least one enemy.")
     if allowed and allowed.enemies and len(enemies) > allowed.enemies:
-        raise FightError("Someone alone can only face one enemy at a time.")
+        raise FightError("Someone alone can only face one enemy at a time." if allowed.enemies == 1 else
+                         f"At most {allowed.enemies} enemies here, one for each raider, not {len(enemies)}.")
     if kind in ("tutorial", "adventure") and xp > budget:
         raise FightError(f"Those enemies are worth {xp} XP; this party can face {budget} at most.")
     if kind in ("tutorial", "adventure"):
@@ -317,7 +320,7 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     light = LIGHT.get(spec.get("light", "bright"))
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
-    safe = bool(quest) and not can_die(quest)
+    safe = bool(quest) and protects(quest)
     # Protection belongs to the character: only graduates can be dying, or die (Plan 10)
     party_side = [from_character(srd, characters[p], protected=safe or kind == "tournament" or not graduated[p]) for p in fighters]
     layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
@@ -336,6 +339,54 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     if quest:
         store.save_quest(server, {**quest, "fights": quest["fights"] + 1})
     return fight
+
+
+def start_boss_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng: random.Random, now: float,
+                     players=None) -> Fight:
+    """A raid meets its boss. The DM's `spec` says where everyone stands; the monsters and their numbers are fixed by
+    the raid's kind, levels and size. Raises FightError."""
+    with store.locked():
+        if store.load_fight(server, party_name) is not None:
+            raise FightError("A fight is already on.")
+        party = store.load_party(server, party_name) or {}
+        quest = store.load_quest(server, party["quest"]) if party.get("quest") else None
+        if quest is None or quest["kind"] != "raid":
+            raise FightError("Only a raid has a boss.")
+        if quest.get("boss_fight"):
+            raise FightError("The raid has already met its boss.")
+        fighters = _present_fighters(store, server, party, now, players)
+        if not fighters:
+            raise FightError("No one in the raid is here to fight.")
+        light = LIGHT.get(spec.get("light", "bright"))
+        if light is None:
+            raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
+        characters = {p: store.character_of(server, p) for p in fighters}
+        people = [from_character(srd, ch, protected=protects(quest)) for ch in characters.values()]
+        uses, hp = boss_numbers(len(people))
+        monster = boss_for(quest["boss"], [ch.level for ch in characters.values()])
+        boss, quick = from_monster(srd, monster, combatant_id=BOSS), boss_speed(srd, monster)
+        name, tough = quest["boss_name"], round(boss.max_hp * hp)
+        if any(name.casefold() == c.name.casefold() for c in people):
+            name = f"{name} the Boss"
+        kind = FOLLOWERS[quest["boss"]]
+        count = followers(srd, quest["boss"], full_budget(characters.values()), len(people))
+        squares = list(spec.get("follower_squares") or [])[:count]
+        if len(squares) < count:
+            raise FightError(f"{count} {kind} need {count} squares; follower_squares gives {len(squares)}.")
+        band = [from_monster(srd, kind, combatant_id=f"{srd.monster(kind)['index']}-{i}") for i in range(1, count + 1)]
+        band = [replace(c, name=f"{kind} {i}") for i, c in enumerate(band, 1)]
+        layout = {"size": BOSS_BOARD, "terrain": _terrain(spec.get("terrain")),
+                  "positions": {BOSS: spec.get("boss_square"),
+                                **{c.id: sq for c, sq in zip(band, squares, strict=True)}},
+                  "party_start": list(spec.get("party_start") or [])}
+        fight = open_fight(srd, store, server, party_name, party.get("thread") or "", people,
+                           [replace(boss, name=name, max_hp=tough, hp=tough, speed=quick), *band], layout, light,
+                           fighters, str(spec.get("reason", "")), rng, now, kind="adventure", nonlethal=False)
+        make_boss(fight.enc, BOSS, uses)
+        save_fight(store, server, fight)
+        store.update_session(server, party_name, lambda s: s.pop("shop", None))
+        store.save_quest(server, {**quest, "boss_fight": "on"})
+        return fight
 
 
 def open_fight(srd: Srd, store, server: str, key: str, thread: str, people: list[Combatant], enemies: list[Combatant],

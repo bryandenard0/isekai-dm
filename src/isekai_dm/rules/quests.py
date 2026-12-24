@@ -17,6 +17,7 @@ SHARE = {1: (0.25, 0.35, 0.50), 2: (0.15, 0.40, 0.50), 3: (0.35, 0.50, 0.60), 4:
 MOST_FIGHTS = {"easy": 1, "normal": 2, "hard": 3, "deadly": 2}
 SOLO_FIGHTS = 2                                    # the most in a solo quest
 SOLO_ENEMIES = 1                                   # against someone alone, a second enemy decides the fight
+RAID_SHARE, RAID_FIGHTS = 0.35, 2                  # a raid's guards: their part of the budget, and the fights with them
 COINS = {"easy": 0.25, "normal": 0.5, "hard": 0.75, "deadly": 1.5}      # in average campaign fights
 
 
@@ -32,8 +33,16 @@ def can_die(quest: dict) -> bool:
     return quest["kind"] != "solo" or quest["difficulty"] == "deadly"
 
 
+def protects(quest: dict) -> bool:
+    """Whoever falls here is out cold, not dying. In a raid that holds until the whole raid falls."""
+    return quest["kind"] == "raid" or not can_die(quest)
+
+
 def limits(quest: dict, full: int, players: int) -> Limits:
-    """What this quest's next fight may be. `full` is a campaign fight's budget for those still playing."""
+    """What this quest's next fight may be. `full` is a campaign fight's budget for those still playing. A raid's boss
+    fight has numbers of its own (rules/raids.py)."""
+    if quest["kind"] == "raid":
+        return Limits(round(full * RAID_SHARE), max(0, RAID_FIGHTS - quest["fights"]), players)
     step = min(DIFFICULTIES.index(quest["difficulty"]), 2)
     most = MOST_FIGHTS[quest["difficulty"]]
     if quest["kind"] == "solo":
