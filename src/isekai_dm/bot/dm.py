@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from isekai_dm.ai.checks import CHECK_TOOL, resolve_check
 from isekai_dm.ai.client import DMClient, DMClientError, DMResult
 from isekai_dm.ai.fight_ai import (
+    BOSS_TOOL,
     FIGHT_STARTED,
     FIGHT_TOOL,
     MILESTONE_TOOL,
@@ -24,12 +25,20 @@ from isekai_dm.ai.gift_tool import GIFT_TOOL
 from isekai_dm.ai.place_tool import CHANGE_TOOL, CHANGED, NO_PLACE, PLACE_TOOL, arrived_text, did_it_reach
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
-from isekai_dm.ai.quest_ai import FINISH_TOOL, board_request, quest_text, read_board
+from isekai_dm.ai.quest_ai import BOSS_ONLY, FINISH_TOOL, board_request, quest_text, raid_text, read_board
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.fights import FightError, full_budget, load_fight, opening_text, save_fight, start_fight
+from isekai_dm.bot.fights import (
+    FightError,
+    full_budget,
+    load_fight,
+    opening_text,
+    save_fight,
+    start_boss_fight,
+    start_fight,
+)
 from isekai_dm.bot.gifts import gift_note, story_gift, story_use, told
 from isekai_dm.bot.hound import hound_note
 from isekai_dm.bot.lessons import lesson_nudge
@@ -45,7 +54,7 @@ from isekai_dm.bot.profiles import (
     spotlight_nudge,
     tips_on,
 )
-from isekai_dm.bot.quests import end_quest, finish_refusal, pay_quest, quest_on
+from isekai_dm.bot.quests import end_quest, finish_refusal, out_of_time, pay_quest, quest_on
 from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.senpai import Senpai, assigned, prompt_text, teaching
 from isekai_dm.bot.sessions import active_session
@@ -57,6 +66,7 @@ from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.items import Item
 from isekai_dm.rules.quests import limits
+from isekai_dm.rules.raids import FOLLOWERS, boss_for, followers
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
 
@@ -115,7 +125,9 @@ class DM:
             return self._post(server, party_name, ["notice"], [OVER_CAP_TEXT])
         quest = quest_on(self.store, server, party_name)
         fighting = self.store.load_fight(server, party_name) is not None
-        used = session.get("tokens", 0) / self.settings.quest_token_budget
+        raiding = quest is not None and quest["kind"] == "raid"
+        allowed = self.settings.raid_token_budget if raiding else self.settings.quest_token_budget
+        used = session.get("tokens", 0) / allowed
         final = quest is not None and used >= 1 and not fighting        # out of time: one more turn, to end it
         if quest is None and session.get("tokens", 0) >= self.settings.session_token_budget:
             return self._post(server, party_name, ["notice"], [OVER_BUDGET_TEXT])
@@ -154,6 +166,8 @@ class DM:
             tools.append(TOURNAMENT_TOOL)
         if quest is not None and not quest["outcome"] and not fighting:
             tools = [FINISH_TOOL] if final else [*tools, FINISH_TOOL]
+            if raiding and quest.get("boss_fight") != "won":       # out of time with the boss at large: only words
+                tools = [] if final else [BOSS_TOOL] if used >= BOSS_ONLY else [*tools, BOSS_TOOL]
         senpai = assigned(party, self.senpai)
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
@@ -178,14 +192,14 @@ class DM:
             self._spend(server, party_name, result, now, f"dm turn {party_name}")
             if result.stop_reason == "refusal":
                 posts += self._post(server, party_name, ["notice"], [REFUSAL_TEXT])
-                return posts + (self._finish(server, party_name, quest, "success")[0] if final else [])
+                return posts + (self._time_up(server, party_name, quest) if final else [])
             calls = result.tool_calls if result.stop_reason == "tool_use" else []
             text = trim_to_sentence(result.text) if result.stop_reason == "max_tokens" else result.text
             if text:
                 posts += self._post(server, party_name, ["dm"], [text])
                 told(self.store, server, party_name)
             if not calls or rounds > MAX_TOOL_ROUNDS:       # out of time isn't the players' failure
-                return posts + (self._finish(server, party_name, quest, "success")[0] if final else [])
+                return posts + (self._time_up(server, party_name, quest) if final else [])
             rounds += 1
             answers = []
             for call in calls:
@@ -247,8 +261,9 @@ class DM:
                     text, is_error = self._place(server, party_name, call["name"], call.get("input", {}), posts)
                     answers.append(_tool_answer(call["id"], text, is_error))
                     continue
-                if call.get("name") == FIGHT_TOOL["name"]:
-                    text, is_error = self._start_fight(server, party_name, call.get("input", {}), session, now)
+                if call.get("name") in (FIGHT_TOOL["name"], BOSS_TOOL["name"]):
+                    text, is_error = self._start_fight(server, party_name, call["name"], call.get("input", {}),
+                                                       session, now)
                     if not is_error:
                         posts += self._post(server, party_name, ["fight"], [text])
                         text = FIGHT_STARTED
@@ -273,6 +288,10 @@ class DM:
         if quest["outcome"]:
             return f"{quest['title']} is over: {quest['outcome']}. Narrate the ending. Promise no reward, level or sequel."
         room = limits(quest, full_budget(here), len(here))
+        if quest["kind"] == "raid" and here:
+            return raid_text(quest, players=len(here), budget=room.budget, fights=room.fights, used=used,
+                             monster=boss_for(quest["boss"], [ch.level for ch in here]), band=FOLLOWERS[quest["boss"]],
+                             followers=followers(self.srd, quest["boss"], full_budget(here), len(here)))
         return quest_text(quest, players=len(here), budget=room.budget, fights=room.fights, posts=session["messages"],
                           used=used)
 
@@ -285,6 +304,9 @@ class DM:
         lines = end_quest(self.srd, self.store, server, quest["id"], outcome, self.clock(), self.rng)
         got = pay_quest(self.srd, self.store, server, quest["id"], self.given)
         return (self._post(server, party_name, ["reward"], ["\n".join(lines)]) if lines else []), got
+
+    def _time_up(self, server: str, party_name: str, quest: dict) -> list[str]:
+        return self._finish(server, party_name, quest, out_of_time(self.store, server, quest["id"]))[0]
 
     def take_given(self) -> list[Item]:
         """The things quests have just handed over, once, for their pictures."""
@@ -339,15 +361,16 @@ class DM:
         out, self.private = self.private, []
         return out
 
-    def _start_fight(self, server, party_name, spec: dict, session: dict, now: float) -> tuple[str, bool]:
+    def _start_fight(self, server, party_name, tool: str, spec: dict, session: dict, now: float) -> tuple[str, bool]:
         """(the fight's opening post, False), or (why the layout was refused, True)."""
         if self.store.load_fight(server, party_name) is not None:
             return "A fight is already on.", True
+        begin = start_boss_fight if tool == BOSS_TOOL["name"] else start_fight
         try:
-            fight = start_fight(self.srd, self.store, server, party_name, spec, self.rng, now,
-                                players=set(session["players"]))
+            fight = begin(self.srd, self.store, server, party_name, spec, self.rng, now,
+                          players=set(session["players"]))
         except FightError as e:
-            return f"The engine refused that layout: {e} Fix it and call start_fight again.", True
+            return f"The engine refused that layout: {e} Fix it and call {tool} again.", True
         return opening_text(fight), False
 
     def _keep_spent(self, server: str, party_name: str, roll_party: dict, outcome) -> None:

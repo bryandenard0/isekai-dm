@@ -43,6 +43,30 @@ FIGHT_TOOL = {
     },
 }
 
+BOSS_TOOL = {
+    "name": "start_boss_fight",
+    "description": (
+        "The raid meets its boss: start that fight on a 12 by 12 battle board, once, when they reach it. The engine "
+        "knows the boss, its followers and all their numbers; you only describe the battlefield: where the boss "
+        "stands, one square per follower, walls and other terrain, at least one starting square per raider (a good way "
+        "off, with room to spread out) and the light. Columns A-L, rows 1-12. A bad layout comes back as an error to fix. "
+        "The engine then runs every move and attack. After it starts, describe the boss's entrance in a sentence or "
+        "two and stop."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "boss_square": {"type": "string", "description": "Where the boss stands, like F10."},
+            "follower_squares": {"type": "array", "items": {"type": "string"},
+                                 "description": "One square per follower; the quest says how many there are."},
+            **{k: FIGHT_TOOL["input_schema"]["properties"][k] for k in ("terrain", "party_start", "light")},
+            "reason": {"type": "string", "description": "One sentence: what starts the fight."},
+        },
+        "required": ["boss_square", "follower_squares", "terrain", "party_start", "light", "reason"],
+        "additionalProperties": False,
+    },
+}
+
 MILESTONE_TOOL = {
     "name": "milestone",
     "description": (

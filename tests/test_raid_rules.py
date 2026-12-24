@@ -66,7 +66,6 @@ def test_the_boss_fight(core, srd):
     assert all(f.enc.combatants[name].protected for name in f.fighters.values()) and len(f.fighters) == 5
     assert core.store.load_quest(G, n)["boss_fight"] == "on" and core.store.load_quest(G, n)["fights"] == 0
     assert load_fight(core.store, G, f"❖{n}").enc.boss == f.enc.boss
-    core.store.delete_fight(G, f"❖{n}")
     with pytest.raises(FightError, match="already"):
         boss_fight(core, n)
 

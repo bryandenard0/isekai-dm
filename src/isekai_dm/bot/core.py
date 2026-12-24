@@ -1512,6 +1512,8 @@ class BotCore:
         if quest is not None and winner != "party":
             quests.end_quest(self.srd, self.store, server, quest["id"], "failure", now, self.rng)
             note += " The quest has failed with it: narrate how it ends."
+        elif quest is not None and fight.enc.boss is not None:
+            self.store.save_quest(server, {**quest, "boss_fight": "won"})
         party = self.store.load_party(server, fight.party)
         if dead and not (party and party["members"]):     # the last ones out: no one to narrate to
             epitaph = f"🕯️ No one of {quest['title'] if quest else fight.party} is left. Their names are in the world's history."

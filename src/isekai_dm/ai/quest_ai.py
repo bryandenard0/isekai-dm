@@ -108,6 +108,43 @@ def read_board(raw, wanted: list[tuple[str, str]], titles: list[str], boss: str 
     return out
 
 
+BOSS_FROM, BOSS_ONLY = 0.6, 0.85                    # of a raid's budget: head for the boss, and then only that
+
+
+def raid_text(quest: dict, *, players: int, budget: int, fights: int, used: float, monster: str, band: str,
+              followers: int) -> str:
+    """A raid, for the DM alone. `monster` is what the boss is underneath, and `followers` how many of `band` stand
+    with it."""
+    boss, beaten = quest["boss_name"], quest.get("boss_fight") == "won"
+    guards = (f"Before the boss: {fights} more fight{'s' if fights > 1 else ''} with guards at most, each worth up to "
+              f"{budget} XP and with no more than {players} enemies. Use two groups of different monsters when the XP "
+              "allows it." if fights else "No more fights with guards.")
+    if beaten:
+        pace = f"{boss} is beaten. Call finish_quest with success, then narrate the ending."
+    elif used >= 1:
+        pace = f"The table is out of time: tell in a few sentences how the raid breaks off, with {boss} still at large."
+    elif used >= BOSS_ONLY:
+        pace = f"Time is short: they reach {boss} in this reply. Call start_boss_fight."
+    elif used >= BOSS_FROM:
+        pace = f"Bring them to {boss} now: call start_boss_fight within a few replies."
+    else:
+        pace = f"When they reach {boss}, call start_boss_fight."
+    fight = [] if beaten else [
+        guards,
+        (f"The boss fight: underneath, {boss} is a monster of this kind: {monster}. Between others' turns it may act "
+         f"as well. With it: {followers} × {band}, so give {followers} "
+         f"follower square{'' if followers == 1 else 's'}. Success needs {boss} beaten in that fight."),
+        "Whoever falls is out cold, not dying. Only if the whole raid falls is anyone's life at stake."]
+    return "\n".join([
+        f"{quest['title']}, a raid from {quest['giver']}, at {quest['place']}. {quest['hook']}",
+        f"Goal: {quest['goal']}",
+        f"Secret, for play to uncover: {quest['secret']}",
+        (f"{players} raiders, perhaps strangers, in one sitting of about two hours: the way in, the guards, the boss. "
+         "Keep scenes moving, and let different raiders shine; don't wait for everyone to speak. Leave the campaigns' "
+         "main plots unsettled."),
+        *fight, pace, "Never promise a reward, a level or a sequel."])
+
+
 def quest_text(quest: dict, *, players: int, budget: int, fights: int, posts: int, used: float) -> str:
     """The quest, for the DM alone. `budget` is the most XP one fight's enemies may hold, `fights` how many are left,
     `posts` the players' messages so far, and `used` the part of the token budget that's gone."""

@@ -358,7 +358,7 @@ def start_boss_fight(srd: Srd, store, server: str, party_name: str, spec: dict, 
         quest = store.load_quest(server, party["quest"]) if party.get("quest") else None
         if quest is None or quest["kind"] != "raid":
             raise FightError("Only a raid has a boss.")
-        if quest.get("boss_fight"):
+        if quest.get("boss_fight") == "won":      # one that was lost with an update may begin again
             raise FightError("The raid has already met its boss.")
         fighters = _present_fighters(store, server, party, now, players)
         if not fighters:

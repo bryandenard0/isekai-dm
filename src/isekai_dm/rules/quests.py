@@ -42,7 +42,8 @@ def limits(quest: dict, full: int, players: int) -> Limits:
     """What this quest's next fight may be. `full` is a campaign fight's budget for those still playing. A raid's boss
     fight has numbers of its own (rules/raids.py)."""
     if quest["kind"] == "raid":
-        return Limits(round(full * RAID_SHARE), max(0, RAID_FIGHTS - quest["fights"]), players)
+        left = 0 if quest.get("boss_fight") else max(0, RAID_FIGHTS - quest["fights"])
+        return Limits(round(full * RAID_SHARE), left, players)
     step = min(DIFFICULTIES.index(quest["difficulty"]), 2)
     most = MOST_FIGHTS[quest["difficulty"]]
     if quest["kind"] == "solo":

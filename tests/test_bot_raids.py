@@ -14,6 +14,7 @@ from isekai_dm.bot import BotError
 from isekai_dm.bot import quests as qs
 from isekai_dm.bot import raids as rs
 from isekai_dm.bot.backup import export_all, import_all
+from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.fights import Fight, load_fight, save_fight, start_fight, to_remind
 from isekai_dm.bot.parties import party_of, playing_with, quest_group, raid_seat
@@ -448,3 +449,175 @@ def test_other_fights(core, clock):
         del old[key]
     f = Fight.from_doc(old)
     assert (f.firm, f.missed, f.reminded) == (False, {}, False)
+
+
+# --- the DM's part ---------------------------------------------------------------------------------------------
+BOSS_CALL = raidkit.SPEC
+
+
+def asks(core):
+    """The user turn of the DM's latest request."""
+    return core.dm.client.requests[-1].messages[0]["content"]
+
+
+def spend(core, n, part):
+    core.store.update_session(G, f"❖{n}", lambda s: s.update(tokens=int(part * core.settings.raid_token_budget)))
+
+
+def beat(core, n):
+    """The raid wins the fight that is on."""
+    f = fight_of(core, n)
+    for c in f.enc.combatants.values():
+        if c.side == "enemy":
+            c.hp, c.dead = 0, True
+    save_fight(core.store, G, f)
+    return core._fight_over(G, f, "party")
+
+
+def test_the_raid_is_in_the_prompt(core):
+    n = raidkit.under_way(core, 6)
+    campaign(core, P7, P8)
+    session(core, "Lanterns", (P7, P8))
+    core.dm.client = play.Talker([])
+    play.say(core, P1, "I look at the gate.")
+    core.dm.turn(G, "Lanterns", ["Lin: Hello."])
+    raid_turn, ours = core.dm.client.requests
+    text = raid_turn.messages[0]["content"].split("## The quest")[1].split("##")[0]
+    for part in ("Old Grist", "Bring down Old Grist.", "Wen's brother", "2 more fights", "two groups", "Goblin Warrior",
+                 "start_boss_fight", "whole raid falls"):
+        assert part in text, part
+    assert len(text.split()) < 260 and "25 to 45" not in text and "Ogre" in text
+    assert ours.system == raid_turn.system
+    assert "start_boss_fight" in play.names(raid_turn) and "start_boss_fight" not in play.names(ours)
+    assert status(core, n)[0] == "on"
+
+
+def test_the_prompt_asks_for_the_squares_the_engine_wants(core, srd):
+    import re
+
+    from isekai_dm.rules.raids import followers
+    n = raidkit.under_way(core, 8)
+    play.say(core, P1, "Ready.")
+    [said] = re.findall(r"(\d+) × Goblin Warrior", asks(core))
+    f = raidkit.boss_fight(core, n)
+    assert int(said) == sum(c.monster_index == "goblin-warrior" for c in f.enc.combatants.values())
+    assert followers(srd, "giant", 1, 8) == 1
+
+
+def test_the_boss_tool(core):
+    n = raidkit.under_way(core, 5)
+    bad = play.tool_result("", ("a", {**BOSS_CALL, "boss_square": "Z99"}, "start_boss_fight"), usage=play.SMALL)
+    good = play.tool_result("", ("b", BOSS_CALL, "start_boss_fight"), usage=play.SMALL)
+    core.dm.client = play.Talker([bad, good, play.text_result("The ground shakes.", play.SMALL)])
+    out = play.say(core, P1, "We go in.")
+    said = core.dm.client.requests[-1].messages              # the question, then each call and its answer
+    [refused], [started] = said[2]["content"], said[4]["content"]
+    assert refused["is_error"], refused
+    assert "Z99" in refused["content"] and "start_boss_fight" in refused["content"]
+    assert not started["is_error"]
+    assert "Old Grist" in texts(out) and fight_of(core, n).enc.boss is not None
+    core.dm.client = play.Talker([])
+    core.dm.turn(G, f"❖{n}", ["Kaito: Hm."])
+    assert "start_boss_fight" not in play.names(core.dm.client.requests[-1])       # it's on
+    beat(core, n)
+    core.tick([G])
+    assert "start_boss_fight" not in play.names(core.dm.client.requests[-1])       # and beaten
+    assert "Old Grist is beaten" in asks(core)
+
+
+def test_no_boss_outside_a_raid(core):
+    play.on(core, P1, P2)
+    core.dm.client = play.Talker([play.tool_result("", ("a", BOSS_CALL, "start_boss_fight"), usage=play.SMALL)])
+    play.say(core, P1, "On.")
+    first, answer = core.dm.client.requests[:2]
+    assert "start_boss_fight" not in play.names(first) and "Only a raid" in answer.messages[-1]["content"][0]["content"]
+
+
+def test_no_success_without_the_boss(core):
+    n = raidkit.under_way(core, 5)
+    core.store.update_session(G, f"❖{n}", lambda s: s.update(messages=60))
+    assert "Old Grist" in play.refusal(core, "success") and status(core, n) == ("on", None)
+    raidkit.boss_fight(core, n)
+    core.store.delete_fight(G, f"❖{n}")                      # lost with an update: it can begin again
+    assert "Old Grist" in play.refusal(core, "success")
+    raidkit.boss_fight(core, n)
+    core.store.delete_fight(G, f"❖{n}")
+    assert play.refusal(core, "failure") is None and status(core, n) == ("ended", "failure")
+
+
+def test_no_early_failure(core):
+    raidkit.under_way(core, 5)
+    assert "at least 6" in play.refusal(core, "failure")
+
+
+def test_success_after_the_boss(core):
+    n = raidkit.under_way(core, 5)
+    raidkit.boss_fight(core, n)
+    core.dm.client = play.Talker(play.finish())
+    beat(core, n)
+    core.tick([G])
+    assert core.store.load_quest(G, n)["boss_fight"] == "won" and status(core, n) == ("ended", "success")
+
+
+def test_towards_the_boss(core):
+    n = raidkit.under_way(core, 5)
+    play.say(core, P1, "On.")
+    assert "Bring them to Old Grist now" not in asks(core)
+    spend(core, n, 0.6)
+    play.say(core, P1, "On.")
+    assert "Bring them to Old Grist now" in asks(core) and len(play.names(core.dm.client.requests[-1])) > 1
+    spend(core, n, 0.85)
+    play.say(core, P1, "On.")
+    assert play.names(core.dm.client.requests[-1]) == {"start_boss_fight"}
+    spend(core, n, 1.0)
+    play.say(core, P1, "On.")
+    assert not play.names(core.dm.client.requests[-1]) and "out of time" in asks(core)
+    assert status(core, n) == ("ended", "unfinished")
+
+
+def test_out_of_time_after_the_boss(core):
+    n = raidkit.under_way(core, 5)
+    raidkit.boss_fight(core, n)
+    spend(core, n, 1.0)
+    beat(core, n)
+    core.dm.client = play.Talker([])
+    core.tick([G])
+    assert play.names(core.dm.client.requests[0]) == {"finish_quest"} and status(core, n) == ("ended", "success")
+
+
+def test_no_more_guards_after_the_boss(core):
+    n = raidkit.under_way(core, 5)
+    raidkit.boss_fight(core, n)
+    core.store.delete_fight(G, f"❖{n}")
+    core.store.save_quest(G, {**core.store.load_quest(G, n), "boss_fight": "won"})
+    for start in (raidkit.guards, raidkit.boss_fight):
+        with pytest.raises(BotError, match="no more fights|already met"):
+            start(core, n)
+
+
+def test_no_levels(core):
+    raidkit.under_way(core, 5)
+    before = [core.store.character_of(G, p).level for p in RAIDERS[:5]]
+    core.dm.client = play.Talker([play.tool_result("", ("a", {"reason": "x"}, "milestone"),
+                                                   ("b", {"name": "Cup", "place": "x"}, "start_tournament"),
+                                                   usage=play.SMALL)])
+    play.say(core, P1, "Do we level?")
+    first, answer = core.dm.client.requests[:2]
+    assert not {"milestone", "start_tournament"} & play.names(first)
+    assert all(a["is_error"] for a in answer.messages[-1]["content"])
+    assert [core.store.character_of(G, p).level for p in RAIDERS[:5]] == before
+
+
+def test_eight_voices(core, clock):
+    raidkit.under_way(core, 8)
+    for i, p in enumerate(RAIDERS):
+        core.message(G, p, "t1", f"I take corner {i}.")
+    clock.t += 30
+    core.tick([G])
+    new = asks(core).split("## New messages")[1]
+    assert all(f"{who}: I take corner {i}." in new for i, who in enumerate(raidkit.WHO))
+
+
+def test_a_raids_budget():
+    assert Settings.from_env({}).raid_token_budget == 1_000_000
+    assert Settings.from_env({"RAID_TOKEN_BUDGET": "7"}).raid_token_budget == 7

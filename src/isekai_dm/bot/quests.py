@@ -386,11 +386,21 @@ def finish_refusal(store, server: str, party_name: str, outcome, *, last: bool =
         return "The outcome is success or failure."
     if store.load_fight(server, party_name) is not None:
         return "Not during a fight. Let it play out first."
+    if quest["kind"] == "raid" and outcome == "success":
+        return None if quest.get("boss_fight") == "won" else (
+            f"{quest['boss_name']} isn't beaten yet. That takes the fight you start with start_boss_fight.")
     posts, least = (store.load_session(server, party_name) or {"messages": 0})["messages"], LEAST_POSTS[outcome]
     if posts < least and not last:
         return (f"Too soon: the players have posted {posts} messages, and a {outcome} needs at least {least}. Something "
                 "stands in the way: a scene about one of the characters, a hard choice, or a new trouble.")
     return None
+
+
+def out_of_time(store, server: str, quest_id: str) -> str:
+    """How a quest ends whose time is up, when the DM hasn't said: that isn't the players' failure. But only a raid that
+    beat its boss has won."""
+    quest = store.load_quest(server, quest_id)
+    return "success" if quest["kind"] != "raid" or quest.get("boss_fight") == "won" else "unfinished"
 
 
 def end_quest(srd: Srd, store, server: str, quest_id: str, outcome: str, now: float, rng: random.Random) -> list[str]:
