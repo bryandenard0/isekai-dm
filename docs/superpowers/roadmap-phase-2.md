@@ -42,7 +42,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17b | Welcome, FAQ, a commands channel and tickets | 17 |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md), [16b](plans/2027-01-12-places-and-maps.md) and [17](plans/2027-01-13-quest-board.md) are built. Next comes [17b](plans/2027-01-14-welcome-and-tickets.md), then 18.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md), [16b](plans/2027-01-12-places-and-maps.md), [17](plans/2027-01-13-quest-board.md) and [17b](plans/2027-01-14-welcome-and-tickets.md) are built. Next comes 18.
 
 ### Plan 10: Death, for graduates
 
@@ -174,7 +174,7 @@ Built: [the plan](plans/2027-01-13-quest-board.md). What the owner decided along
 
 ### Plan 17b: Welcome, FAQ, commands and tickets
 
-Approved: [the plan](plans/2027-01-14-welcome-and-tickets.md). Channels that tell a new player what to expect, one for commands, and a ticket system.
+Built: [the plan](plans/2027-01-14-welcome-and-tickets.md). Channels that tell a new player what to expect, one for commands, and a ticket system.
 
 ### Plan 18: Raids
 

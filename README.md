@@ -17,8 +17,9 @@ Try it offline first: `isekai-dm bot --dry-run` plays a scripted session (a part
 To run it on your own test server:
 
 1. Create an application at https://discord.com/developers/applications. On its **Bot** tab, copy the token and turn on the **Message Content** intent.
-2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History and Attach Files (the battle board is posted as an image).
+2. Invite the bot with the OAuth2 URL generator: scopes `bot` and `applications.commands`; permissions Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Read Message History, Attach Files (the battle board is posted as an image) and Manage Threads (so admins can see tickets, and closed ones are locked).
 3. Channels: once the bot is running (step 5), the server owner runs `/admin setup`. It needs **Manage Channels** and **Manage Roles** for that one run (add them to the bot's role, then take them away again). It creates what is missing, in an **Isekai** category:
+   - `#welcome-to-aetheris`, `#faq`, `#commands` and `#tickets`: where a new player starts ([Welcome and help](#welcome-and-help)). `WELCOME_CHANNEL`, `FAQ_CHANNEL`, `COMMANDS_CHANNEL` and `TICKETS_CHANNEL` rename them.
    - `#adventures`: party threads, where sessions are played.
    - `#adventurers-guild` (`QUEST_CHANNEL`): the quest board; each quest is played in a thread under it.
    - `#white-void`: private character-creation threads. Only made when `VOID_CHANNEL` is set (for example `white-void`); otherwise those threads open in `#adventures`.
@@ -26,7 +27,7 @@ To run it on your own test server:
    - `#isekai-admin`: hidden from everyone but admins, for sibling claims.
    - The `isekai-admin` role, given to whoever ran setup.
 
-   Channels that already exist by name are left alone, so it is safe to run again. You can also make them by hand.
+   Channels that already exist by name are left alone, so it is safe to run again; it also brings the bot's posts in the first four up to date. You can also make the channels by hand. A `#tickets` you make yourself needs the admin role to have **Manage Threads** in it, or only the player and the bot can see a ticket.
 4. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`. Leave `DATABASE_URL` empty to use a local SQLite file, or set a `postgresql://` address.
 5. Install the bot extra and run it:
 
@@ -37,7 +38,22 @@ To run it on your own test server:
 
 With Docker installed, `docker compose up --build` runs the bot with Postgres instead. The Postgres store tests run when `ISEKAI_TEST_DATABASE_URL` points at an empty test database.
 
-Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/quest board|take|start|leave`, `/credits`, and for admins `/admin gift off|on`, `/admin gifts`, `/admin claims`, `/admin spend`.
+Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite|join|leave|roster`, `/here`, `/session start|end`, `/quest board|take|start|leave`, `/ticket open|close`, `/credits`, and for admins `/admin gift off|on`, `/admin gifts`, `/admin claims`, `/admin tickets`, `/admin spend`.
+
+### Welcome and help
+
+`/admin setup` fills four channels, so someone who has just joined can start without asking. No AI is involved, and it costs nothing.
+
+- **`#welcome-to-aetheris`** says what to expect, step by step. Its button, **Wake in the White Void**, does what `/reincarnate` does.
+- **`#faq`** answers the questions new players ask.
+- **`#commands`** starts with a list of every player command, made from the bot's own. Anyone can type there; commands still work everywhere else.
+- **`#tickets`** has a button for each kind of ticket: something's broken, a rules question, my character or story, or something else.
+- **Your words:** the welcome is [lore/welcome.md](lore/welcome.md) and the FAQ is [lore/faq.md](lore/faq.md). Change a file and run `/admin setup` again: the posts are edited, not repeated. `WELCOME_FILE` and `FAQ_FILE` point at other files.
+- **A ticket is a private thread** between the player and the admins. The player says what happened in a small form, and the admins get a line in `#isekai-admin` with who, what kind and a link. **`/ticket open`** does the same from anywhere. A player can have 3 open at once.
+- **Closing:** the player or an admin presses **Close**, or uses **`/ticket close`** in the thread. The thread is locked. **`/admin tickets`** lists what's open.
+- **What's kept:** what people write in a ticket stays in Discord. The database holds only who opened it, the kind, when, and who closed it, and forgets that 90 days after it's closed.
+
+`isekai-dm bot --dry-run welcome` prints the four channels and a ticket's life, offline.
 
 ### Admins
 
