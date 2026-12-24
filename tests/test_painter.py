@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from isekai_dm.ai.client import Usage
-from isekai_dm.ai.painter import STYLE, FakePainter, OpenAIPainter, PainterError, Refused, portrait_prompt
+from isekai_dm.ai.painter import STYLE, FakePainter, NoCredit, OpenAIPainter, PainterError, Refused, portrait_prompt
 from isekai_dm.ai.pricing import UnknownModel, check_image_model, image_cents, most_cents
 from isekai_dm.bot.admin import can_paint, record_spend
 from isekai_dm.bot.config import Settings
@@ -112,6 +112,23 @@ def test_settings():
                            "ART_URL": "s3://b/portraits/"})
     assert (s.image_model, s.image_quality, s.art_url) == ("gpt-image-2.6-flare", "high", "s3://b/portraits/")
     assert s.openai_api_key == KEY and KEY not in repr(s)
+
+
+@pytest.mark.parametrize("code", ["credit_balance_exhausted", "insufficient_quota", "billing_hard_limit_reached"])
+def test_an_account_without_credit(code):
+    empty = RuntimeError(f"no {KEY}")
+    empty.code = code
+    with pytest.raises(NoCredit) as e:
+        OpenAIPainter(KEY, FLARE, "medium", sdk=Sdk(empty)).paint("x")
+    assert not e.value.billed and "credit" in str(e.value) and KEY not in str(e.value)
+
+
+def test_being_too_quick_is_not_being_out_of_credit():
+    busy = RuntimeError("slow down")
+    busy.code = "rate_limit_exceeded"
+    with pytest.raises(PainterError) as e:
+        OpenAIPainter(KEY, FLARE, "medium", sdk=Sdk(busy)).paint("x")
+    assert not isinstance(e.value, NoCredit)
 
 
 def test_a_painting_we_gave_up_on_may_be_billed():

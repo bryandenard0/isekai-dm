@@ -36,6 +36,13 @@ class Refused(PainterError):
     """The model's safety check turned the description down."""
 
 
+class NoCredit(PainterError):
+    """The account that pays has nothing left. Trying again won't help until someone adds credit."""
+
+
+NO_CREDIT = ("credit_balance_exhausted", "insufficient_quota", "billing_hard_limit_reached")       # OpenAI's error codes
+
+
 @dataclass(frozen=True)
 class Painting:
     png: bytes
@@ -94,6 +101,8 @@ class OpenAIPainter:
             log.warning("A painting failed: %s (%s)", type(e).__name__, code)
             if code == "moderation_blocked":
                 raise Refused("The description was turned down.") from None
+            if code in NO_CREDIT:
+                raise NoCredit("The OpenAI account is out of credit.") from None
             late = type(e).__name__ == "APITimeoutError"          # we gave up waiting: it may still be billed
             raise PainterError(f"The painting failed: {type(e).__name__}.", billed=late or response is not None) from None
         u = getattr(response, "usage", None)

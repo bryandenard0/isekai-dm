@@ -6,12 +6,12 @@ import logging
 import uuid
 from dataclasses import dataclass
 
-from isekai_dm.ai.painter import Painter, PainterError, Refused, scene_prompt
+from isekai_dm.ai.painter import NoCredit, Painter, PainterError, Refused, scene_prompt
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import can_paint
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.gallery import Gallery, GalleryError
-from isekai_dm.bot.portraits import OUT_OF_PAINT, buy
+from isekai_dm.bot.portraits import OUT_OF_PAINT, PURSE_EMPTY, PurseEmpty, buy
 
 SCENES = 3
 NO_SCENES = f"The artist has painted {SCENES} places this session. Ask again next time."
@@ -110,6 +110,8 @@ def paint_scene(store, gallery: Gallery, painter: Painter, settings: Settings, j
         raise
     except Refused:
         raise BotError("The artist can't paint this place as it's described.") from None
+    except NoCredit:
+        raise PurseEmpty(PURSE_EMPTY) from None
     except (PainterError, GalleryError, OSError, ValueError, ImportError) as e:
         log.warning("A scene failed: %s", e)
         raise BotError("The artist's hand slipped, and the painting is lost. Try again in a while.") from None

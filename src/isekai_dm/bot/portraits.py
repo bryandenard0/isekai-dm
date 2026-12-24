@@ -9,7 +9,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 
-from isekai_dm.ai.painter import Painter, PainterError, Refused, portrait_prompt
+from isekai_dm.ai.painter import NoCredit, Painter, PainterError, Refused, portrait_prompt
 from isekai_dm.ai.pricing import image_cents, most_cents
 from isekai_dm.bot import BotError
 from isekai_dm.bot.admin import can_paint, record_spend
@@ -27,6 +27,7 @@ OFFER = ("🎨 Shall the artist paint you? Your description goes to OpenAI, whic
          "ask a parent first.")
 READY = "🎨 The artist is ready to paint {name}, from the look you described."
 OUT_OF_PAINT = "The artist is out of paint for this month."
+PURSE_EMPTY = "The artist can't buy paint right now. An admin has been told."
 AT_WORK = "🎨 The artist is at work. It takes up to a minute."
 NO_ARTIST = "The artist hasn't arrived yet."
 OLD_BUTTON = "That's an old button. See where you stand with /portrait."
@@ -109,6 +110,10 @@ def _finish(store, server: str, player: str, job_id: str, give_back: bool, paint
                 change_profile(store, server, name, lambda p: (p.update(painting=None), painted and painted(p)))
 
 
+class PurseEmpty(BotError):
+    """The painting account is out of credit: the admins should hear of it."""
+
+
 def buy(store, gallery: Gallery, painter: Painter, settings: Settings, server: str, prompt: str, who: str, note: str,
         now: float) -> bytes:
     """One painting, as pixel art: the storage and the month's limit are checked just before, the price recorded just
@@ -152,6 +157,8 @@ def paint(store, gallery: Gallery, painter: Painter, settings: Settings, job: Jo
     except Refused:
         raise BotError("The artist can't paint that description. Change it with /portrait describe, then try again. "
                        "It cost you nothing.") from None
+    except NoCredit:
+        raise PurseEmpty(f"{PURSE_EMPTY} It cost you nothing.") from None
     except (PainterError, GalleryError, OSError, ValueError, ImportError) as e:
         log.warning("A portrait failed: %s", e)
         raise BotError("The artist's hand slipped, and the painting is lost. Try again in a while. It cost you "

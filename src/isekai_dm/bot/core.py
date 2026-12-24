@@ -202,6 +202,8 @@ from isekai_dm.rules.words import counted
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
+PURSE_ALERT = ("🎨 The artist can't paint: the OpenAI account is out of credit. Add some under Billing on "
+               "platform.openai.com (a ChatGPT plan doesn't count). Painting starts again by itself, with no restart.")
 PLAN_LIMIT = 500   # characters of a /plan that are read
 
 SRD_ATTRIBUTION = (
@@ -357,6 +359,7 @@ class BotCore:
         self._rounds: set[tuple[str, str]] = set()       # fights whose round is queued or running
         self.painter = painter or make_painter(settings)
         self.gallery = gallery or open_gallery(settings.art_url)
+        self._purse_told: dict[str, float] = {}          # server → when its admins heard the painting account is empty
         self._painting: set[str] = set()                 # portraits asked for and not finished
         self._tended: dict[str, float] = {}              # when each server's portraits were last looked at
         self._tidied: set[str] = set()                   # servers whose lost paintings were given back since the start
@@ -774,6 +777,14 @@ class BotCore:
             job = replace(job, thread=what)
         return [Reply(portraits.AT_WORK, edit=True, job=job)]
 
+    def _purse_alert(self, server: str) -> list[Reply]:
+        """Tell the admins the painting account is out of credit: once a day, until a painting works again."""
+        now = self.clock()
+        if now - self._purse_told.get(server, float("-inf")) < portraits.DAY:
+            return []
+        self._purse_told[server] = now
+        return [Reply(PURSE_ALERT, admin=True, server=server)]
+
     def paint(self, job: portraits.Job | scenes.SceneJob) -> list[Reply]:
         """Make the painting a press, a command or the DM asked for. Slow (up to two minutes), so it runs in the artist's own thread."""
         if isinstance(job, scenes.SceneJob):
@@ -783,9 +794,11 @@ class BotCore:
         try:
             png = portraits.paint(self.store, self.gallery, self.painter, self.settings, job, self.clock())
         except BotError as e:
-            return [Reply(f"{e} See /portrait." if job.thread else str(e), **where)]
+            alert = self._purse_alert(job.server) if isinstance(e, portraits.PurseEmpty) else []
+            return [Reply(f"{e} See /portrait." if job.thread else str(e), **where), *alert]
         finally:
             self._painting.discard(job.id)
+        self._purse_told.pop(job.server, None)
         if job.thread:
             from isekai_dm.present.pixels import enlarge
             return [Reply(f"🎨 **{job.name}**. See it again, share it or try another with /portrait.",
@@ -2710,9 +2723,11 @@ class BotCore:
         try:
             png = scenes.paint_scene(self.store, self.gallery, self.painter, self.settings, job, self.clock())
         except BotError as e:
-            return [Reply(f"🎨 {e}", ephemeral=True)] if job.asker else []
+            alert = self._purse_alert(job.server) if isinstance(e, portraits.PurseEmpty) else []
+            return [*([Reply(f"🎨 {e}", ephemeral=True)] if job.asker else []), *alert]
         finally:
             self._painting.discard(job.id)
+        self._purse_told.pop(job.server, None)
         if png is None:
             return [Reply("🎨 That place has changed since you asked. Look again.", ephemeral=True)] if job.asker else []
         if job.party:

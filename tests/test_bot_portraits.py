@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from isekai_dm.ai.painter import FakePainter, PainterError, Painting, Refused
+from isekai_dm.ai.painter import FakePainter, NoCredit, PainterError, Painting, Refused
 from isekai_dm.bot import BotError
 from isekai_dm.bot.backup import export_all, import_all
 from isekai_dm.bot.config import Settings
@@ -432,6 +432,30 @@ def test_a_failure_is_told_privately(t):
     t.core.painter = Fails(PainterError("x"))
     r = t.press(t.portrait()[0], "Reroll")[-1]
     assert "cost you nothing" in r.text and r.ephemeral and t.left() == 2
+
+
+def test_out_of_credit_tells_the_player_and_the_admins_once_a_day(t):
+    t.painted()
+    t.core.painter = Fails(NoCredit("x"))
+    said = t.press(t.portrait()[0], "Reroll")[-2:]
+    [told], [alert] = [r for r in said if not r.admin], [r for r in said if r.admin]
+    assert told.ephemeral and "An admin has been told" in told.text and "cost you nothing" in told.text and t.left() == 2
+    assert alert.server == "g" and "OpenAI" in alert.text and "credit" in alert.text and "Billing" in alert.text
+    assert not any(r.admin for r in t.press(t.portrait()[0], "Reroll"))
+    t.now += 24 * 3600
+    assert any(r.admin for r in t.press(t.portrait()[0], "Reroll"))
+
+
+def test_a_painting_that_works_means_the_next_empty_account_is_news(t):
+    t.painted()
+    works, broke = t.core.painter, Fails(NoCredit("x"))
+    t.core.painter = broke
+    assert any(r.admin for r in t.press(t.portrait()[0], "Reroll"))
+    t.core.painter = works
+    t.press(t.portrait()[0], "Reroll")
+    t.core.painter = broke
+    t.press(t.portrait()[0], "Keep the new")
+    assert any(r.admin for r in t.press(t.portrait()[0], "Reroll"))
 
 
 def test_spend_line(t):

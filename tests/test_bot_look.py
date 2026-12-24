@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from isekai_dm.ai.client import ScriptedClient, text_result, tool_result
-from isekai_dm.ai.painter import FakePainter, PainterError
+from isekai_dm.ai.painter import FakePainter, NoCredit, PainterError
 from isekai_dm.ai.primer import dm_rules
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
@@ -203,6 +203,19 @@ def test_a_failed_scene_is_quiet(t):
     [asked] = t.jobs(t.look())
     [told] = t.core.paint(asked)
     assert told.ephemeral and "lost" in told.text
+
+
+def test_a_scene_nobody_asked_for_still_tells_the_admins_the_account_is_empty(t):
+    class Broke:
+        def paint(self, prompt, who=""):
+            raise NoCredit("x")
+    t.core.painter = Broke()
+    [job] = t.jobs(t.turn(tool_result("", scene(show=True)), SAY))
+    [alert] = t.core.paint(job)
+    assert alert.admin and alert.server == job.server and "credit" in alert.text
+    [asked] = t.jobs(t.look())
+    [told] = t.core.paint(asked)
+    assert told.ephemeral and not told.admin and "An admin has been told" in told.text
 
 
 def test_without_a_painter(t):
