@@ -1085,11 +1085,16 @@ class BotCore:
             self.store.save_request(server, request)
 
     # --- buttons -----------------------------------------------------------------------------
-    def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False) -> list[Reply]:
+    def button(self, server: str, player: str, custom_id: str, *, is_admin: bool = False,
+               display: str = "") -> list[Reply]:
         """An Approve or Deny press in the admin channel, or a choice in a White Void. Admin rights and the request's
         state are checked on every press, so a decision is applied once."""
         if custom_id.startswith("isekai:void:"):
             return self._void_press(server, player, custom_id)
+        if custom_id.startswith("isekai:welcome:"):
+            if custom_id.split(":")[2] != server:
+                return [Reply("That button belongs to another server.", ephemeral=True)]
+            return self.command(server, player, "reincarnate", display=display)
         if custom_id.startswith("isekai:retire:"):
             return self._retire_press(server, player, custom_id)
         if custom_id.startswith("isekai:fight:"):
