@@ -2074,6 +2074,8 @@ class BotCore:
         """A raid's round is about to end: call those who haven't planned."""
         with self.store.locked():                    # a plan may be on its way in
             fight = load_fight(self.store, server, party, now)
+            if fight is not None:
+                drop_leavers(self.store, server, fight)
             players = to_remind(fight, now) if fight else []
             if not players:
                 return []
@@ -2230,13 +2232,14 @@ class BotCore:
     def _tend_quests(self, server: str, now: float) -> list[Reply]:
         """Quests that end by themselves: decided before a restart, everyone gone, or 30 minutes of silence. Threads that
         never came are given up on, and ended groups forgotten."""
-        out = [r for q in quests.lapse_starting(self.store, server, now)
-               for r in (*self._call_post(server, q), self._quest_post(server, q))]
+        out = [r for q in quests.lapse_starting(self.store, server, now) for r in self._back_on_board(server, q)]
         waiting = {t.party for t in (*self._plans, *self._openings) if t.server == server}
         for quest in self.store.quests(server):
             name = quests.quest_name(quest["id"])
             if quest["kind"] == quests.RAID and quest["status"] == "open":
-                if raids.call_ran_out(quests.group_of(self.store, server, quest["id"]) or {}, now):
+                group = quests.group_of(self.store, server, quest["id"]) or {}
+                # everyone_here: the last one it waited for has died or retired
+                if raids.call_ran_out(group, now) or raids.everyone_here(group):
                     out += self._settle_call(server, quest)
                 continue
             if quest["status"] != "on" or name in waiting:
@@ -2273,7 +2276,7 @@ class BotCore:
             quest = self.store.load_quest(server, quest_id)
             return [Reply("This quest can't start now: it was given up, or someone has begun something else. See /quest "
                           "board.", channel=thread_id, archive=True),
-                    *([*self._call_post(server, quest), self._quest_post(server, quest)] if quest else [])]
+                    *(self._back_on_board(server, quest) if quest else [])]
         group = quests.group_of(self.store, server, quest_id)
         for name in member_names(self.store, server, group):
             portraits.touch(self.store, server, name, now)
@@ -2286,7 +2289,14 @@ class BotCore:
         quests.quest_abandoned(self.store, server, quest_id)
         quest = self.store.load_quest(server, quest_id)
         return [Reply("The quest couldn't start: I couldn't open a thread for it. Ask an admin to run /admin setup, then "
-                      "try again.", ephemeral=True), *self._call_post(server, quest), self._quest_post(server, quest)]
+                      "try again.", ephemeral=True), *self._back_on_board(server, quest)]
+
+    def _back_on_board(self, server: str, quest: dict) -> list[Reply]:
+        """The posts that change when a quest couldn't start: its own, a raid's call, and the adventures its raiders
+        have their seats in again."""
+        group = quests.group_of(self.store, server, quest["id"]) or {}
+        others = [q for i in group.get("rejoined", []) if (q := self.store.load_quest(server, i))]
+        return [*self._call_post(server, quest), *(self._quest_post(server, q) for q in (quest, *others))]
 
     def quest_posted(self, server: str, quest_id: str, message_id: str) -> None:
         """The adapter put the quest's post up: remember it, to edit it later."""

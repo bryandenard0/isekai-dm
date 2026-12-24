@@ -120,9 +120,9 @@ def _names(values) -> frozenset[str]:
     return frozenset(out)
 
 
-def _speed(speed: dict) -> int:
-    match = re.search(r"\d+", str(speed.get("walk", "0")))
-    return int(match.group()) if match else 0
+def _speed(speed: dict, *ways: str) -> int:
+    """Feet a turn: walking, or the best of it and these other `ways`."""
+    return max(int(m.group()) if (m := re.search(r"\d+", str(speed.get(way, "0")))) else 0 for way in ("walk", *ways))
 
 
 def from_monster(srd: Srd, name: str, *, combatant_id: str, side: str = "enemy") -> Combatant:
@@ -136,7 +136,7 @@ def from_monster(srd: Srd, name: str, *, combatant_id: str, side: str = "enemy")
     return Combatant(
         id=combatant_id, name=m["name"], side=side, kind="monster",
         ac=m["armor_class"][0]["value"], max_hp=m["hit_points"], hp=m["hit_points"], temp_hp=0,
-        speed=_speed(m["speed"]), ability_scores=scores, save_bonuses=saves,
+        speed=_speed(m["speed"], "fly"), ability_scores=scores, save_bonuses=saves,
         initiative_bonus=modifier(scores["dex"]),
         resistances=_names(m.get("damage_resistances")), vulnerabilities=_names(m.get("damage_vulnerabilities")),
         immunities=_names(m.get("damage_immunities")), condition_immunities=_names(m.get("condition_immunities")),
