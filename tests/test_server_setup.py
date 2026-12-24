@@ -68,7 +68,8 @@ class FakeText:
         raise discord.NotFound(ERROR, "Unknown Message")
 
     def permissions_for(self, who):
-        return SimpleNamespace(manage_threads=bool(self.overwrites.get(who) and self.overwrites[who].manage_threads))
+        return SimpleNamespace(manage_threads=bool(self.overwrites.get(who) and self.overwrites[who].manage_threads),
+                               manage_messages=self.guild.tidies)
 
     def overwrites_for(self, who):
         return self.overwrites.get(who) or discord.PermissionOverwrite()
@@ -106,7 +107,7 @@ class FakeGuild:
         self.id, self.owner_id, self.text_channels, self.roles = 7, owner_id, list(channels), list(roles)
         everyone = discord.Permissions(view_channel=True, send_messages=True)
         self.categories, self.default_role, self.forbid = [], FakeRole("@everyone", everyone, guild=self), forbid
-        self.members, self.edited = list(members), []
+        self.members, self.edited, self.tidies = list(members), [], True       # tidies: the bot has Manage Messages
         for thing in (*self.text_channels, *self.roles):
             thing.guild = self
         self.me = FakeMember(99, roles=[self.default_role, FakeRole("Isekai-DM", everyone)])
@@ -366,6 +367,13 @@ def test_admins_can_see(words):
     ow = channel(guild, "tickets").overwrites
     assert {who.name if isinstance(who, FakeRole) else "bot" for who, o in ow.items() if o.manage_threads} == {"isekai-admin", "bot"}
     assert ow[guild.default_role].create_private_threads is False and ow[guild.default_role].send_messages_in_threads is True
+
+
+def test_setup_says_when_it_cant_remove_outsiders_messages(words):
+    guild = FakeGuild()
+    guild.tidies = False
+    [warning] = [line for line in _run(guild, FakeMember(1), words).splitlines() if "⚠️" in line]
+    assert "Manage Messages" in warning and "#adventures" in warning and "#adventurers-guild" in warning
 
 
 def test_a_tickets_channel_the_admins_cant_read(words):

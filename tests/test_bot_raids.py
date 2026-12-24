@@ -376,7 +376,7 @@ def pass_time(core, clock, seconds):
 @pytest.mark.parametrize("start", [raidkit.boss_fight, raidkit.guards])
 def test_no_more_time(core, clock, start):
     n, prompt = fighting(core, clock, start)
-    assert fight_of(core, n).firm and not prompt.buttons
+    assert fight_of(core, n).firm and [b.label for b in prompt.buttons] == ["What can I do?"]
     [r] = core.button(G, P1, f"isekai:fight:{G}:❖{n}:more")
     assert r.ephemeral and r.text == "A raid's rounds don't wait."
     assert not fight_of(core, n).extended

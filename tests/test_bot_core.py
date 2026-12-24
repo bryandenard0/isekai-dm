@@ -668,8 +668,8 @@ def test_a_fight_opens_with_the_board_and_the_round_prompt(core):
     assert replies[1].text == "Steel flashes."
     prompt = replies[-1]
     assert prompt.text.startswith("Round 1. Post what you do, in any order") and prompt.text.endswith(":R>.")
-    assert [b.label for b in prompt.buttons] == ["Need more time (+2 min)"]
-    assert prompt.buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    assert [b.label for b in prompt.buttons] == ["What can I do?", "Need more time (+2 min)"]
+    assert prompt.buttons[1].custom_id == "isekai:fight:g:Lanterns:more"
     assert core.tick(["g"]) == []                       # the prompt is posted once
 
 
@@ -796,7 +796,7 @@ def test_a_round_posts_the_engine_the_narration_the_board_and_the_next_prompt(co
     assert "🛡️ Kaito takes the Dodge action." in engine and "🛡️ Mira takes the Dodge action." in engine
     assert texts[1] == "Blades ring in the reeds."
     assert len(out) == 3 and texts[2].startswith("Round 2. Post what you do")
-    assert out[2].buttons[0].custom_id == "isekai:fight:g:Lanterns:more"
+    assert out[2].buttons[1].custom_id == "isekai:fight:g:Lanterns:more"
     assert out[2].image.startswith(b"\x89PNG")
     request = core.dm.client.requests[-1]
     assert "never change who hit" in request.system[-1]["text"]

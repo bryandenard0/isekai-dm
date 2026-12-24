@@ -115,7 +115,7 @@ def test_the_prompt_says_how_to_plan(core):
     duel(core)
     [prompt] = [r for r in core.tick(["g"]) if r.buttons]
     assert "/plan" in prompt.text and "What you type here is only talk" in prompt.text
-    assert prompt.channel == "d1" and prompt.buttons[0].custom_id == "isekai:fight:g:⚔1:more"
+    assert prompt.channel == "d1" and prompt.buttons[1].custom_id == "isekai:fight:g:⚔1:more"
 
 
 def test_plan_in_words(core):
