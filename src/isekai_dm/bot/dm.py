@@ -42,7 +42,7 @@ from isekai_dm.bot.fights import (
 from isekai_dm.bot.gifts import gift_note, story_gift, story_use, told
 from isekai_dm.bot.hound import hound_note
 from isekai_dm.bot.lessons import lesson_nudge
-from isekai_dm.bot.levelups import milestone, milestone_refusal
+from isekai_dm.bot.levelups import LevelUp, milestone, milestone_refusal
 from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.places import around, arrive, change, other_names, overtaken_here, place_key
 from isekai_dm.bot.profiles import (
@@ -103,7 +103,7 @@ class DM:
     clock: Callable[[], float]
     rng: object
     senpai: tuple[Senpai, ...] = ()
-    private: list[tuple[str, str]] = field(default_factory=list)   # (player, text) for single players
+    levels: list[LevelUp] = field(default_factory=list)              # the last turn's, for take_levels
     given: list[Item] = field(default_factory=list)      # a quest's things, just handed over
     scenes: dict[tuple[str, str], str] = field(default_factory=dict)   # (server, party) -> a place to show them
 
@@ -347,7 +347,7 @@ class DM:
         return self.scenes.pop((server, party_name), None)
 
     def _milestone(self, server: str, party_name: str, posts: list[str]) -> tuple[str, bool]:
-        """Level the party up; the thread lines go into `posts`, the Status Updates wait in `self.private`."""
+        """Level the party up; the thread lines go into `posts`, the rest waits in `self.levels`."""
         try:
             done = milestone(self.srd, self.store, server, party_name)
         except CreationError as e:
@@ -357,12 +357,12 @@ class DM:
         awakened = [(u.name, u.awakened) for u in done if u.awakened]
         posts += self._post(server, party_name, ["level"] * len(awakened),
                             [f"🌀 {name}'s Gift awakens." for name, _ in awakened])
-        self.private += [(u.player, u.update) for u in done]
+        self.levels += done
         return milestone_result([(u.name, u.level) for u in done], awakened), False
 
-    def take_private(self) -> list[tuple[str, str]]:
-        """Messages for single players from the last turn (Status Updates), once."""
-        out, self.private = self.private, []
+    def take_levels(self) -> list[LevelUp]:
+        """The last turn's level-ups, once: each player's private Status Update, and what their cards need."""
+        out, self.levels = self.levels, []
         return out
 
     def _start_fight(self, server, party_name, tool: str, spec: dict, session: dict, now: float) -> tuple[str, bool]:

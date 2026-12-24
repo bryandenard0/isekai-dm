@@ -1040,7 +1040,44 @@ def test_a_milestone_posts_in_the_thread_and_status_updates_privately(core):
     out = core.tick(["g"])
     assert any(r.text == "⬆️ Kaito reaches level 2." and r.channel for r in out)
     private = [r for r in out if r.dm]
-    assert {r.dm for r in private} == {"u1", "u2"} and all(r.text.startswith("⬆️ Level 2") for r in private)
+    assert [r.dm for r in private] == ["u1", "u1", "u2", "u2"]               # each one's card, then their update
+    assert all(r.image and r.image_name == "level-up.png" and not r.text for r in private[::2])
+    assert all(r.text.startswith("⬆️ Level 2") and r.image is None for r in private[1::2])
+    pictures = [r for r in out if r.image and not r.dm]
+    assert [(r.text, bool(r.channel)) for r in pictures] == [("⬆️ Mira reaches level 2.", True)]     # one for them all
+    assert not [r for r in core.tick(["g"]) if r.image]
+
+
+def test_a_level_up_without_its_card(core, monkeypatch):
+    """A picture that can't be drawn takes nothing else with it."""
+    from isekai_dm.ai.client import ScriptedClient, Usage, text_result, tool_result
+    from isekai_dm.present import level_card
+
+    def broken(*_a, **_kw):
+        raise OSError("no picture today")
+    monkeypatch.setattr(level_card, "level_card", broken)
+    core.dm.client = ScriptedClient([tool_result("", ("m1", {"reason": "a"}, "milestone"), usage=Usage(10, 5)),
+                                     text_result("You feel it.", Usage(10, 5))])
+    _party(core)
+    core.command("g", "u2", "here")
+    core.command("g", "u1", "session_start")
+    out = core.tick(["g"])
+    assert not [r for r in out if r.image] and any(r.text == "You feel it." for r in out)
+    assert [r.dm for r in out if r.dm] == ["u1", "u2"]
+
+
+def test_the_last_card_sits_under_an_awakening(core):
+    from isekai_dm.bot.core import Reply
+    from isekai_dm.bot.levelups import LevelUp, apply_level_up
+    _party(core)
+    before = core.store.character_of("g", "u2")
+    after, _ = apply_level_up(core.srd, before)
+    ups = [LevelUp("u2", "Mira", 2, "⬆️ Level 2 Fighter", "Ember Veins", before, after)]
+    posts = [Reply("⬆️ Mira reaches level 2.", channel="t"), Reply("🌀 Mira's Gift awakens.", channel="t"),
+             Reply("The wind turns.", channel="t")]
+    out = core._with_cards("g", posts, ups)
+    assert [bool(r.image) for r in out[:3]] == [False, True, False]
+    assert [r.dm for r in out[3:]] == ["u2", "u2"] and out[3].image == out[1].image
 
 
 # --- the tournament ------------------------------------------------------------------------------------------------

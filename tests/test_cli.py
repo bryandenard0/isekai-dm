@@ -311,7 +311,8 @@ def test_tournament_dry_run_is_reproducible(capsys):
     out = capsys.readouterr().out
     main(["bot", "--dry-run", "tournament"])
     assert capsys.readouterr().out == out
-    steps = ["=== Session 1 ===", "⬆️ Kaito reaches level 2.", "[only Kaito sees this, by direct message] ⬆️ Level 2 Rogue",
+    steps = ["=== Session 1 ===", "⬆️ Kaito reaches level 2.",
+             "🖼️ [the level-up cards, as an image]", "[only Kaito sees this, by direct message] ⬆️ Level 2 Rogue",
              "=== Session 2 ===", "⬆️ Mira reaches level 3.", "🌟 Your subclass: Champion.",
              "🏟️ the Ember Cup opens at the old arena at Saltmere.", "[As a team] · [Each of us alone]",
              "🗳️ Kaito votes As a team.", "✅ Decided: As a team.", "— The bracket —",
@@ -375,6 +376,7 @@ def test_levels_dry_run_is_reproducible(capsys):
     main(["bot", "--dry-run", "levels"])
     assert capsys.readouterr().out == out
     steps = ["=== Three graduates, level 3 ===", "⬆️ Mira reaches level 4.", "🌀 Mira's Gift awakens.",
+             "🖼️ [the level-up cards, as an image]", "[only Mira sees this, by direct message] 🖼️ [the level-up card, ",
              "⬆️ Level 4 Fighter", "🌀 Your Gift awakens:", "Its price is unchanged.", "/character pick",
              "picks for level 4", "✅ New cantrip: Ray of Frost → Shocking Grasp",
              "🌙 Long Rest", "⬆️ Mira reaches level 5.", "✨ Extra Attack", "🌀 Your Gift awakens:",
