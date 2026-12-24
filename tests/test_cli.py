@@ -551,3 +551,22 @@ def test_places_dry_run(capsys, tmp_path):
         assert at >= 0, text
     names = [p.name for p in tmp_path.iterdir()]
     assert any("map" in n for n in names) and any("Saltmere" in n for n in names)
+
+
+def test_quests_dry_run(capsys):
+    assert main(["bot", "--dry-run", "quests"]) == 0
+    out = capsys.readouterr().out
+    main(["bot", "--dry-run", "quests"])
+    assert capsys.readouterr().out == out
+    steps = ["=== The board ===", "being written", "new post", "Quests are for graduates",
+             "=== A solo quest ===", "You can't die here", "Reward for The Lamp on Pier Nine", "another light answers", "✅ Done",
+             "Session summary", "Contact, from The Lamp on Pier Nine", "=== Deadly ===", "for good", "Left on the board",
+             "=== An adventure for two ===", "[Start]", "You can die here", "on a quest. The session can start",
+             "The fight is over", "Reward for Salt for the Wolves", "=== Left in silence ===", "Left unfinished",
+             "=== The campaign hears ===", "It left a contact", "Session started", "of which quests:", "never give a level"]
+    at = 0
+    for step in steps:
+        found = out.find(step, at)
+        assert found >= 0, step
+        at = found + 1
+    assert "Wen's daughter signals" not in out and "own lost dog" not in out        # the secrets stay secret
