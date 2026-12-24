@@ -60,6 +60,9 @@ class FakeText:
                 return p
         raise discord.NotFound(ERROR, "Unknown Message")
 
+    def permissions_for(self, who):
+        return SimpleNamespace(manage_threads=bool(self.overwrites.get(who) and self.overwrites[who].manage_threads))
+
     async def move(self, beginning, offset, reason=None):
         """As discord.py does it: from what's cached, which hears of a move a moment later."""
         cached = list(self.guild.text_channels)
@@ -327,6 +330,12 @@ def test_admins_can_see(words):
     ow = channel(guild, "tickets").overwrites
     assert {who.name if isinstance(who, FakeRole) else "bot" for who, o in ow.items() if o.manage_threads} == {"isekai-admin", "bot"}
     assert ow[guild.default_role].create_private_threads is False and ow[guild.default_role].send_messages_in_threads is True
+
+
+def test_a_tickets_channel_the_admins_cant_read(words):
+    report = _run(FakeGuild(channels=[FakeText("tickets")]), FakeMember(1), words)
+    assert "⚠️" in report and "#tickets" in report.split("⚠️")[1] and "Manage Threads" in report
+    assert "⚠️" not in _run(FakeGuild(), FakeMember(1), words)
 
 
 def test_missing_permissions(words):

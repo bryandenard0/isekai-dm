@@ -9,6 +9,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from weakref import WeakKeyDictionary
 
+import aiohttp
 import discord
 from discord import app_commands
 
@@ -22,6 +23,7 @@ from isekai_dm.rules.quests import DIFFICULTIES
 
 log = logging.getLogger("isekai_dm.bot")
 TICK_SECONDS = 1.0
+TROUBLE = (discord.HTTPException, aiohttp.ClientError, OSError)     # Discord said no, or couldn't be reached
 # One painting at a time, in a thread of its own: friends waiting for portraits never take the threads DM turns need.
 ARTIST = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artist")
 PAINTINGS: set[asyncio.Task] = set()        # scenes a DM turn asked for, held on to until they're posted
@@ -146,6 +148,10 @@ async def _set_up(guild, member, settings: Settings, store, tree) -> str:
     if kept:
         lines.append("Already there: " + ", ".join(kept) + ".")
     lines.append(f"You have the {settings.admin_role} role.")
+    tickets = discord.utils.get(guild.text_channels, name=settings.tickets_channel)
+    if not all(tickets.permissions_for(who).manage_threads for who in (role, guild.me)):
+        lines.append(f"⚠️ In #{settings.tickets_channel}, give the {settings.admin_role} role and mine Manage Threads. Without "
+                     "it the admins can't see tickets, or I can't lock them.")
     return "\n".join(lines + await publish_notices(guild, store, settings, tree))
 
 
@@ -397,13 +403,34 @@ async def run_job(core: BotCore, interaction, job) -> None:
 
 
 async def route_replies(core: BotCore, interaction, replies: list[Reply]) -> None:
+    if any(r.lock for r in replies):
+        await finish_ticket(core, interaction, replies)
+        return
+    await _route(core, interaction, replies)
+
+
+async def finish_ticket(core: BotCore, interaction, replies: list[Reply]) -> None:
+    """The ticket is already closed in the store, so each step is taken whatever becomes of the others."""
+    for r in replies:
+        try:
+            if r.lock:
+                await lock_thread(interaction, r)
+            else:
+                await _route(core, interaction, [r])
+        except TROUBLE as e:
+            log.warning("A step of closing a ticket failed (error %s).", _code(e))
+
+
+def _code(e: Exception):
+    return getattr(e, "code", None) or type(e).__name__
+
+
+async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
     """Route each Reply: a DM, the admin channel, an edit of the pressed message, a party thread, or the answer."""
     answer, boards = [], []
     for r in replies:
         if r.form:
             await ask_form(core, interaction, r.form)
-        elif r.lock:
-            continue                         # last of all, below
         elif r.dm:
             await send_dm(interaction.client, r.dm, r)
         elif r.admin:
@@ -432,8 +459,6 @@ async def route_replies(core: BotCore, interaction, replies: list[Reply]) -> Non
             await open_thread(core, interaction, r)
         if r.private_thread:
             await open_void_thread(core, interaction, r, core.settings)
-        if r.lock:
-            await lock_thread(interaction, r)
 
 
 async def open_quest_thread(core: BotCore, interaction, r: Reply) -> None:
@@ -564,24 +589,24 @@ async def open_ticket_thread(core: BotCore, interaction, r: Reply, text: str) ->
             # Without this, anyone the text mentions would be added to the thread.
             await thread.send(text, allowed_mentions=discord.AllowedMentions.none())
             posts = core.ticket_thread_created(server, r.ticket, str(thread.id))
-    except discord.HTTPException as e:
-        log.warning("Couldn't open a ticket's thread (error %s).", e.code)
+    except TROUBLE as e:
+        log.warning("Couldn't open a ticket's thread (error %s).", _code(e))
     if not posts:
         core.ticket_abandoned(server, r.ticket)
         if thread is not None:
             try:
                 await thread.delete()
-            except discord.HTTPException as e:
-                log.warning("Couldn't delete a ticket's thread (error %s).", e.code)
-        return f"I couldn't open a ticket: ask an admin to check my permissions in #{core.settings.tickets_channel}.\n\n" \
+            except TROUBLE as e:
+                log.warning("Couldn't delete a ticket's thread (error %s).", _code(e))
+        return f"I couldn't open a ticket. Try again, or ask an admin to check my permissions in #{core.settings.tickets_channel}.\n\n" \
                + give_back(text)
     greeting, notice = posts
     told = admin_channel(interaction.guild, core.settings) is not None
     try:
         await thread.send(greeting.text, view=make_view(greeting.buttons))
         await post_admin(core, interaction.guild, notice)
-    except discord.HTTPException as e:
-        log.warning("Couldn't announce a ticket (error %s).", e.code)
+    except TROUBLE as e:
+        log.warning("Couldn't announce a ticket (error %s).", _code(e))
         told = False
     return f"Your ticket is open: <#{thread.id}>" + ("" if told else "\nI couldn't tell the admins about it, so send one of "
                                                                      "them a message too.")
@@ -597,9 +622,9 @@ async def lock_thread(interaction, r: Reply) -> None:
         await thread.edit(locked=True, archived=True)
     except discord.NotFound:
         log.info("A closed ticket's thread was already gone.")
-    except discord.HTTPException as e:
-        log.warning("Couldn't lock a ticket's thread (error %s).", e.code)
-        await interaction.followup.send("The ticket is closed, but I couldn't lock its thread: my role needs Manage Threads.",
+    except TROUBLE as e:
+        log.warning("Couldn't lock a ticket's thread (error %s).", _code(e))
+        await interaction.followup.send("The ticket is closed, but I couldn't lock its thread. My role needs Manage Threads; then close it again.",
                                         ephemeral=True)
 
 
@@ -1100,6 +1125,10 @@ class IsekaiBot(discord.Client):
         replies = self.core.message(str(message.guild.id), str(message.author.id), str(message.channel.id),
                                     message.content)
         await post_replies(self, replies)
+
+    async def on_raw_thread_delete(self, event: discord.RawThreadDeleteEvent) -> None:
+        for r in self.core.thread_deleted(str(event.guild_id), str(event.thread_id)):
+            await post_admin(self.core, self.get_guild(event.guild_id), r)
 
     async def _tick_forever(self) -> None:
         await self.wait_until_ready()

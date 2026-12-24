@@ -77,6 +77,11 @@ def test_every_command_is_listed(tree):
     assert "/admin" not in said and all(len(p) < 2000 for p in command_posts(tree))
 
 
+def test_the_command_list_has_room_to_grow(tree):
+    """A new command must fit in its own post: a new post would land under what players typed in #commands."""
+    assert all(len(p) < 1500 for p in command_posts(tree)) and len(command_posts(tree)) == 5
+
+
 def test_ticket_help_is_listed(tree):
     assert "`/ticket open`" in "\n".join(command_posts(tree))
 

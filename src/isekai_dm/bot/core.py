@@ -1165,12 +1165,22 @@ class BotCore:
         tickets.ticket_noticed(self.store, server, ticket_id, message_id)
 
     def _close_ticket(self, server: str, player: str, ticket_id: str, is_admin: bool, here: bool) -> list[Reply]:
-        ticket = tickets.close_ticket(self.store, server, ticket_id, player, is_admin, self.clock())
         said = f"🔒 <@{player}> closed this ticket."
-        out = [Reply(said) if here else Reply(f"Ticket {ticket_id} is closed.", ephemeral=True)]
-        if ticket["notice"]:
-            out.append(Reply(tickets.notice(ticket), admin=True, server=server, message_id=ticket["notice"]))
-        return [*out, Reply("" if here else said, lock=ticket["thread"])]
+        try:
+            ticket = tickets.close_ticket(self.store, server, ticket_id, player, is_admin, self.clock())
+            answer = Reply(said) if here else Reply(f"Ticket {ticket_id} is closed.", ephemeral=True)
+        except tickets.AlreadyClosed as e:          # Discord may have failed half-way last time: do the rest again
+            ticket, answer, said = self.store.load_ticket(server, ticket_id), Reply(str(e), ephemeral=True), ""
+        return [answer, Reply("" if here else said, lock=ticket["thread"]), *self._ticket_notice(server, ticket)]
+
+    def _ticket_notice(self, server: str, ticket: dict) -> list[Reply]:
+        """The admins' line, brought up to date."""
+        return [Reply(tickets.notice(ticket), admin=True, server=server, message_id=ticket["notice"])] if ticket["notice"] else []
+
+    def thread_deleted(self, server: str, thread_id: str) -> list[Reply]:
+        """Someone deleted a thread. If it was a ticket's, the ticket is closed."""
+        ticket = tickets.thread_deleted(self.store, server, thread_id, self.clock())
+        return self._ticket_notice(server, ticket) if ticket else []
 
     def _ticket_press(self, server: str, player: str, custom_id: str, is_admin: bool) -> list[Reply]:
         try:

@@ -20,6 +20,9 @@ GROUPS = {
     "Player against player": ("duel",),
     "Help": ("ticket", "credits"),
 }
+# Which groups share a post. Each post has room to grow: another one would land under what players typed in #commands.
+POSTS = (("Your character",), ("Your party", "The world"), ("Things and gold",), ("In a fight",),
+         ("Player against player", "Help"))
 COMMANDS_INTRO = ("# Commands\nType any of these here, or in your party's thread. Type / to see them all as you write. In your "
                   "party's thread you can mostly just say what your character does.")
 
@@ -100,7 +103,10 @@ def _lines(command, prefix: str = "") -> list[str]:
 def command_posts(tree) -> list[str]:
     """The player commands, made from the bot's own so the list is never out of date."""
     top = {c.name: c for c in tree.get_commands()}
-    parts = [COMMANDS_INTRO]
-    for title, names in GROUPS.items():
-        parts += [f"## {title}", *(line for n in names if n in top for line in _lines(top[n]))]
-    return notice_posts("\n".join(parts))
+    out = []
+    for titles in POSTS:
+        parts = [] if out else [COMMANDS_INTRO]
+        for title in titles:
+            parts += [f"## {title}", *(line for n in GROUPS[title] if n in top for line in _lines(top[n]))]
+        out += notice_posts("\n".join(parts))
+    return out

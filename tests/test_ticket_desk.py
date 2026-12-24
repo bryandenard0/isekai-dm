@@ -26,6 +26,8 @@ class Thread(desk.FakeChannel):
     async def send(self, content, view=None, allowed_mentions=None):
         if self.broken == "send":
             raise discord.Forbidden(ERROR, "no")
+        if self.broken == "network":
+            raise ConnectionResetError("gone")
         self.mentions.append(allowed_mentions)
         return await super().send(content, view=view)
 
@@ -157,6 +159,48 @@ def test_closing_when_the_thread_or_the_notice_is_gone(world):
     assert world.core.store.load_ticket("7", "1")["status"] == "closed"
 
 
+def test_a_notice_that_cant_be_edited_doesnt_stop_the_closing(world):
+    world.send()
+
+    async def forbidden(_id):
+        raise discord.Forbidden(ERROR, "no")
+    world.admins.fetch_message = forbidden
+    world.press("isekai:ticket:7:close:1", channel=3000)
+    assert world.tickets.made[0].edits == [{"locked": True, "archived": True}]
+
+
+def test_an_answer_that_fails_doesnt_stop_the_closing(world):
+    world.send()
+
+    async def go():
+        i = world.interaction(channel=3000)
+
+        async def late(*_a, **_kw):
+            raise discord.NotFound(ERROR, "Unknown interaction")
+        i.response.edit_message = i.response.send_message = i.followup.send = late
+        await run_command(world.core, i, "ticket_close", thread="3000", number=None, admin=False)
+    asyncio.run(go())
+    assert world.tickets.made[0].edits and world.admins.messages[500].content.startswith("✅")
+
+
+def test_closing_again_locks_what_wasnt(world):
+    world.send()
+    [t] = world.tickets.made
+    t.broken = "edit"
+    world.press("isekai:ticket:7:close:1", channel=3000)
+    t.broken = None
+    world.press("isekai:ticket:7:close:1", channel=3000)
+    assert t.edits == [{"locked": True, "archived": True}]
+
+
+def test_a_deleted_thread(world):
+    world.send()
+    bot = IsekaiBot(world.core, Settings())
+    bot.get_guild = lambda _id: SimpleNamespace(id=7, text_channels=world.channels)
+    asyncio.run(bot.on_raw_thread_delete(SimpleNamespace(guild_id=7, thread_id=3000)))
+    assert world.admins.messages[500].content.endswith("Closed: its thread was deleted.")
+
+
 def test_a_thread_that_cant_be_locked(world):
     world.send()
     world.tickets.made[0].broken = "edit"
@@ -164,7 +208,7 @@ def test_a_thread_that_cant_be_locked(world):
     assert "Manage Threads" in i.sent[-1][1] and i.sent[-1][2] is True
 
 
-@pytest.mark.parametrize("broken", ["create", "send"])
+@pytest.mark.parametrize("broken", ["create", "send", "network"])
 def test_a_thread_that_fails(srd, broken):
     world = World(srd, broken)
     i = world.send()

@@ -583,7 +583,7 @@ def test_welcome_dry_run(capsys):
              "[Something's broken]", "=== A ticket ===", "My sword vanished", "only you and the admins", "[Close]",
              "(#isekai-admin) 🎫 Ticket 1 from <@u1>: Something's broken.", "=== One too many ===", "You have 3 tickets open",
              "=== Closing it ===", "Only the player who opened a ticket", "🔒 <@u9> closed this ticket.",
-             "(#isekai-admin, edited) ✅ Ticket 1", "(locked)", "=== What's still open ===", "Ticket 2"]
+             "(locked)", "(#isekai-admin, edited) ✅ Ticket 1", "=== What's still open ===", "Ticket 2"]
     at = 0
     for step in steps:
         found = out.find(step, at)

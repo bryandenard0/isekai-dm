@@ -50,7 +50,7 @@ Commands: `/character pregen|sibling|withdraw`, `/status`, `/party create|invite
 - **`#tickets`** has a button for each kind of ticket: something's broken, a rules question, my character or story, or something else.
 - **Your words:** the welcome is [lore/welcome.md](lore/welcome.md) and the FAQ is [lore/faq.md](lore/faq.md). Change a file and run `/admin setup` again: the posts are edited, not repeated. `WELCOME_FILE` and `FAQ_FILE` point at other files.
 - **A ticket is a private thread** between the player and the admins. The player says what happened in a small form, and the admins get a line in `#isekai-admin` with who, what kind and a link. **`/ticket open`** does the same from anywhere. A player can have 3 open at once.
-- **Closing:** the player or an admin presses **Close**, or uses **`/ticket close`** in the thread. The thread is locked. **`/admin tickets`** lists what's open.
+- **Closing:** the player or an admin presses **Close**, or uses **`/ticket close`** in the thread. The thread is locked. Deleting a ticket's thread closes the ticket too. **`/admin tickets`** lists what's open.
 - **What's kept:** what people write in a ticket stays in Discord. The database holds only who opened it, the kind, when, and who closed it, and forgets that 90 days after it's closed.
 
 `isekai-dm bot --dry-run welcome` prints the four channels and a ticket's life, offline.

@@ -47,7 +47,8 @@ def test_three_at_most(store):
         opened(store, thread=str(50 + i))
     with pytest.raises(BotError) as e:
         tickets.open_ticket(store, G, P1, "rules", 101.0)
-    assert all(f"<#{t}>" in str(e.value) for t in (50, 51, 52))
+    assert all(f"{i}: <#{t}>" in str(e.value) for i, t in enumerate((50, 51, 52), 1))
+    assert "/ticket close number:" in str(e.value)                    # the way out if the threads are gone
     opened(store, P2)                                                  # someone else's don't count
     tickets.close_ticket(store, G, "1", P1, False, 102.0)
     assert tickets.open_ticket(store, G, P1, "rules", 103.0)["id"] == "5"             # a number is never used again
@@ -76,6 +77,14 @@ def test_close_twice(store):
     with pytest.raises(BotError, match="already closed"):
         tickets.close_ticket(store, G, "1", BOSS, True, 300.0)
     assert store.load_ticket(G, "1") == first
+
+
+def test_a_deleted_thread_closes_its_ticket(core):
+    open_one(core)
+    assert core.thread_deleted(G, "9") == []
+    [notice] = core.thread_deleted(G, "555")
+    assert notice.admin and notice.message_id == "77" and notice.text.endswith("Closed: its thread was deleted.")
+    assert tickets.open_tickets(core.store, G) == [] and core.thread_deleted(G, "555") == []
 
 
 def test_the_thread_fails(store):
@@ -137,19 +146,21 @@ def test_closing(core):
     open_one(core)
     [no] = core.button(G, P2, f"isekai:ticket:{G}:close:1")
     assert no.ephemeral and "Only" in no.text
-    edit, said, notice, lock = core.button(G, P1, f"isekai:ticket:{G}:close:1")
+    edit, said, lock, notice = core.button(G, P1, f"isekai:ticket:{G}:close:1")
     assert edit.edit and not edit.buttons and said.text == f"🔒 <@{P1}> closed this ticket." and not said.ephemeral
     assert notice.admin and notice.message_id == "77" and notice.text.startswith("✅ Ticket 1") and lock.lock == "555"
-    assert "already closed" in core.button(G, P1, f"isekai:ticket:{G}:close:1")[0].text
+    assert "Only" in core.button(G, P2, f"isekai:ticket:{G}:close:1")[0].text
+    _edit, said, lock, notice = core.button(G, P1, f"isekai:ticket:{G}:close:1")      # again: what failed is retried
+    assert "already closed" in said.text and said.ephemeral and lock.lock == "555" and not lock.text and notice.admin
 
 
 def test_closing_by_command(core):
     open_one(core)
     open_one(core, P2, thread="556", notice="78")
-    said, _notice, lock = core.command(G, P1, "ticket_close", thread="555")
+    said, lock, _notice = core.command(G, P1, "ticket_close", thread="555")
     assert not said.ephemeral and lock.lock == "555" and not lock.text
     assert "in the ticket's thread" in core.command(G, P1, "ticket_close", thread="9")[0].text
-    said, _notice, lock = core.command(G, BOSS, "ticket_close", thread="9", number=2, admin=True)     # its thread is gone, say
+    said, lock, _notice = core.command(G, BOSS, "ticket_close", thread="9", number=2, admin=True)     # its thread is gone, say
     assert said.ephemeral and lock.lock == "556" and lock.text == f"🔒 <@{BOSS}> closed this ticket."
     assert "no ticket 9" in core.command(G, BOSS, "ticket_close", thread="9", number=9, admin=True)[0].text
 

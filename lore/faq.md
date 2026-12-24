@@ -21,7 +21,7 @@ Write it in your party's thread while a session is on: "I ask the ferryman about
 The game does, by the rules, and your rolls are posted in the thread. The AI tells the story but never makes up a number.
 
 **How long is a session?**
-As long as you like: about two hours is a good evening. The leader starts it with `/session start` once enough of the party has typed `/here`. After 30 quiet minutes it pauses by itself.
+About two hours is a good evening. A very long one can use up its share of the AI, and then it's time to stop. The leader starts it with `/session start` once enough of the party has typed `/here`. After 30 quiet minutes it pauses by itself.
 
 **What if I miss one?**
 You keep up. If the party gains a level, so do you. A summary is posted in your party's thread, and `/journal` tells each character's story so far.
@@ -57,7 +57,7 @@ Win fights, finish quests, or trade in a shop: ask the DM to find one. `/invento
 No, it's an AI. The rules, the dice and the fights are run by code, and the server's admins are real people.
 
 **Why has the DM stopped answering?**
-Usually the session has ended or paused, and your leader can start another with `/session start`. Otherwise the month's AI budget may be spent, or the AI is having trouble. If it goes on, open a ticket in #tickets.
+Usually the session has ended or paused, and your leader can start another with `/session start`. Otherwise the session or the month may have used up its AI budget, or the AI is having trouble. If it goes on, open a ticket in #tickets.
 
 **What does the bot do with what I write?**
 What you write in your party's sessions, on quests and while making a character is saved here and sent to the AI that tells the story. Descriptions to be painted go to an AI image service. The bot neither saves tickets nor sends them to any AI.
