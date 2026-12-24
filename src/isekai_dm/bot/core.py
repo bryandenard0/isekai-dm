@@ -296,6 +296,8 @@ class Turn:
     draft: bool = False
     plan: str | None = None      # a fight: read this player's message (lines) into a plan
     private: bool = False        # with plan: it came from /plan, so the answer goes to the player alone
+    early: bool = False          # with plan: it was written before the fight began, so it may be only talk
+    said: tuple[tuple[str, str], ...] = ()   # a batch of chat: (player, words), in case a fight has begun since
     fight_round: bool = False    # a fight: play out the round
     portraits: bool = False      # the daily look at the server's portraits (it may delete files, so not in due)
     board: bool = False          # write quests for the board's empty places
@@ -1236,7 +1238,7 @@ class BotCore:
             return self._fight_message(server, player, party, thread_id, text, now)
         record_message(self.store, server, party["name"], player, now)
         self.store.append_log(server, party["name"], now, "chat", player, text)
-        self.batcher.add(thread_id, self._name(server, player), text, now)
+        self.batcher.add(thread_id, self._name(server, player), text, now, player)
         self._where[thread_id] = (server, party["name"])
         return []
 
@@ -1316,7 +1318,8 @@ class BotCore:
         for batch in self.batcher.due(now):
             server, party_name = self._where.pop(batch.thread)
             if active_session(self.store, server, party_name) is not None:
-                turns.append(Turn(server, party_name, batch.thread, tuple(batch_lines(batch)), batch.messages[0].at))
+                turns.append(Turn(server, party_name, batch.thread, tuple(batch_lines(batch)), batch.messages[0].at,
+                                  said=tuple((m.player, m.text) for m in batch.messages)))
         return turns, out
 
     def run(self, turn: Turn) -> list[Reply]:
@@ -1340,6 +1343,8 @@ class BotCore:
                 return []
         elif turn.opening:
             posts = self.dm.opening(turn.server, turn.party)
+        elif turn.said and load_fight(self.store, turn.server, turn.party, self.clock()) is not None:
+            return self._early_moves(turn)
         else:
             posts = self.dm.turn(turn.server, turn.party, list(turn.lines), since=turn.since)
         out = [r for text in posts for r in _replies(text, channel=turn.thread)]
@@ -1369,9 +1374,21 @@ class BotCore:
         self._plans.append(Turn(server, party["name"], thread_id, (text,), plan=player))
         return []
 
+    def _early_moves(self, turn: Turn) -> list[Reply]:
+        """Chat written while the DM was still setting up the fight: each fighter's words are their move, read in one
+        call, unless they have planned since."""
+        words: dict[str, list[str]] = {}
+        for player, text in turn.said:
+            if not text.lstrip().startswith(TABLE_TALK):
+                words.setdefault(player, []).append(text)
+        return [r for player, texts in words.items() for r in self._plan_turn(
+            Turn(turn.server, turn.party, turn.thread, ("\n".join(texts),), plan=player, early=True))]
+
     def _plan_turn(self, turn: Turn) -> list[Reply]:
         fight = load_fight(self.store, turn.server, turn.party, self.clock())
         if fight is None or turn.plan not in fight.fighters:
+            return []
+        if turn.early and fight.fighters[turn.plan] in fight.plans:
             return []
         to = {"dm": turn.plan} if turn.private or fight.secret else {"channel": turn.thread}
         try:
@@ -1393,11 +1410,15 @@ class BotCore:
             about_gift = None if raw else gift_answer(self.srd, ch, turn.lines[0])
             if about_gift:
                 return _replies(about_gift, **to)
+            if turn.early and not raw:               # talk from before the fight, not a move
+                return []
             with self.store.locked():                # the model took seconds: this may be another round, or no fight
                 now = load_fight(self.store, turn.server, turn.party, self.clock())
                 self._still_planning(turn.server, now)
                 if (now.round, now.enc.round) != (fight.round, fight.enc.round) or turn.plan not in now.fighters:
                     raise FightError("The round played before I had read your plan. Plan again for this one.")
+                if turn.early and me.name in now.plans:       # they used a command while the model read
+                    return []
                 fight = now
                 steps = check_steps(fight, turn.plan, raw)
                 first = me.name not in fight.plans

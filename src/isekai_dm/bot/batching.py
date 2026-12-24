@@ -10,6 +10,7 @@ class Message:
     author: str
     text: str
     at: float
+    player: str = ""         # who wrote it: a fight that began since takes it as their move
 
 
 @dataclass
@@ -30,8 +31,8 @@ class Batcher:
         self.quiet, self.longest = quiet, longest
         self._open: dict[str, Batch] = {}
 
-    def add(self, thread: str, author: str, text: str, now: float) -> None:
-        self._open.setdefault(thread, Batch(thread)).messages.append(Message(author, text, now))
+    def add(self, thread: str, author: str, text: str, now: float, player: str = "") -> None:
+        self._open.setdefault(thread, Batch(thread)).messages.append(Message(author, text, now, player))
 
     def due(self, now: float) -> list[Batch]:
         """Take every batch whose time has come, oldest first."""
