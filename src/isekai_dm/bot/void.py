@@ -8,13 +8,13 @@ from dataclasses import replace
 from isekai_dm.ai.void_ai import offline_draft
 from isekai_dm.bot import BotError
 from isekai_dm.bot.kits import ARRANGEMENTS, build_from_choices, class_skill_options, suggested_increase
-from isekai_dm.bot.profiles import change_profile
+from isekai_dm.bot.profiles import GENDERS, change_profile
 from isekai_dm.rules.abilities import ABILITIES
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.dice import Rng
 from isekai_dm.srd import Srd
 
-STEPS = ("class", "background", "species", "scores", "skills", "kit", "name", "appearance", "old_life",
+STEPS = ("class", "background", "species", "gender", "scores", "skills", "kit", "name", "appearance", "old_life",
          "death", "longing", "draft", "gift", "status")
 TYPED = ("name", "appearance", "old_life", "death", "longing")
 QUESTIONS = {"old_life": "Who were you in your old life?", "death": "How did you die?",
@@ -62,7 +62,7 @@ def open_void(store, server: str, player: str, now: float) -> dict:
     if store.load_pool(server).claim_status(player) is not None:
         raise BotError("Your sibling claim is still with the admins. Withdraw it with /character withdraw first.")
     c = {"player": player, "thread": None, "step": "class", "class": None, "background": None, "species": None,
-         "scores": None, "increase": None, "skills": [], "swap": [], "offers": [], "gift": None, "name": None,
+         "gender": None, "scores": None, "increase": None, "skills": [], "swap": [], "offers": [], "gift": None, "name": None,
          "appearance": None, "answers": [], "draft": None, "redrafted": False, "questions": 0, "asks": [], "draft_tries": 0,
          "started": now, "veteran": _veteran(store, server, player)}
     store.save_creation(server, player, c)
@@ -156,6 +156,11 @@ def press(srd: Srd, store, server: str, player: str, step: str, value: str, rng:
         if c["scores"] is None:
             c["scores"] = dict(ARRANGEMENTS[c["class"]])
             c["increase"] = suggested_increase(srd, c["background"], c["scores"])
+        _advance(c)
+    elif step == "gender":
+        if value not in GENDERS:
+            raise BotError(PASSED)
+        c["gender"] = value
         _advance(c)
     elif step == "scores":
         _press_scores(srd, c, value)
@@ -320,7 +325,7 @@ def finish(srd: Srd, store, server: str, player: str) -> Character:
     draft = c["draft"] or {}
     change_profile(store, server, ch.name, lambda p: p.update(
         backstory=draft.get("backstory", ""), goal=draft.get("goal", ""), unfinished=draft.get("unfinished", ""),
-        appearance=c["appearance"] or "", **({"tips": False} if c.get("veteran") else {})))
+        appearance=c["appearance"] or "", gender=c.get("gender") or "", **({"tips": False} if c.get("veteran") else {})))
     store.delete_creation(server, player)
     return ch
 

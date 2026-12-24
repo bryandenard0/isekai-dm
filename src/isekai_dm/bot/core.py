@@ -679,8 +679,13 @@ class BotCore:
         buttons = [Button("Paint me", f"{key}:paint:{player}:{thread}", "success")]
         if thread or not agreed:
             buttons.append(Button("Not now", f"{key}:later:{player}:{thread}"))
-        return Reply(portraits.READY.format(name=name) if agreed else portraits.OFFER, ephemeral=not thread,
+        text = portraits.READY.format(name=name) if agreed else portraits.OFFER
+        return Reply(text + self._unasked(server, name), ephemeral=not thread,
                      channel=thread or None, buttons=tuple(buttons))
+
+    def _unasked(self, server: str, name: str) -> str:
+        """For a character made before the White Void asked: worth knowing before a painting is spent."""
+        return "" if load_profile(self.store, server, name)["gender"] else portraits.NO_GENDER
 
     def _portrait_reply(self, server: str, player: str, name: str) -> Reply:
         """The character's portrait, for its player alone: with the rerolls left, or a new one to choose about."""
@@ -705,16 +710,20 @@ class BotCore:
         if not left:
             text += f" Your next reroll comes <t:{int(portraits.next_reroll(record))}:D>."
         buttons = (Button(f"Reroll ({left} left)", f"{key}:reroll:{player}:{portrait['kept']}"),) if left else ()
+        text += self._unasked(server, name) if left else ""
         return Reply(text, ephemeral=True, image=image, image_name="portrait.png", buttons=buttons)
 
-    def _cmd_portrait(self, server, player, describe: str | None = None, share: bool = False):
+    def _cmd_portrait(self, server, player, describe: str | None = None, gender: str | None = None,
+                      share: bool = False):
         ch = self._own_character(server, player)
         if describe is not None:
             portraits.set_look(self.store, server, ch.name, describe)
+        if gender is not None:
+            portraits.set_gender(self.store, server, ch.name, gender)
         portrait = load_profile(self.store, server, ch.name)["portrait"]
         if share:
             return self._share_portrait(server, player, ch.name)
-        saved = [Reply("🎨 Kept. The artist paints from this next time.", ephemeral=True)] if describe else []
+        saved = [Reply("🎨 Kept. The artist paints from this next time.", ephemeral=True)] if describe or gender else []
         if portrait:
             return saved + [self._portrait_reply(server, player, ch.name)]
         from isekai_dm.present.pixels import enlarge

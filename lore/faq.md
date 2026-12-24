@@ -56,7 +56,7 @@ A power of your own, with a price. You choose one of three when you make your ch
 Win fights, finish quests, or trade in a shop: ask the DM to find one. `/inventory` shows what you carry.
 
 **How do portraits work?**
-`/portrait` paints your character from your description. After the first painting you have two rerolls, then one every 30 days. A portrait nobody has used for 90 days is deleted.
+`/portrait` paints your character from your description, as male, female or non-binary: you choose in the White Void, and can change it with `/portrait`, under `gender`. After the first painting you have two rerolls, then one every 30 days. A portrait nobody has used for 90 days is deleted.
 
 ## The game itself
 **Is the DM a real person?**

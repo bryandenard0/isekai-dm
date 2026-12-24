@@ -128,7 +128,7 @@ Two homebrew classes sit beside the twelve in the free rules, from the White Voi
 New players make their own character in the White Void, guided by the goddess.
 
 - **`/reincarnate`** opens a private thread, "✨ The White Void · <name>", in the adventures channel, with only that player added. The bot needs the **Create Private Threads** permission.
-- **The 2024 rules' order, with buttons:** class, background, species, ability scores (the standard array in a suggested arrangement for the class, with swaps), skills, then the class's starting kit. Every step says in plain words what the choice does and where it shows on the Status screen. Species and background details come from the rules data.
+- **The 2024 rules' order, with buttons:** class, background, species, gender (male, female or non-binary), ability scores (the standard array in a suggested arrangement for the class, with swaps), skills, then the class's starting kit. Every step says in plain words what the choice does and where it shows on the Status screen. Species and background details come from the rules data.
 - **Going back:** **← Back** on every step after the first goes one step back, as often as the player likes. Earlier choices are kept: buttons already picked are green, and a typed answer can be kept or rewritten. A new class or background resets the ability scores and skills that hang on it. New answers use up the one redraft; after that they go into the story as written.
 - **Questions:** at any button step the player can type a question, and the goddess (Haiku) answers before they choose; up to 10 per character.
 - **Name, look and story:** the player types a name and a description of how they look (the artist paints portraits from it), then answers three questions. The goddess drafts the backstory, goal and unfinished thing from the answers; the player keeps it, asks for one redraft, or writes their own later with `/character story`.
@@ -229,7 +229,7 @@ The ten are in [lore/senpai.md](lore/senpai.md), which you can edit; the bot rea
 
 All the art is 128×128 pixel art in one style, painted by an OpenAI image model and turned into pixels by code. Without a key, or before the shared pictures are painted, the game looks as it did: text and plain tokens.
 
-- **Portraits:** **`/portrait`** paints your character from the look you described. `describe:` changes the description, and `share:True` shows the picture to everyone. The first painting of each character is free.
+- **Portraits:** **`/portrait`** paints your character from the look you described. `describe:` changes the description, `gender:` says male, female or non-binary (the DM uses it too), and `share:True` shows the picture to everyone. The first painting of each character is free.
 - **Rerolls** belong to the player, not the character: two after the first painting, then one every 30 days, which don't pile up. You see the old and the new side by side and keep one. A painting that fails costs nothing.
 - **How long they're kept:** for as long as they're used. A portrait nobody has looked at or played for 90 days is deleted; the admins hear of it at least 7 days before, with a **Keep forever** button. **`/admin portrait keep|delete`** does the same by name.
 - **On the battle board** each character is their portrait's face, with their initials beside it. The floor, walls, water and rubble are painted too.

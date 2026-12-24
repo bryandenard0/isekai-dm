@@ -142,7 +142,8 @@ class DM:
         profiles = {p: load_profile(self.store, server, ch.name) for p, ch in chars.items() if ch}
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
                               p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")), gift_note(ch),
-                              hound_note(ch), tuple(lead_lines(profiles[p], LEADS_READ)) if quest is None else ())
+                              hound_note(ch), leads=tuple(lead_lines(profiles[p], LEADS_READ)) if quest is None else (),
+                              gender=profiles[p]["gender"])
                    for p, ch in chars.items() if ch]
         here_now = [(ch.name, profiles[p]) for p, ch in chars.items() if ch and p in present]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}

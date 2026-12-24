@@ -124,6 +124,7 @@ def classes_dry_run(seed: int = CLASSES_SEED) -> None:
         press(cls)
         press(background)
         press("Human")
+        press("Non-binary")
         press("Use this")
         for skill in skills:
             press(skill)

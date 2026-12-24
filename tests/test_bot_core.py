@@ -421,6 +421,7 @@ def test_presses_walk_the_steps(core):
     assert [b.label for b in out[-1].buttons] == ["Acolyte", "Criminal", "Sage", "Soldier", "← Back"]
     out = _press(core, out[1:], "Criminal")
     out = _press(core, out[1:], "Human")
+    out = _press(core, out[1:], "Female")
     assert "Dexterity 15 + 2 → 17 (+3)" in out[-1].text
     out = _press(core, out[1:], "Use this")
     skills = out[1:]
@@ -456,9 +457,9 @@ def test_cancel_closes_the_void(core):
 
 
 def _walk_to(core, step, player="u5"):
-    """Press through the button steps (Rogue, Criminal, Human) and type through the typed ones up to `step`."""
+    """Press through the button steps (Rogue, Criminal, Human, Female) and type through the typed ones up to `step`."""
     _r, posts = _void(core, player)
-    for label in ("Rogue", "Criminal", "Human", "Use this"):
+    for label in ("Rogue", "Criminal", "Human", "Female", "Use this"):
         posts = _press(core, posts, label, player)[1:]
     from isekai_dm.bot.void import skill_choice
     count = skill_choice(core.srd, core.store.load_creation("g", player))[0]
