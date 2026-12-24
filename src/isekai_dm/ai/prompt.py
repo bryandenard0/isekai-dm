@@ -63,8 +63,11 @@ def log_lines(entries, names: dict[str, str], limit: int) -> list[str]:
 
 
 def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bool = False,
-              spotlight: str | None = None, lesson: str | None = None, senpai: str | None = None) -> str:
+              spotlight: str | None = None, lesson: str | None = None, senpai: str | None = None,
+              where: str | None = None) -> str:
     parts = ["## The party", *party]
+    if where:
+        parts += ["", "## Where they are", where]
     if senpai:
         parts += ["", "## The Senpai", senpai]
     if spotlight:
@@ -83,9 +86,9 @@ def turn_text(party: list[str], log: list[str], batch: list[str], *, opening: bo
 def build_request(*, model: str, max_tokens: int, effort: str, rules: str, primer: str, tools: list[dict],
                   party: list[str], log: list[str], batch: list[str], opening: bool = False,
                   bible: str = "", spotlight: str | None = None, lesson: str | None = None,
-                  senpai: str | None = None) -> DMRequest:
+                  senpai: str | None = None, where: str | None = None) -> DMRequest:
     return DMRequest(model=model, max_tokens=max_tokens, effort=effort, tools=tools,
                      system=system_blocks(rules, primer, bible),
                      messages=[{"role": "user", "content": turn_text(party, log, batch, opening=opening,
                                                                             spotlight=spotlight, lesson=lesson,
-                                                                            senpai=senpai)}])
+                                                                            senpai=senpai, where=where)}])

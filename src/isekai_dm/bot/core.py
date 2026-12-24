@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, shops
+from isekai_dm.bot import BotError, duels, inventory, portraits, scenes, shops
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -116,6 +116,7 @@ from isekai_dm.bot.parties import (
     set_thread,
 )
 from isekai_dm.bot.picks import change_pick, options_text, pick_choices, picks_text
+from isekai_dm.bot.places import around, edit_look, holder_known, place_key, place_named, remove_place, undo_change
 from isekai_dm.bot.pregens import take_pregen
 from isekai_dm.bot.prizes import award, pay_owed, prize_line
 from isekai_dm.bot.profiles import change_profile, load_profile, set_threads, set_tips, tips_on
@@ -183,6 +184,8 @@ from isekai_dm.gifts import GiftError
 from isekai_dm.gifts.parts import RANK_WORDS
 from isekai_dm.present.house_art import house, item_key, senpai_key
 from isekai_dm.present.inventory import inventory_text, look_text
+from isekai_dm.present.map_layout import layout as map_layout
+from isekai_dm.present.map_text import map_text
 from isekai_dm.present.status import render_status
 from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
@@ -240,7 +243,7 @@ class Reply:
     archive: bool = False        # with channel: archive the thread after posting
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
-    job: portraits.Job | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
+    job: portraits.Job | scenes.SceneJob | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
 
 
 def split_message(text: str, limit: int = LIMIT, code: bool = False) -> list[str]:
@@ -718,8 +721,10 @@ class BotCore:
             job = replace(job, thread=what)
         return [Reply(portraits.AT_WORK, edit=True, job=job)]
 
-    def paint(self, job: portraits.Job) -> list[Reply]:
-        """Make the painting a press asked for. Slow (up to two minutes), so it runs in the artist's own thread."""
+    def paint(self, job: portraits.Job | scenes.SceneJob) -> list[Reply]:
+        """Make the painting a press, a command or the DM asked for. Slow (up to two minutes), so it runs in the artist's own thread."""
+        if isinstance(job, scenes.SceneJob):
+            return self._paint_scene(job)
         where = {"channel": job.thread, "archive": True} if job.thread else {"ephemeral": True}
         try:
             png = portraits.paint(self.store, self.gallery, self.painter, self.settings, job, self.clock())
@@ -1147,6 +1152,7 @@ class BotCore:
         for server in set(servers) - self._tidied:   # a restart cut these paintings short
             self._tidied.add(server)
             portraits.forget_unfinished(self.store, server, self._painting)
+            scenes.forget_unfinished_scenes(self.store, server, self._painting)
         turns: list[Turn] = []
         for server in servers:
             if now - self._tended.get(server, float("-inf")) >= portraits.DAY:
@@ -1222,6 +1228,7 @@ class BotCore:
         out += [r for player, text in self.dm.take_private() for r in _replies(text, dm=player)]
         if turn.wrapup:
             return out
+        out = self._with_scene(turn.server, turn.party, turn.thread, out)
         out += self._tournament_step(turn.server, turn.party, turn.thread)
         return out + self._round_prompt(turn.server, turn.party, turn.thread)
 
@@ -2059,6 +2066,147 @@ class BotCore:
         if t is None:
             raise BotError("Your party has no tournament yet: it opens at level 3.")
         return self._bracket(t, ephemeral=True)
+
+    # --- places (Plan 16b) ---------------------------------------------------------------------------
+    def _own_party(self, server: str, player: str) -> dict:
+        party = party_of(self.store, server, player)
+        if party is None:
+            raise BotError("You're not in a party. Make one with /party create, or ask a leader for an invite.")
+        return party
+
+    def _scene_reply(self, name: str, png: bytes, **where) -> Reply:
+        from isekai_dm.present.pixels import enlarge
+        return Reply(f"🖼️ **{name}**", image=enlarge(png), image_name="place.png", **where)
+
+    def _was_shown(self, server: str, party: str, picture: str) -> None:
+        """The DM shows a picture once a session; /look shows it any time."""
+        self.store.update_session(server, party, lambda s: s.update(shown=[*s.get("shown", []), picture]))
+
+    def _start_scene(self, server: str, party: dict, key: str, asker: str = "") -> scenes.SceneJob | None:
+        with self.store.locked():
+            job = scenes.ask_scene(self.store, server, party["name"], key, self.settings, self.clock(),
+                                   thread=party.get("thread") or "", asker=asker)
+            if job:
+                self._painting.add(job.id)
+            return job
+
+    def _with_scene(self, server: str, party: str, thread: str, out: list[Reply]) -> list[Reply]:
+        """A DM turn's posts, with the place it wants shown: its picture now, or a painting to make once these are
+        sent. When there can't be one, nobody is told: the story stands on its own."""
+        key = self.dm.take_scene(server, party)
+        if key is None or not out or self.painter is None:
+            return out
+        place, session = self.store.load_place(server, key), self.store.load_session(server, party)
+        if place is None or session is None:
+            return out
+        if place["picture"]:
+            png = None if place["picture"] in session.get("shown", []) else scenes.scene_of(self.gallery, server, place)
+            if png is None:
+                return out
+            self._was_shown(server, party, place["picture"])
+            return [*out, self._scene_reply(place["name"], png, channel=thread)]
+        try:
+            job = self._start_scene(server, {"name": party, "thread": thread}, key)
+        except BotError as e:
+            log.info("No scene of %s: %s", key, e)
+            return out
+        return [*out[:-1], replace(out[-1], job=job)] if job else out
+
+    def _paint_scene(self, job: scenes.SceneJob) -> list[Reply]:
+        where = {"channel": job.thread} if job.thread else {"ephemeral": True}
+        try:
+            png = scenes.paint_scene(self.store, self.gallery, self.painter, self.settings, job, self.clock())
+        except BotError as e:
+            return [Reply(f"🎨 {e}", ephemeral=True)] if job.asker else []
+        finally:
+            self._painting.discard(job.id)
+        if png is None:
+            return [Reply("🎨 That place has changed since you asked. Look again.", ephemeral=True)] if job.asker else []
+        if job.party:
+            self._was_shown(job.server, job.party, job.id)
+        return [self._scene_reply(job.name, png, **where)]
+
+    def _cmd_look(self, server, player):
+        """What's around the party: its place's picture and words. The first to look has it painted for everyone."""
+        party = self._own_party(server, player)
+        text = around(self.store, server, party["name"])
+        if not text:
+            return [Reply("👀 The DM hasn't said where you are yet.", ephemeral=True)]
+        key = self.store.load_travels(server, party["name"])["here"]
+        text, shown = f"👀 {text}", {}
+        png = scenes.scene_of(self.gallery, server, self.store.load_place(server, key))
+        if png:
+            from isekai_dm.present.pixels import enlarge
+            shown = {"image": enlarge(png), "image_name": "place.png"}
+        elif self.painter is not None:
+            try:
+                shown = {"job": self._start_scene(server, party, key, asker=player)}
+                text += ("\n🎨 The artist is painting it for your party. It takes up to a minute." if shown["job"]
+                         else "\n🎨 Its picture can't be fetched just now. Try again in a while.")
+            except BotError as e:
+                text += f"\n🎨 {e}"
+        *first, last = _replies(text, ephemeral=True)
+        return [*first, replace(last, **shown)]
+
+    def _cmd_admin_place_edit(self, server, player, name: str, look: str):
+        place = edit_look(self.store, server, name, look, self.clock())
+        return [Reply(f"🗺️ {place['name']} now reads: {place['look']} Its picture stays as it is; /admin place repaint "
+                      "makes a new one.", ephemeral=True)]
+
+    def _cmd_admin_place_repaint(self, server, player, name: str):
+        if self.painter is None:
+            raise BotError(portraits.NO_ARTIST)
+        key = place_key(place_named(self.store, server, name)["name"])
+        with self.store.locked():
+            job = scenes.ask_repaint(self.store, server, key, self.settings, self.clock(), asker=player)
+            self._painting.add(job.id)
+        return [Reply(portraits.AT_WORK, ephemeral=True, job=job)]
+
+    def _cmd_admin_place_undo(self, server, player, name: str):
+        place, picture = undo_change(self.store, server, name, self.clock())
+        scenes.drop(self.gallery, server, [picture])
+        return [Reply(f"🗺️ {place['name']} is as it was before its last change: {place['look']}", ephemeral=True)]
+
+    def _cmd_admin_place_remove(self, server, player, name: str):
+        place, pictures = remove_place(self.store, server, name, self.clock())
+        scenes.drop(self.gallery, server, pictures)
+        return [Reply(f"🗺️ {place['name']} is off every map, and its pictures are deleted.", ephemeral=True)]
+
+    def _known_places(self, server: str, party: str) -> tuple[dict, dict, dict[str, str]]:
+        """(every place, the party's travels, the known places with something known inside them, by key)."""
+        places, travels = self.store.places(server), self.store.load_travels(server, party)
+        known = {k: v for k, v in travels["known"].items() if k in places}
+        holding = {holder_known(places, known, k) for k in known}
+        return places, {**travels, "known": known}, {k: places[k]["name"] for k in places if k in holding}
+
+    def map_choices(self, server: str, player: str, text: str) -> list[str]:
+        party = party_of(self.store, server, player)
+        if party is None:
+            return []
+        holding = self._known_places(server, party["name"])[2]
+        return [n for n in holding.values() if text.casefold() in n.casefold()][:25]
+
+    def _cmd_map(self, server, player, place: str | None = None, view: str | None = None):
+        """What the party knows of the world, or of the inside of one place. Only the player sees it."""
+        places, travels, holding = self._known_places(server, self._own_party(server, player)["name"])
+        if not travels["known"]:
+            return [Reply("🗺️ No places on your map yet. They appear as you travel.", ephemeral=True)]
+        within = place_key(place) if place and place.strip() else None
+        if within and within not in holding:
+            name = places[within]["name"] if within in travels["known"] else place.strip()[:40]
+            there = f" You can look inside: {', '.join(holding.values())}." if holding else ""
+            return [Reply(f"🗺️ There's nothing on your map inside {name}.{there}", ephemeral=True)]
+        page = map_layout(places, travels["known"], travels["here"], within)
+        if view != "text":
+            try:
+                from isekai_dm.present.map_image import map_image
+            except ImportError:                      # no Pillow: the map in words
+                pass
+            else:
+                inside = [n for k, n in holding.items() if k in {s.key for s in page.spots}]
+                more = f" There's a map of the inside of {', '.join(inside)}: /map place." if inside else ""
+                return [Reply(f"🗺️ {page.title}.{more}", ephemeral=True, image=map_image(page), image_name="map.png")]
+        return _replies(map_text(page), ephemeral=True)
 
     def _bracket(self, t, **kw) -> list[Reply]:
         """The bracket in words, and in pictures once the arena is painted: one for each member who fights alone."""

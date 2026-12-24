@@ -535,3 +535,19 @@ def test_art_dry_run(capsys, tmp_path):
     main(["bot", "--dry-run", "art", "--boards", str(tmp_path / "pictures")])
     names = [p.name for p in sorted((tmp_path / "pictures").glob("*.png"))]
     assert len(names) >= 6 and any("board" in n for n in names) and any("portrait" in n for n in names)
+
+
+def test_places_dry_run(capsys, tmp_path):
+    assert main(["bot", "--dry-run", "places", "--boards", str(tmp_path)]) == 0
+    first = capsys.readouterr().out
+    main(["bot", "--dry-run", "places", "--boards", str(tmp_path)])
+    assert capsys.readouterr().out == first
+    order = ["=== An arrival ===", "[a painting of Saltmere]", "Old Mill lies north, near", "=== Coming back ===",
+             "=== Three a session ===", "3 places this session", "=== The map ===", "=== Saltmere burns ===",
+             "Saltmere has changed", "[a painting of Saltmere]", "=== The other party returns ===", "so this cost nothing"]
+    at = -1
+    for text in order:
+        at = first.find(text, at + 1)
+        assert at >= 0, text
+    names = [p.name for p in tmp_path.iterdir()]
+    assert any("map" in n for n in names) and any("Saltmere" in n for n in names)

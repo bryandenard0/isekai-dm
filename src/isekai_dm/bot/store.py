@@ -46,12 +46,17 @@ CREATE TABLE IF NOT EXISTS creations (
     server TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, player));
 CREATE TABLE IF NOT EXISTS players (
     server TEXT NOT NULL, player TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, player));
+CREATE TABLE IF NOT EXISTS places (
+    server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
+CREATE TABLE IF NOT EXISTS travels (
+    server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
 DUEL_MARK = "⚔"                    # starts a duel's id, and so never a party's name
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
-          "journals", "wrapups", "profiles", "creations", "fights", "tournaments", "duels", "players")
+          "journals", "wrapups", "profiles", "creations", "fights", "tournaments", "duels", "players",
+          "places", "travels")
 
 
 @dataclass(frozen=True)
@@ -257,6 +262,7 @@ class SqlStore:
 
     def delete_party(self, server: str, name: str) -> None:
         self._exec("DELETE FROM parties WHERE server = ? AND name_key = ?", (server, _key(name)))
+        self._exec("DELETE FROM travels WHERE server = ? AND party_key = ?", (server, _key(name)))
 
     def save_session(self, server: str, party: str, data: dict) -> None:
         self._exec("INSERT INTO sessions (server, party_key, data) VALUES (?, ?, ?) "
@@ -329,6 +335,39 @@ class SqlStore:
 
     def delete_entry(self, server: str, name: str) -> None:
         self._exec("DELETE FROM world_bible WHERE server = ? AND name_key = ?", (server, _name_key(name)))
+
+    # --- places (Plan 16b): keys come from places.place_key ------------------------------------
+    def save_place(self, server: str, key: str, place: dict) -> None:
+        self._exec("INSERT INTO places (server, name_key, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, name_key) DO UPDATE SET data = excluded.data", (server, key, json.dumps(place)))
+
+    def load_place(self, server: str, key: str) -> dict | None:
+        rows = self._exec("SELECT data FROM places WHERE server = ? AND name_key = ?", (server, key))
+        return json.loads(rows[0][0]) if rows else None
+
+    def places(self, server: str) -> dict[str, dict]:
+        """Every place on a server by its key, the first recorded first."""
+        rows = self._exec("SELECT name_key, data FROM places WHERE server = ? ORDER BY name_key", (server,))
+        return dict(sorted(((k, json.loads(d)) for k, d in rows), key=lambda kp: (kp[1]["at"], kp[0])))
+
+    def delete_place(self, server: str, key: str) -> None:
+        self._exec("DELETE FROM places WHERE server = ? AND name_key = ?", (server, key))
+
+    def load_travels(self, server: str, party: str) -> dict:
+        """`here`: the place a party is at. `known`: the places it has "been" to or "heard" of. `seen`: when it last
+        knew how each one stands."""
+        rows = self._exec("SELECT data FROM travels WHERE server = ? AND party_key = ?", (server, _key(party)))
+        return {"here": None, "known": {}, "seen": {}, **(json.loads(rows[0][0]) if rows else {})}
+
+    def update_travels(self, server: str, party: str, change: Callable[[dict], None]) -> dict:
+        """Load, change and save a party's travels as one step."""
+        with self._lock:
+            travels = self.load_travels(server, party)
+            change(travels)
+            self._exec("INSERT INTO travels (server, party_key, data) VALUES (?, ?, ?) "
+                       "ON CONFLICT (server, party_key) DO UPDATE SET data = excluded.data",
+                       (server, _key(party), json.dumps(travels)))
+            return travels
 
     def save_journal(self, server: str, character: str, data: dict) -> None:
         self._exec("INSERT INTO journals (server, name_key, data) VALUES (?, ?, ?) "

@@ -109,26 +109,34 @@ def _finish(store, server: str, player: str, job_id: str, give_back: bool, paint
                 change_profile(store, server, name, lambda p: (p.update(painting=None), painted and painted(p)))
 
 
+def buy(store, gallery: Gallery, painter: Painter, settings: Settings, server: str, prompt: str, who: str, note: str,
+        now: float) -> bytes:
+    """One painting, as pixel art: the storage and the month's limit are checked just before, the price recorded just
+    after, whatever came of it. Raises BotError when the month is spent, or what went wrong."""
+    gallery.check()
+    if not can_paint(store, server, settings, now):              # others were painted while this one waited
+        raise BotError(OUT_OF_PAINT)
+    cents = most = most_cents(settings.image_model, settings.image_quality)
+    try:
+        painting = painter.paint(prompt, who=who)
+        cents = image_cents(settings.image_model, painting.usage) or most    # no count in the answer: the most
+    except PainterError as e:
+        cents = most if e.billed else 0
+        raise
+    finally:
+        if cents:
+            record_spend(store, server, "image", cents, note, now)
+    from isekai_dm.present.pixels import pixelate
+    return pixelate(painting.png)
+
+
 def paint(store, gallery: Gallery, painter: Painter, settings: Settings, job: Job, now: float) -> bytes:
     """Make the picture and keep it: at once if it's the first, else beside the old one until the player chooses. This
     takes up to a minute and holds no lock. Whatever goes wrong, the reroll comes back; what it cost is recorded."""
     done = False
     try:
-        gallery.check()
-        if not can_paint(store, job.server, settings, now):          # others were painted while this one waited
-            raise BotError(OUT_OF_PAINT)
-        cents = most = most_cents(settings.image_model, settings.image_quality)
-        try:
-            painting = painter.paint(job.prompt, who=f"{job.server}:{job.player}")
-            cents = image_cents(settings.image_model, painting.usage) or most    # no count in the answer: the most
-        except PainterError as e:
-            cents = most if e.billed else 0
-            raise
-        finally:
-            if cents:
-                record_spend(store, job.server, "image", cents, f"portrait of {job.name}", now)
-        from isekai_dm.present.pixels import pixelate
-        png = pixelate(painting.png)
+        png = buy(store, gallery, painter, settings, job.server, job.prompt, f"{job.server}:{job.player}",
+                  f"portrait of {job.name}", now)
         gallery.save(job.server, job.id, png)
 
         def keep(p: dict) -> None:

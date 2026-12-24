@@ -41,7 +41,7 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo, duo, trio and party quests | 10 (lethal fights), 13 (gold and items) |
 | 18 | Raids: quests for big groups | 17 |
 
-Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15 and [16](plans/2027-01-11-art.md) are built. Next comes 16b. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md) and [16b](plans/2027-01-12-places-and-maps.md) are built. Next comes 17. Plans 17 and 18 can be built late in Phase 2 or right after it; what matters is that they come after the tutorial, for graduates.
 
 ### Plan 10: Death, for graduates
 
@@ -150,6 +150,7 @@ Built: [the plan](plans/2027-01-08-treasure-and-magic-items.md). `isekai-dm bot 
 
 - **A painted scene of a place,** when players look around: once for each place, then reused free, with at most 3 new ones a session.
 - **`/map`,** drawn by code from the places the DM has recorded.
+- **Places change with the story:** a city burns down, a village is built up. The description, the map and the picture follow, and other parties hear of it.
 
 ## Campaigns and quests
 
