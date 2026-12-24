@@ -236,6 +236,8 @@ def may_join(store, server: str, player: str, quest_id: str) -> dict:
         group = group_of(store, server, quest_id) or {"members": []}
         if player in group["members"]:
             raise BotError("You're already in this raid. /quest leave gives up your seat.")
+        if group.get("call"):
+            raise BotError("The raid is being called together right now. Look again in a few minutes.")
         if len(group["members"]) >= SEATS[RAID][1]:
             raise BotError(f"The raid is full: {SEATS[RAID][1]} have joined. Look again later, in case someone leaves.")
         return quest
@@ -319,6 +321,9 @@ def quest_abandoned(store, server: str, quest_id: str) -> None:
         store.save_quest(server, {**quest, "status": "open"})
         if quest["kind"] == "solo" or not (group_of(store, server, quest_id) or {"members": []})["members"]:
             store.delete_party(server, quest_name(quest_id))
+        if quest["kind"] == RAID:
+            from isekai_dm.bot.raids import raid_abandoned
+            raid_abandoned(store, server, quest_id)
 
 
 def lapse_starting(store, server: str, now: float) -> list[dict]:

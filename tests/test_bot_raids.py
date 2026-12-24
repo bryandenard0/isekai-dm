@@ -1,13 +1,18 @@
 """Raids (Plan 18): the seat that waits, the call, the fights, and what a raid leaves behind."""
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 import raidkit
-from raidkit import DAY, NEWCOMER, RAIDERS, members, press, raid, raid_text, seated
-from test_bot_quests import G, campaign, graduate, texts
+from raidkit import DAY, NEWCOMER, RAIDERS, called, group_of, here, members, press, raid, raid_text, seated
+from test_bot_quests import G, campaign, graduate, session, texts
 from test_quest_play import join, opened, post, status
 
+from isekai_dm.ai.client import OfflineClient
 from isekai_dm.bot import BotError
 from isekai_dm.bot import quests as qs
+from isekai_dm.bot import raids as rs
 from isekai_dm.bot.backup import export_all, import_all
+from isekai_dm.bot.core import BotCore
 from isekai_dm.bot.parties import party_of, playing_with, quest_group, raid_seat
 from isekai_dm.bot.store import SqliteStore
 
@@ -141,3 +146,189 @@ def test_what_the_board_says(core):
     said = qs.post_text(core.store, G, core.store.load_quest(G, n))
     assert "⚔️ Raid" in said and "2 of 8" in said and "5 can start" in said and "Old Grist" in said
     assert "only if the whole raid falls" in said and "brother" not in said
+
+
+# --- the call --------------------------------------------------------------------------------------------------------
+def calls(replies):
+    return [r for r in replies if r.call]
+
+
+def starts(replies):
+    return [r.quest for r in replies if r.thread]
+
+
+def test_calling(core):
+    n = seated(core, 4)
+    assert "needs 5" in texts(press(core, P1, n, "call"))
+    press(core, P5, n)
+    [post] = calls(press(core, P1, n, "call"))
+    assert all(f"<@{p}>" in post.text for p in (P2, P3, P4, P5)) and "Here: Kaito" in post.text
+    assert [b.label for b in post.buttons] == ["I'm here"] and post.server == G and post.call == n
+    assert group_of(core, n)["call"]["here"] == [P1] and status(core, n)[0] == "open"
+
+
+def test_everyone_answers(core):
+    n, _ = called(core, 5)
+    assert not starts(here(core, n, P2, P3, P4, P2))
+    out = here(core, n, P5)
+    assert starts(out) == [n] and status(core, n)[0] == "starting"
+    [post] = calls(out)
+    assert not post.buttons and "Goro" in post.text and "set out" in post.text
+    said = opened(core, out)
+    assert core.store.load_session(G, f"❖{n}")["players"] == [P1, P2, P3, P4, P5] and "<@105>" in said[0].text
+
+
+def test_five_of_eight_go(core, clock):
+    n, _ = called(core, 8)
+    here(core, n, P2, P3, P4, P5)
+    clock.t += rs.CALL_SECONDS - 1
+    assert not starts(core.tick([G]))
+    clock.t += 1
+    out = core.tick([G])
+    assert starts(out) == [n] and members(core, n) == [P1, P2, P3, P4, P5]
+    [post] = calls(out)
+    assert "Kaito" in post.text and all(who in post.text.split("without")[1] for who in ("Mei", "Lin", "Fen"))
+    assert [r.server for r in out if r.thread] == [G]
+    opened(core, out)
+    assert raid_seat(core.store, G, P6) is None and quest_group(core.store, G, P6) is None
+
+
+def test_four_is_called_off(core, clock):
+    n, _ = called(core, 6)
+    here(core, n, P2, P3, P4)
+    clock.t += rs.CALL_SECONDS
+    out = core.tick([G])
+    assert not starts(out) and "called off" in calls(out)[0].text and "4 of the 5" in calls(out)[0].text
+    assert members(core, n) == [P1, P2, P3, P4, P5, P6] and status(core, n)[0] == "open"
+    assert not calls(core.tick([G]))
+    assert "over" in texts(here(core, n, P5))
+
+
+def test_a_busy_raider(core, clock):
+    n = seated(core, 7)
+    opened(core, join(core, P2, post(core, "solo")))
+    campaign(core, P3, P4)
+    session(core, "Lanterns", (P3, P4))
+    assert "Lanterns" in texts(press(core, P3, n, "call"))
+    press(core, P1, n, "call")
+    assert "Mira is on a quest" in texts(here(core, n, P2)) and "in a session" in texts(here(core, n, P3))
+    assert group_of(core, n)["call"]["here"] == [P1]
+    core.store.delete_session(G, "Lanterns")
+    here(core, n, P3, P4, P5, P6)
+    session(core, "Lanterns", (P3, P4))                # free when they answered, but not when it starts
+    clock.t += rs.CALL_SECONDS
+    out = core.tick([G])
+    assert not starts(out) and "called off" in calls(out)[0].text
+    assert core.store.load_session(G, "Lanterns") and quest_group(core.store, G, P2)["quest"] != n
+    assert len(members(core, n)) == 7
+
+
+def test_a_raider_in_a_fight_to_the_death(core, monkeypatch):
+    from isekai_dm.bot import fights
+    n, _ = called(core, 5)
+    monkeypatch.setattr(fights, "to_the_death", lambda s, g, p: p == P2)
+    assert "fight to the death" in texts(here(core, n, P2)) and group_of(core, n)["call"]["here"] == [P1]
+
+
+def test_presses_that_cross(core, clock):
+    n = seated(core, 5)
+    with ThreadPoolExecutor() as pool:
+        outs = list(pool.map(lambda p: press(core, p, n, "call"), (P1, P2, P3)))
+    assert sum(len(calls(out)) for out in outs) == 1
+    first = group_of(core, n)["call"]["by"]
+    here(core, n, *[p for p in (P1, P2, P3, P4) if p != first])
+    clock.t += rs.CALL_SECONDS
+    with ThreadPoolExecutor() as pool:
+        a, b = pool.submit(here, core, n, P5), pool.submit(core.tick, [G])
+        out = a.result() + b.result()
+    assert starts(out) in ([n], []) and status(core, n)[0] in ("starting", "open")
+    assert len(calls(out)) >= 1 and group_of(core, n)["call"] is None
+    assert (status(core, n)[0] == "starting") == (starts(out) == [n])
+
+
+def test_an_hour_between_calls(core, clock):
+    n, _ = called(core, 5)
+    assert "already" in texts(press(core, P2, n, "call"))
+    clock.t += rs.CALL_SECONDS
+    core.tick([G])
+    assert "in 45 minutes" in texts(press(core, P2, n, "call"))
+    clock.t += rs.CALL_AGAIN - rs.CALL_SECONDS
+    assert calls(press(core, P2, n, "call"))
+
+
+def test_no_joining_during_a_call(core, clock):
+    n, _ = called(core, 5)
+    assert "being called" in texts(press(core, P6, n)) and P6 not in members(core, n)
+    clock.t += rs.CALL_SECONDS
+    core.tick([G])
+    press(core, P6, n)
+    assert P6 in members(core, n)
+
+
+def test_leaving_during_a_call(core):
+    n, _ = called(core, 6)
+    here(core, n, P2, P3, P4, P5)
+    out = press(core, P6, n, "leave")                  # they were the last one missing
+    assert starts(out) == [n] and members(core, n) == [P1, P2, P3, P4, P5]
+
+
+def test_too_few_left_to_wait_for(core):
+    n, _ = called(core, 5)
+    here(core, n, P2, P3, P4)
+    out = press(core, P5, n, "leave")
+    assert not starts(out) and "called off" in calls(out)[0].text and members(core, n) == [P1, P2, P3, P4]
+
+
+def test_an_outsider(core):
+    n, _ = called(core, 5)
+    assert "joined" in texts(here(core, n, P6)) and "joined" in texts(press(core, P6, n, "call"))
+    assert group_of(core, n)["call"]["here"] == [P1]
+
+
+def test_a_restart_during_a_call(core, srd, clock):
+    n, _ = called(core, 6)
+    here(core, n, P2, P3, P4, P5)
+    clock.t += rs.CALL_SECONDS + 9000
+    again = BotCore(core.store, srd, core.settings, clock=clock, primer="Aetheris.", client=core.dm.client)
+    assert starts(again.tick([G])) == [n]
+
+
+def test_the_raid_thread_fails(core, clock):
+    n, _ = called(core, 7)
+    here(core, n, P2, P3, P4, P5)
+    clock.t += rs.CALL_SECONDS
+    core.tick([G])
+    out = core.quest_abandoned(G, n)
+    assert "couldn't open a thread" in texts(calls(out))
+    assert status(core, n)[0] == "open" and sorted(members(core, n)) == [P1, P2, P3, P4, P5, P6, P7]
+    assert calls(press(core, P1, n, "call"))           # no hour to wait: it wasn't theirs
+
+
+def test_waiting_elsewhere(core):
+    n = seated(core, 5)
+    both = post(core)
+    join(core, P2, both)
+    join(core, P6, both)
+    press(core, P1, n, "call")
+    out = here(core, n, P2, P3, P4, P5)
+    assert starts(out) == [n] and members(core, both) == [P6]
+    assert any(r.board == both and "Mira" not in r.text for r in out)
+
+
+def test_no_call_without_the_dm(core):
+    n = seated(core, 5)
+    core.dm.client = OfflineClient()
+    assert "isn't connected" in texts(press(core, P1, n, "call")) and not group_of(core, n).get("call")
+
+
+def test_start_calls_the_raid(core):
+    n = seated(core, 5)
+    assert calls(core.command(G, P2, "quest_start"))[0].call == n
+
+
+def test_a_raid_taken_down_during_a_call(core):
+    n, _ = called(core, 5)
+    core.call_posted(G, n, "555")
+    out = core.command(G, "9", "admin_quest_remove", name="The Quarry King", is_admin=True)
+    [post] = calls(out)
+    assert post.message_id == "555" and not post.buttons and "taken down" in post.text

@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, quests, scenes, shops, tickets
+from isekai_dm.bot import BotError, duels, inventory, portraits, quests, raids, scenes, shops, tickets
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -246,6 +246,7 @@ class Reply:
     archive: bool = False        # with channel: archive the thread after posting
     quest: str | None = None     # with thread: it's this quest's, so call BotCore.quest_thread_created instead
     board: str | None = None     # with server: this quest's post in the guild's channel, new or edited
+    call: str | None = None      # with server: the call for this raid, a post of its own there, new or edited
     form: str | None = None      # ask for a ticket of this kind with a form, then call BotCore.ticket_sent
     ticket: str | None = None    # with private_thread: it's this ticket's, so put the player's words in it and call
                                  # BotCore.ticket_thread_created instead; with admin: call BotCore.ticket_noticed
@@ -2199,6 +2200,10 @@ class BotCore:
         waiting = {t.party for t in (*self._plans, *self._openings) if t.server == server}
         for quest in self.store.quests(server):
             name = quests.quest_name(quest["id"])
+            if quest["kind"] == quests.RAID and quest["status"] == "open":
+                if raids.call_ran_out(quests.group_of(self.store, server, quest["id"]) or {}, now):
+                    out += self._settle_call(server, quest)
+                continue
             if quest["status"] != "on" or name in waiting:
                 continue
             group = quests.group_of(self.store, server, quest["id"]) or {"members": [], "thread": None}
@@ -2241,8 +2246,9 @@ class BotCore:
     def quest_abandoned(self, server: str, quest_id: str) -> list[Reply]:
         """Its thread couldn't be made."""
         quests.quest_abandoned(self.store, server, quest_id)
+        quest = self.store.load_quest(server, quest_id)
         return [Reply("The quest couldn't start: I couldn't open a thread for it. Ask an admin to run /admin setup, then "
-                      "try again.", ephemeral=True), self._quest_post(server, self.store.load_quest(server, quest_id))]
+                      "try again.", ephemeral=True), *self._call_post(server, quest), self._quest_post(server, quest)]
 
     def quest_posted(self, server: str, quest_id: str, message_id: str) -> None:
         """The adapter put the quest's post up: remember it, to edit it later."""
@@ -2256,8 +2262,73 @@ class BotCore:
         quest = self.store.load_quest(server, quest_id)
         return self._quest_post(server, quest) if quest is not None else None
 
+    # --- calling a raid together (Plan 18)
+    def _call_raid(self, server: str, player: str) -> list[Reply]:
+        group = raids.call_raid(self.store, server, player, self.clock(), self._no_new_quests(server))
+        quest = self.store.load_quest(server, group["quest"])
+        return [Reply("You've called the raid together, and you're marked as here.", ephemeral=True),
+                *self._call_post(server, quest)]
+
+    def _answer_call(self, server: str, player: str, quest_id: str) -> list[Reply]:
+        _, everyone = raids.answer_call(self.store, server, player, quest_id, self.clock())
+        quest = self.store.load_quest(server, quest_id)
+        said = Reply("You're here. Stay close: it starts soon.", ephemeral=True)
+        return [said, *(self._settle_call(server, quest) if everyone else self._call_post(server, quest))]
+
+    def _settle_call(self, server: str, quest: dict) -> list[Reply]:
+        """The call is over: the raid sets out, or is called off. Nothing if another press has just settled it."""
+        group = quests.group_of(self.store, server, quest["id"]) or {"members": []}
+        elsewhere = {g["quest"] for p in group["members"] if (g := quest_group(self.store, server, p))}
+        going = raids.settle_call(self.store, server, quest["id"], self.clock())
+        if going == []:
+            return []
+        quest = self.store.load_quest(server, quest["id"])
+        out = self._call_post(server, quest)
+        if going:
+            others = [q for i in sorted(elsewhere) if (q := self.store.load_quest(server, i))["status"] == "open"]
+            out += [self._begin_now(server, quest, ephemeral=True), self._quest_post(server, quest),
+                    *(self._quest_post(server, q) for q in others)]
+        return out
+
+    def _call_post(self, server: str, quest: dict) -> list[Reply]:
+        """The post of the raid's call as it should read now, if there was one."""
+        group = quests.group_of(self.store, server, quest["id"]) or {}
+        if group.get("call"):
+            return [Reply(raids.call_text(self.store, server, group), call=quest["id"], server=server,
+                          buttons=(Button("I'm here", f"isekai:quest:{server}:{quest['id']}:here", "success"),),
+                          message_id=group["call"]["message"])]
+        over = group.get("call_over")
+        return [Reply(over["text"], call=quest["id"], server=server, message_id=over["message"])] if over else []
+
+    def call_post(self, server: str, quest_id: str) -> Reply | None:
+        """The call's post as it should read now, for the adapter: presses can cross. None once the group is gone."""
+        quest = self.store.load_quest(server, quest_id)
+        return next(iter(self._call_post(server, quest)), None) if quest else None
+
+    def call_posted(self, server: str, quest_id: str, message_id: str) -> None:
+        raids.call_posted(self.store, server, quest_id, message_id)
+
+    def _call_gone(self, server: str, quest: dict, group: dict | None, why: str) -> list[Reply]:
+        """The raid's group is gone while it was being called: say so in the call's post."""
+        call = (group or {}).get("call")
+        return [Reply(f"📣 The call for **{quest['title']}** is over: {why}.", call=quest["id"], server=server,
+                      message_id=call["message"])] if call and call["message"] else []
+
+    def _leave_raid(self, server: str, player: str) -> list[Reply]:
+        """Give up a seat. If the others were only waiting for this one, the call is settled."""
+        before = raid_seat(self.store, server, player)
+        raid = quests.leave_raid(self.store, server, player)
+        out = [Reply(f"You've left {raid['title']}.", ephemeral=True), self._quest_post(server, raid)]
+        group = quests.group_of(self.store, server, raid["id"])
+        if group is None:
+            return [*out, *self._call_gone(server, raid, before, "everyone has left")]
+        if raids.everyone_here(group):
+            return [*out, *self._settle_call(server, raid)]
+        return [*out, *(self._call_post(server, raid) if group.get("call") else [])]
+
     def _begin_now(self, server: str, quest: dict, **kw) -> Reply:
-        return Reply(f"📜 {quest['title']} begins. Its thread is opening now.", thread=quest["title"], quest=quest["id"], **kw)
+        return Reply(f"📜 {quest['title']} begins. Its thread is opening now.", thread=quest["title"], quest=quest["id"],
+                     server=server, **kw)
 
     def _join_quest(self, server: str, player: str, quest_id: str, *, sure: bool = False) -> list[Reply]:
         """A Join press or /quest take. A Deadly one asks first."""
@@ -2304,8 +2375,14 @@ class BotCore:
                 seat = raid_seat(self.store, server, player)
                 if seat is None or seat["quest"] != quest_id:
                     raise BotError("You haven't joined this raid.")
-                raid = quests.leave_raid(self.store, server, player)
-                return [Reply(f"You've left {raid['title']}.", ephemeral=True), self._quest_post(server, raid)]
+                return self._leave_raid(server, player)
+            if choice == "here":
+                return self._answer_call(server, player, quest_id)
+            if choice == "call":
+                seat = raid_seat(self.store, server, player)
+                if seat is None or seat["quest"] != quest_id:
+                    raise BotError("Only someone who has joined the raid can call it. Press Join first.")
+                return self._call_raid(server, player)
             return self._join_quest(server, player, quest_id, sure=choice == "sure")
         except (BotError, GiftError) as e:
             return [Reply(str(e), ephemeral=True)]
@@ -2314,11 +2391,15 @@ class BotCore:
         return self._join_quest(server, player, quests.named(self.store, server, name)["id"])
 
     def _cmd_quest_start(self, server, player):
+        if quest_group(self.store, server, player) is None and raid_seat(self.store, server, player) is not None:
+            return self._call_raid(server, player)
         group = quests.start_group(self.store, server, player, self.clock(), self._no_new_quests(server))
         quest = self.store.load_quest(server, group["quest"])
         return [self._begin_now(server, quest, ephemeral=True), self._quest_post(server, quest)]
 
     def _cmd_quest_leave(self, server, player):
+        if quest_group(self.store, server, player) is None and raid_seat(self.store, server, player) is not None:
+            return self._leave_raid(server, player)
         quest = quests.leave_quest(self.store, server, player, self.clock())
         out = [Reply(f"You've left {quest['title']}.", ephemeral=True)]
         group = quests.group_of(self.store, server, quest["id"])
@@ -2331,8 +2412,10 @@ class BotCore:
         return [Reply(f"📜 {made['title']} is on the board.", ephemeral=True), self._quest_post(server, made)]
 
     def _cmd_admin_quest_remove(self, server, player, name: str):
+        groups = {p["quest"]: p for p in self.store.parties(server) if "quest" in p}
         gone = quests.remove_quest(self.store, server, name, self.clock())
-        return [Reply(f"📜 {gone['title']} is off the board.", ephemeral=True), self._quest_post(server, gone)]
+        return [Reply(f"📜 {gone['title']} is off the board.", ephemeral=True), self._quest_post(server, gone),
+                *self._call_gone(server, gone, groups.get(gone["id"]), "it was taken down")]
 
     def quest_choices(self, server: str, current: str) -> list[str]:
         """The titles on the board that hold what's been typed."""

@@ -56,3 +56,20 @@ def seated(core, count, **kw):
 
 def members(core, n):
     return (core.store.load_party(G, f"❖{n}") or {"members": []})["members"]
+
+
+def called(core, count=6, **kw):
+    """A raid of this many, and the first of them has just called it."""
+    n = seated(core, count, **kw)
+    return n, press(core, RAIDERS[0], n, "call")
+
+
+def here(core, n, *players):
+    out = []
+    for p in players:
+        out += press(core, p, n, "here")
+    return out
+
+
+def group_of(core, n):
+    return core.store.load_party(G, f"❖{n}")
