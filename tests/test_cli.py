@@ -276,7 +276,7 @@ def test_fight_dry_run_is_reproducible(capsys):
     main(["bot", "--dry-run", "fight"])
     assert capsys.readouterr().out == out
     steps = ["⚔️ A fight! Two goblins burst from behind the broken altar of the shrine.", "Initiative:",
-             "[Need more time (+2 min)]", "Kaito in #Lanterns thread: I run into the incense smoke at A8 and hide there.",
+             "[What can I do?] · [Need more time (+2 min)]", "Kaito in #Lanterns thread: I run into the incense smoke at A8 and hide there.",
              "📝 Kaito: move to A8, then hide.", "⚠️ Moving out of Goblin Warrior 1's reach provokes an opportunity",
              "[Move anyway] · [Disengage first]", "Kaito: /board", "🖼️ [Kaito's own board, as an image]",
              "(only the player sees this)", "Kaito presses [Move anyway]", "👍 Kaito moves anyway.",

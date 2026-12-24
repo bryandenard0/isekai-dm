@@ -107,6 +107,7 @@ from isekai_dm.bot.lessons import (
 )
 from isekai_dm.bot.logs import HEARTBEAT_EVERY, Heartbeat
 from isekai_dm.bot.loot import spoils_of
+from isekai_dm.bot.options import fight_options
 from isekai_dm.bot.parties import (
     create_party,
     invite,
@@ -1803,11 +1804,15 @@ class BotCore:
         else:
             party, _, action = rest.rpartition(":")
             owner = round_no = digest = ""
-        if not party or action not in ("more", "anyway", "disengage"):
+        if not party or action not in ("can", "more", "anyway", "disengage"):
             return [Reply("That button isn't one of mine.", ephemeral=True)]
         fight = load_fight(self.store, server, party, self.clock()) if target_server == server else None
         if fight is None:
             return [Reply("That fight is over.", ephemeral=True)]
+        if action == "can":
+            if player not in fight.fighters:
+                return [Reply("You're not in this fight.", ephemeral=True)]
+            return _replies(fight_options(self.srd, fight, player), ephemeral=True)
         if action != "more":
             return self._warning_press(server, fight, player, action, owner, round_no, digest)
         try:
@@ -2179,10 +2184,12 @@ class BotCore:
         fight.announced = True
         hints = self._ability_hints(server, fight)
         save_fight(self.store, server, fight)
-        more = () if fight.firm else (Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more"),)
+        buttons = (Button("What can I do?", f"isekai:fight:{server}:{party}:can", "success"),)
+        if not fight.firm:
+            buttons += (Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more"),)
         image = board_image(fight, faces=self._faces(server, fight))
         text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
-        return [*hints, Reply(text, channel=thread or fight.thread, buttons=more, image=image)]
+        return [*hints, Reply(text, channel=thread or fight.thread, buttons=buttons, image=image)]
 
     def _remind(self, server: str, party: str, now: float) -> list[Reply]:
         """A raid's round is about to end: call those who haven't planned."""
