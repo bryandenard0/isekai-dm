@@ -218,6 +218,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         self.wild_forms: dict[str, WildForm] = {}  # Druids in Wild Shape
         self.innate: dict[str, int] = {}  # Sorcerer -> round whose turn start ends Innate Sorcery  # Undead turned by Turn Undead -> the Cleric  # holder -> (Bard id, Bardic Inspiration die)
         self.rage_kept: dict[str, bool] = {}               # started or extended since the Barbarian's last turn end  # conditions lasting "until the end of your next turn"
+        self.boss = None                          # a raid's boss (combat/boss.py)
         self._trick_state()
         self._wake_gifts()
 
@@ -238,6 +239,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
             state.setdefault(name, {})
         state.setdefault("auto_reactions", None)
         state.setdefault("reacted", [])
+        state.setdefault("boss", None)
         self.__dict__.update(state)
         self._trick_state()
         for c in self.combatants.values():
@@ -266,6 +268,8 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         freed = self._grapple_lapses()       # before Speed is counted
         self._new_turn()
         notes: list[str] = freed + self._turn_begins(c)
+        if self.boss is not None and c.id == self.boss.id:
+            self.boss.left = self.boss.uses
         c.effects.discard("reckless")  # Reckless Attack lasts until the start of your next turn
         for raging_id in list(self.rage_added):
             raging = self.combatants[raging_id]
@@ -1291,7 +1295,7 @@ class Encounter(ClassFeatures, HexFeatures, HoundFeatures, AreaSpellFeatures, La
         if report.taken - report.absorbed_by_temp <= 0:
             return rage_notes
         dc = min(CONCENTRATION_DC_MAX, max(CONCENTRATION_DC_MIN, report.taken // 2))
-        save = combatant_save(c, "con", dc, self.rng, rescue_die=self._held_die(c.id),
+        save = combatant_save(c, "con", dc, self.rng, rescue_die=self._held_die(c.id), harm=True,
                               advantage_from=tuple(why for why, on in (
                                   (f"{c.name}'s Extended Spell", conc.extended),
                                   (f"{c.name}'s Eldritch Mind", c.character is not None

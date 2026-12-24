@@ -29,6 +29,7 @@ from isekai_dm.combat.abilities import (
 )
 from isekai_dm.combat.blessings import _names
 from isekai_dm.combat.board import BoardError, board_from_layout, shortest_path
+from isekai_dm.combat.boss import boss_moment
 from isekai_dm.combat.combatant import Combatant, from_character, from_monster, sync_to_character
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.encounter import Encounter
@@ -1238,6 +1239,8 @@ def resolve_round(fight: Fight, srd: Srd) -> RoundResult:
         lines += enc._drain_gifts()
         enc.end_turn()
         lines += [n for n in getattr(enc, "end_turn_notes", ()) if n]
+        if me.side != "enemy":
+            lines += boss_moment(enc, srd)
         dead -= {n for n in dead if not enc.combatants[n].dead}          # Revivify
         for n in fight.fighters.values():                  # killed outright, or by a hit while dying
             if enc.combatants[n].dead and n not in dead:
