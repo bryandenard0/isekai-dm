@@ -6,7 +6,7 @@ from __future__ import annotations
 from isekai_dm.bot import BotError
 from isekai_dm.bot.bible import NAME_MAX, TEXT_WORDS, record_fact
 from isekai_dm.bot.parties import leave_group, member_names, quest_group, raid_seat
-from isekai_dm.bot.quests import RAID, SEATS, group_of, why_not_free
+from isekai_dm.bot.quests import RAID, SEATS, group_of, rejoin, why_not_free
 
 CALL_SECONDS, CALL_AGAIN = 900.0, 3600.0           # how long a call lasts; from one call to the next
 FEWEST = SEATS[RAID][0]
@@ -91,13 +91,16 @@ def settle_call(store, server: str, quest_id: str, now: float) -> list[str] | No
                          "were here. Everyone keeps their seat.")
             store.save_party(server, group)
             return None
+        gave_up = {}
         for p in going:
             other = quest_group(store, server, p)
-            if other is not None and not leave_group(store, server, other, p)["members"]:
-                store.delete_party(server, other["name"])
+            if other is not None:
+                gave_up[p] = other["quest"]
+                if not leave_group(store, server, other, p)["members"]:
+                    store.delete_party(server, other["name"])
         without = f", without {_named(store, server, left)}" if left else ""
         _over(group, f"⚔️ {_named(store, server, going)} set out for **{quest['title']}**{without}.")
-        group.update(members=going, stayed=left)
+        group.update(members=going, stayed=left, gave_up=gave_up, rejoined=[])
         if group["leader"] not in going:
             group["leader"] = going[0]
         store.save_party(server, group)
@@ -111,14 +114,16 @@ def _over(group: dict, text: str) -> None:
 
 
 def raid_abandoned(store, server: str, quest_id: str) -> None:
-    """The raid's thread couldn't be made, and it's back on the board: everyone has their seat again, and it can be
-    called again at once."""
+    """The raid's thread couldn't be made, and it's back on the board: everyone has their seat again, also in the
+    adventure they were waiting for if there's still room, and it can be called again at once."""
     with store.locked():
         group = group_of(store, server, quest_id)
         if group is None:
             return
         back = [p for p in group.pop("stayed", []) if store.character_of(server, p) and p not in group["members"]]
         group["members"] += back
+        gave_up = group.pop("gave_up", {})
+        group["rejoined"] = sorted({q for p, q in gave_up.items() if rejoin(store, server, p, q)})
         group.pop("called", None)
         _over(group, f"📣 The raid couldn't start: I couldn't open a thread for **{group['title']}**. Everyone has "
                      "their seat back.")

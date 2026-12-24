@@ -18,6 +18,7 @@ from isekai_dm.bot import raids as rs
 from isekai_dm.bot.backup import export_all, import_all
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
+from isekai_dm.bot.death import leave_the_world
 from isekai_dm.bot.fights import Fight, load_fight, save_fight, start_fight, to_remind
 from isekai_dm.bot.parties import party_of, playing_with, quest_group, raid_seat
 from isekai_dm.bot.rests import breather
@@ -919,3 +920,61 @@ def test_no_levels_ever(core):
     for _ in range(4):
         core.tick([G])
     assert [core.store.character_of(G, p).level for p in RAIDERS] == before
+
+
+# --- small things the review found ---------------------------------------------------------------------------------
+def test_no_reminder_for_one_who_left(core, clock):
+    n, _ = fighting(core, clock)
+    keep_up(core, n)
+    core.command(G, P5, "quest_leave")
+    dodge(core, P1, P2, P3)
+    clock.t = fight_of(core, n).deadline - 20
+    out = texts(core.tick([G]))
+    assert "⏰ <@104> The round ends" in out and "<@105>" not in out
+
+
+def test_a_death_during_the_call_settles_it(core, clock):
+    n, _ = called(core, 6)
+    here(core, n, P2, P3, P4, P5)                              # only the sixth hasn't answered
+    assert not [r for r in core.tick([G]) if r.call]
+    leave_the_world(core.store, G, P6, "Mei", clock(), "She walked on.")
+    out = core.tick([G])
+    assert "set out" in texts(out) and status(core, n)[0] == "starting"
+    assert not [r for r in core.tick([G]) if r.call]           # once
+
+
+@pytest.mark.parametrize("way", ["thread", "lapse", "busy"])
+def test_a_raid_that_fails_gives_adventure_seats_back(core, clock, monkeypatch, way):
+    n, _ = called(core, 5)
+    shared, own = post(core), post(core, title="The Cart")
+    join(core, P2, shared)
+    join(core, P7, shared)
+    join(core, P3, own)
+    out = here(core, n, P2, P3, P4, P5)
+    assert members(core, shared) == [P7] and members(core, own) == []
+    if way == "thread":
+        out = core.quest_abandoned(G, n)
+    elif way == "lapse":
+        clock.t += qs.THREAD_WAIT + 1
+        out = core.tick([G])
+    else:
+        monkeypatch.setattr(qs, "why_not_free", lambda *_a: "busy")
+        out = core.quest_thread_created(G, n, "t1")
+    assert sorted(members(core, shared)) == [P2, P7] and members(core, own) == [P3]
+    assert {shared, own, n} <= {r.board for r in out}          # their posts say so
+    assert len(members(core, n)) == 5
+
+
+def test_no_seat_back_in_an_adventure_that_is_gone(core, clock):
+    n, _ = called(core, 5)
+    full, over = post(core), post(core, title="The Cart")
+    join(core, P2, full)
+    join(core, P3, over)
+    here(core, n, P2, P3, P4, P5)
+    group = {"name": f"❖{full}", "quest": full, "title": "The Bell", "leader": "x", "members": ["w", "x", "y", "z"],
+             "invites": [], "thread": None}
+    core.store.save_party(G, group)
+    core.store.save_quest(G, {**core.store.load_quest(G, over), "status": "ended", "outcome": "removed"})
+    core.quest_abandoned(G, n)
+    assert members(core, full) == ["w", "x", "y", "z"] and members(core, over) == []
+    assert quest_group(core.store, G, P2) is None and len(members(core, n)) == 5

@@ -7,6 +7,7 @@ from raidkit import RAIDERS, boss_fight, guards, under_way
 from test_bot_quests import G
 
 from isekai_dm.bot.fights import FightError, board_image, load_fight, resolve_round
+from isekai_dm.combat.combatant import from_monster
 from isekai_dm.combat.tactics import _actions
 from isekai_dm.rules.quests import limits
 from isekai_dm.rules.raids import BOSSES, FOLLOWERS, boss_for, boss_numbers, boss_speed, followers
@@ -149,3 +150,10 @@ def test_no_boss_stands_idle(core, srd, kind):
                 break
         text = "\n".join(line for line in lines if not line.startswith("⌛"))       # the raiders have no plans
         assert "Old Grist attacks" in text and "👑" in text and "hesitates" not in text, name
+
+
+def test_monsters_fly_when_that_is_faster(srd):
+    """Every fight, not only a raid's boss: a Giant Owl that walks 5 feet a turn reaches nobody."""
+    def speed(name):
+        return from_monster(srd, name, combatant_id="x").speed
+    assert [speed(m) for m in ("Giant Owl", "Harpy", "Nightmare", "Wolf", "Merrow")] == [60, 40, 90, 40, 10]

@@ -252,14 +252,17 @@ def _starting(store, server: str, quest: dict, now: float) -> None:
     store.save_quest(server, {**quest, "status": "starting", "since": now})
 
 
+def _new_group(quest: dict, leader: str) -> dict:
+    return {"name": quest_name(quest["id"]), "quest": quest["id"], "title": quest["title"], "leader": leader,
+            "members": [], "invites": [], "thread": None}
+
+
 def join_quest(store, server: str, player: str, quest_id: str, now: float, closed: str = "") -> tuple[dict, bool]:
     """(the group, whether that filled it: its thread is wanted now). `closed` is why no quest may start now, or "".
     Raises BotError."""
     with store.locked():
         quest = may_join(store, server, player, quest_id)
-        group = group_of(store, server, quest_id) or {
-            "name": quest_name(quest_id), "quest": quest_id, "title": quest["title"], "leader": player, "members": [],
-            "invites": [], "thread": None}
+        group = group_of(store, server, quest_id) or _new_group(quest, player)
         players = [*group["members"], player]
         full = quest["kind"] != RAID and len(players) >= SEATS[quest["kind"]][1]     # a raid is called together
         if full:
@@ -269,6 +272,22 @@ def join_quest(store, server: str, player: str, quest_id: str, now: float, close
         if full:
             _starting(store, server, quest, now)
         return group, full
+
+
+def rejoin(store, server: str, player: str, quest_id: str) -> bool:
+    """Their seat in a waiting adventure again, given up for a raid that couldn't start. False if it's gone. It never
+    starts the adventure, not even by filling it: anyone in it can press Start."""
+    with store.locked():
+        quest, group = store.load_quest(server, quest_id), group_of(store, server, quest_id)
+        if quest is None or quest["status"] != "open" or store.character_of(server, player) is None \
+                or quest_group(store, server, player) is not None:
+            return False
+        group = group or _new_group(quest, player)
+        if len(group["members"]) >= SEATS[quest["kind"]][1]:
+            return False
+        group["members"].append(player)
+        store.save_party(server, group)
+        return True
 
 
 def start_group(store, server: str, player: str, now: float, closed: str = "") -> dict:
