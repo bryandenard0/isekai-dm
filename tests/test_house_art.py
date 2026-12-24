@@ -50,8 +50,20 @@ def test_the_list():
     assert {p.grid for p in ALL if p.key.startswith("tile/")} == {64}
     assert {p.grid for p in ALL if not p.key.startswith("tile/")} == {128}
     for p in ALL:
-        assert STYLE in p.prompt and len(p.prompt) < 1600, p.key
+        assert (house_art.TILE_STYLE if p.key.startswith("tile/") else STYLE) in p.prompt and len(p.prompt) < 1600, p.key
     assert {senpai_key(s) for s in CAST} <= set(keys) and {f"tile/{k}" for k in FLOOR_KEYS} <= set(keys)
+
+
+def test_tiles_are_lit_evenly():
+    """A brighter corner would show as a grid of patches across the board."""
+    for p in ALL:
+        if p.key.startswith("tile/"):
+            assert "upper left" not in p.prompt and "even light" in p.prompt and "No text, letters" in p.prompt, p.key
+
+
+def test_the_ready_made_are_painted_as_who_they_are():
+    prompts = {p.key: p.prompt for p in ALL}
+    assert "feminine" in prompts["pregen/mira"] and " masculine" in prompts["pregen/goro"]
 
 
 def test_every_item_has_a_picture():

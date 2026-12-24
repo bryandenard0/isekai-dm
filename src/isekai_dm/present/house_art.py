@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from isekai_dm.ai.painter import STYLE, portrait_prompt
+from isekai_dm.ai.painter import LIGHT, STYLE, portrait_prompt
 from isekai_dm.bot.pregens import PREGENS
-from isekai_dm.bot.profiles import PREGEN_LOOKS
+from isekai_dm.bot.profiles import PREGEN_GENDERS, PREGEN_LOOKS
 from isekai_dm.bot.senpai import Senpai
 from isekai_dm.rules.items import CATALOGUE, Item
 from isekai_dm.rules.reskins import RESKINS, base_weapon
@@ -63,6 +63,8 @@ TILES = {
     "vines": "thick green vines and leaves over flagstones",
 }
 FLOOR_KEYS = tuple(TILES)
+# A tile is repeated across the board, where a brighter corner would show as a grid of patches.
+TILE_STYLE = STYLE.replace(LIGHT, "flat, perfectly even light with no brighter or darker side, corner or patch")
 ARENA = ("A wide round tournament arena of pale stone under a clear sky, seen from high in the stands: bright plain banners, "
          "an empty sand floor. No people.")
 
@@ -114,11 +116,12 @@ def _gear(srd: Srd) -> dict[str, str]:
 
 def pictures(srd: Srd, cast: tuple[Senpai, ...]) -> tuple[Picture, ...]:
     out = [Picture(senpai_key(s), portrait_prompt(_senpai_look(s), "human or humanlike", s.style.lower())) for s in cast]
-    out += [Picture(f"pregen/{k}", portrait_prompt(look, PREGENS[k]["species_name"], PREGENS[k]["class_name"]))
+    out += [Picture(f"pregen/{k}", portrait_prompt(look, PREGENS[k]["species_name"], PREGENS[k]["class_name"],
+                                                   PREGEN_GENDERS[k]))
             for k, look in PREGEN_LOOKS.items()]
     out += [Picture(f"item/{k}", _item_prompt(ITEM_LOOKS.get(k) or m.name)) for k, m in CATALOGUE.items() if not m.base]
     out += [Picture(f"item/{k}", _item_prompt(words)) for k, words in _gear(srd).items()]
-    out += [Picture(f"tile/{k}", f"{STYLE}\n\nA seamless square floor texture for a game board, seen straight from above, "
+    out += [Picture(f"tile/{k}", f"{TILE_STYLE}\n\nA seamless square floor texture for a game board, seen straight from above, "
                                  f"filling the whole picture edge to edge: {words}. No objects and no people.", TILE_GRID)
             for k, words in TILES.items()]
     return (*out, Picture("arena", f"{STYLE}\n\n{ARENA}"))

@@ -18,9 +18,9 @@ SIZE = "1024x1024"
 SECONDS = 120
 log = logging.getLogger(__name__)
 
-STYLE = ("Highly detailed modern pixel art with crisp square pixels, a rich limited palette, soft shading and a warm "
-         "light from the upper left, for a bright fantasy adventure. An original design: it must not look like any "
-         "existing character, film, show, comic or game, or any real person. No text, letters, logos, borders or "
+LIGHT = "soft shading and a warm light from the upper left"
+STYLE = (f"Highly detailed modern pixel art with crisp square pixels, a rich limited palette, {LIGHT}, for a bright "
+         "fantasy adventure. An original design: it must not look like any existing character, film, show, comic or game, or any real person. No text, letters, logos, borders or "
          "watermarks.")
 
 
