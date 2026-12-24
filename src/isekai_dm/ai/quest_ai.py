@@ -12,6 +12,23 @@ WORDS = {"hook": 50, "goal": 25, "secret": 50}
 FIELDS = ("title", "giver", "place", "hook", "goal", "secret")
 KIND_WORDS = {"solo": "solo (1 player)", "adventure": "adventure (2 to 4 players)"}
 
+FINISH_TOOL = {
+    "name": "finish_quest",
+    "description": (
+        "End this quest, once its goal is met or lost for good. The bot posts any reward; you then narrate the ending. "
+        "Not during a fight."),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "outcome": {"type": "string", "enum": ["success", "failure"], "description": "Whether they met the goal."},
+            "what": {"type": "string", "description": "How it ended, in at most 25 words."}},
+        "required": ["outcome", "what"],
+        "additionalProperties": False,
+    },
+}
+NUDGE = 0.7                                        # of the quest's token budget: time to head for the ending
+
 _STR = {"type": "string"}
 BOARD_SCHEMA = {
     "type": "object",
@@ -73,3 +90,28 @@ def read_board(raw, wanted: list[tuple[str, str]], titles: list[str]) -> list[di
             used.add(quest["title"].casefold())
             out.append({**quest, "kind": kind, "difficulty": difficulty})
     return out
+
+
+def quest_text(quest: dict, *, players: int, budget: int, fights: int, posts: int, used: float) -> str:
+    """The quest, for the DM alone. `budget` is the most XP one fight's enemies may hold, `fights` how many are left,
+    `posts` the players' messages so far, and `used` the part of the token budget that's gone."""
+    alone = players <= 1
+    if fights:
+        cap = f"{fights} more fight{'s' if fights > 1 else ''} at most, each worth up to {budget} XP"
+        cap += ", with one enemy" if alone else ""
+    else:
+        cap = "No more fights"
+    pace = ("The table is out of time: resolve the goal now and call finish_quest." if used >= 1 else
+            "It has run long: head for the ending, and call finish_quest within a few replies." if used >= NUDGE else
+            f"The players have posted {posts} message{'' if posts == 1 else 's'}; a good quest takes 25 to 45.")
+    return "\n".join([
+        f"{quest['title']}, a {quest['difficulty']} quest from {quest['giver']}, at {quest['place']}. {quest['hook']}",
+        f"Goal: {quest['goal']}",
+        f"Secret, for play to uncover: {quest['secret']}",
+        ("One sitting of an hour or more, in four or five scenes. It is about who "
+         f"{'this character is' if alone else 'these characters are'}: turn at least one scene on a character's own goal, "
+         "old life or unfinished business, and ask for one hard choice. Leave the campaign's main plot unsettled."),
+        f"{cap}.",
+        pace,
+        "Call finish_quest once the goal is met or lost, then narrate the ending. Never promise a reward, a level or a sequel.",
+    ])

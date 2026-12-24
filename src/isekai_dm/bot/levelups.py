@@ -417,6 +417,9 @@ def _climbers(store, server: str, party: dict) -> list[tuple[str, Character, dic
     return out
 
 
+MILESTONE_QUEST = "Quests never give a level: only the campaign does."
+
+
 def milestone_refusal(store, server: str, party_name: str) -> str | None:
     """Why the party can't reach a milestone now, or None."""
     session = store.load_session(server, party_name)
@@ -427,6 +430,8 @@ def milestone_refusal(store, server: str, party_name: str) -> str | None:
     if store.load_fight(server, party_name) is not None:
         return MILESTONE_FIGHT
     party = store.load_party(server, party_name)
+    if "quest" in party:
+        return MILESTONE_QUEST
     if not _climbers(store, server, party):
         return MILESTONE_CAP
     return None

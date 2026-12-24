@@ -24,18 +24,28 @@ from isekai_dm.ai.gift_tool import GIFT_TOOL
 from isekai_dm.ai.place_tool import CHANGE_TOOL, CHANGED, NO_PLACE, PLACE_TOOL, arrived_text, did_it_reach
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
-from isekai_dm.ai.quest_ai import board_request, read_board
+from isekai_dm.ai.quest_ai import FINISH_TOOL, board_request, quest_text, read_board
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
 from isekai_dm.bot.config import Settings
-from isekai_dm.bot.fights import FightError, load_fight, opening_text, save_fight, start_fight
+from isekai_dm.bot.fights import FightError, full_budget, load_fight, opening_text, save_fight, start_fight
 from isekai_dm.bot.gifts import gift_note, story_gift, story_use, told
 from isekai_dm.bot.hound import hound_note
 from isekai_dm.bot.lessons import lesson_nudge
 from isekai_dm.bot.levelups import milestone, milestone_refusal
+from isekai_dm.bot.parties import party_of
 from isekai_dm.bot.places import around, arrive, change, other_names, overtaken_here, place_key
-from isekai_dm.bot.profiles import change_profile, load_profile, spotlight_nudge, tips_on
+from isekai_dm.bot.profiles import (
+    LEADS_READ,
+    add_lead,
+    change_profile,
+    lead_lines,
+    load_profile,
+    spotlight_nudge,
+    tips_on,
+)
+from isekai_dm.bot.quests import end_quest, finish_refusal, pay_quest, quest_on
 from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.senpai import Senpai, assigned, prompt_text, teaching
 from isekai_dm.bot.sessions import active_session
@@ -45,6 +55,8 @@ from isekai_dm.bot.tournament import TournamentError, open_tournament, tournamen
 from isekai_dm.gifts.use import NEXT_CHECK
 from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
+from isekai_dm.rules.items import Item
+from isekai_dm.rules.quests import limits
 from isekai_dm.rules.teaching import check_tip, lesson_of, tip_key
 from isekai_dm.srd import Srd
 
@@ -53,6 +65,7 @@ OVER_BUDGET_TEXT = "📜 This session has run long. End it with /session end and
 REFUSAL_TEXT = "🌫️ The scene blurs for a moment. Try that another way."
 LOST_TEXT = "🌫️ The DM lost the thread for a moment; say that again."
 NARRATE_NOW = "No more rolls this turn: narrate the outcome now."
+QUEST_OVER = "The quest is over: narrate the ending now."
 MAX_TOOL_ROUNDS = 4
 LOST_PAGE_TEXT = "📖 The chronicler lost the page; this session's summary will be retried."
 WRAPUP_TRIES = 3
@@ -81,6 +94,7 @@ class DM:
     rng: object
     senpai: tuple[Senpai, ...] = ()
     private: list[tuple[str, str]] = field(default_factory=list)   # (player, text) for single players
+    given: list[Item] = field(default_factory=list)      # a quest's things, just handed over
     scenes: dict[tuple[str, str], str] = field(default_factory=dict)   # (server, party) -> a place to show them
 
     # --- public -------------------------------------------------------------------------------
@@ -99,7 +113,11 @@ class DM:
         now = self.clock()
         if over_cap(self.store, server, "ai", self.settings, now):
             return self._post(server, party_name, ["notice"], [OVER_CAP_TEXT])
-        if session.get("tokens", 0) >= self.settings.session_token_budget:
+        quest = quest_on(self.store, server, party_name)
+        fighting = self.store.load_fight(server, party_name) is not None
+        used = session.get("tokens", 0) / self.settings.quest_token_budget
+        final = quest is not None and used >= 1 and not fighting        # out of time: one more turn, to end it
+        if quest is None and session.get("tokens", 0) >= self.settings.session_token_budget:
             return self._post(server, party_name, ["notice"], [OVER_BUDGET_TEXT])
 
         party = self.store.load_party(server, party_name)
@@ -109,7 +127,7 @@ class DM:
         profiles = {p: load_profile(self.store, server, ch.name) for p, ch in chars.items() if ch}
         members = [MemberView(ch.name, ch.class_index.replace("-", " ").title(), ch.level, ch.current_hp, ch.max_hp,
                               p in present, tuple(profiles[p][k] for k in ("backstory", "goal", "unfinished")), gift_note(ch),
-                              hound_note(ch))
+                              hound_note(ch), tuple(lead_lines(profiles[p], LEADS_READ)) if quest is None else ())
                    for p, ch in chars.items() if ch]
         here_now = [(ch.name, profiles[p]) for p, ch in chars.items() if ch and p in present]
         roll_party = {ch.name.lower(): (ch, p in present) for p, ch in chars.items() if ch}
@@ -123,7 +141,6 @@ class DM:
             story = [f"Previously: {e.text}" for e in summaries[-2:]]
             entries = entries[last + 1:]
         story += log_lines(entries, names, self.settings.dm_log_lines)
-        fighting = self.store.load_fight(server, party_name) is not None
         tools = [CHECK_TOOL] if fighting else [CHECK_TOOL, FIGHT_TOOL]
         if not fighting:
             tools += [SHOP_TOOL, PLACE_TOOL, CHANGE_TOOL]
@@ -135,6 +152,8 @@ class DM:
             tools.append(MILESTONE_TOOL)
         if tournament_refusal(self.store, server, party_name) is None:
             tools.append(TOURNAMENT_TOOL)
+        if quest is not None and not quest["outcome"] and not fighting:
+            tools = [FINISH_TOOL] if final else [*tools, FINISH_TOOL]
         senpai = assigned(party, self.senpai)
         request = build_request(model=self.settings.dm_model, max_tokens=self.settings.dm_max_tokens,
                                 effort=self.settings.dm_effort, rules=self.rules, primer=self.primer,
@@ -144,7 +163,8 @@ class DM:
                                 bible=bible_text(self.store.entries(server), self.settings.bible_max_chars),
                                 spotlight=spotlight_nudge(here_now), lesson=teaching(senpai, lesson_nudge(here_now)),
                                 senpai=prompt_text(senpai) if senpai else None,
-                                where=self._where(server, party_name, fighting))
+                                where=self._where(server, party_name, fighting),
+                                quest=self._quest(quest, chars, session, used) if quest else None)
 
         posts: list[str] = []
         if opening and summaries:
@@ -157,19 +177,35 @@ class DM:
                 return posts + self._post(server, party_name, ["notice"], [LOST_TEXT])
             self._spend(server, party_name, result, now, f"dm turn {party_name}")
             if result.stop_reason == "refusal":
-                return posts + self._post(server, party_name, ["notice"], [REFUSAL_TEXT])
+                posts += self._post(server, party_name, ["notice"], [REFUSAL_TEXT])
+                return posts + (self._finish(server, party_name, quest, "success")[0] if final else [])
             calls = result.tool_calls if result.stop_reason == "tool_use" else []
             text = trim_to_sentence(result.text) if result.stop_reason == "max_tokens" else result.text
             if text:
                 posts += self._post(server, party_name, ["dm"], [text])
                 told(self.store, server, party_name)
-            if not calls or rounds > MAX_TOOL_ROUNDS:
-                return posts
+            if not calls or rounds > MAX_TOOL_ROUNDS:       # out of time isn't the players' failure
+                return posts + (self._finish(server, party_name, quest, "success")[0] if final else [])
             rounds += 1
             answers = []
             for call in calls:
                 if rounds > MAX_TOOL_ROUNDS:
                     answers.append(_tool_answer(call["id"], NARRATE_NOW, True))
+                    continue
+                if call.get("name") == FINISH_TOOL["name"]:
+                    outcome = call.get("input", {}).get("outcome")
+                    refusal = finish_refusal(self.store, server, party_name, outcome, last=final)
+                    if refusal is None:
+                        lines, got = self._finish(server, party_name, quest, outcome)
+                        posts += lines
+                        refusal, is_error = (f"{QUEST_OVER} It was a {outcome}."
+                                             + (f" Their reward, already handed over: {'; '.join(got)}." if got else "")), False
+                    else:
+                        is_error = True
+                    answers.append(_tool_answer(call["id"], refusal, is_error))
+                    continue
+                if quest is not None and self._decided(server, party_name):
+                    answers.append(_tool_answer(call["id"], QUEST_OVER, True))
                     continue
                 if call.get("name") == TOURNAMENT_TOOL["name"]:
                     args = call.get("input", {})
@@ -231,6 +267,29 @@ class DM:
                 answers.append(_tool_answer(call["id"], outcome.result, outcome.is_error))
             request.messages = [*request.messages, {"role": "assistant", "content": result.content},
                                 {"role": "user", "content": answers}]
+
+    def _quest(self, quest: dict, chars: dict, session: dict, used: float) -> str:
+        here = [ch for ch in chars.values() if ch]
+        if quest["outcome"]:
+            return f"{quest['title']} is over: {quest['outcome']}. Narrate the ending. Promise no reward, level or sequel."
+        room = limits(quest, full_budget(here), len(here))
+        return quest_text(quest, players=len(here), budget=room.budget, fights=room.fights, posts=session["messages"],
+                          used=used)
+
+    def _decided(self, server: str, party_name: str) -> bool:
+        quest = quest_on(self.store, server, party_name)
+        return quest is None or bool(quest["outcome"])
+
+    def _finish(self, server: str, party_name: str, quest: dict, outcome: str) -> tuple[list[str], list[str]]:
+        """End the quest and pay it: (the posts, who got what). Nothing the second time."""
+        lines = end_quest(self.srd, self.store, server, quest["id"], outcome, self.clock(), self.rng)
+        got = pay_quest(self.srd, self.store, server, quest["id"], self.given)
+        return (self._post(server, party_name, ["reward"], ["\n".join(lines)]) if lines else []), got
+
+    def take_given(self) -> list[Item]:
+        """The things quests have just handed over, once, for their pictures."""
+        out, self.given = self.given, []
+        return out
 
     def _where(self, server: str, party_name: str, fighting: bool) -> str:
         where = around(self.store, server, party_name)
@@ -352,6 +411,11 @@ class DM:
         if over_cap(self.store, server, "ai", self.settings, now):
             return self._end_wrapup(server, party_name, "No summary: this month's AI budget is spent.")
 
+        quest = (self.store.load_party(server, party_name) or {}).get("title")
+        if quest:                                    # the dead have no more journal; someone who left still has
+            job["players"] = [p for p in job["players"] if self.store.character_of(server, p)]
+            if not job["players"]:
+                return self._end_wrapup(server, party_name, "No summary: no one is left to remember it.")
         names = {}
         for p in job["players"]:
             ch = self.store.character_of(server, p)
@@ -360,7 +424,7 @@ class DM:
         journals = {n: (self.store.load_journal(server, n) or {}).get("text", "") for n in players}
         request = wrapup_request(model=self.settings.helper_model, log=log_lines(entries, names, WRAPUP_LOG_LINES),
                                  players=players, journals=journals,
-                                 existing=[e["name"] for e in self.store.entries(server)])
+                                 existing=[e["name"] for e in self.store.entries(server)], quest=quest)
         try:
             result = self.client.respond(request)
             self._spend(server, party_name, result, now, f"wrap-up {party_name}", model=self.settings.helper_model)
@@ -377,7 +441,7 @@ class DM:
             old = self.store.load_journal(server, name) or {}
             self.store.save_journal(server, name, {"text": text, "sessions": old.get("sessions", 0) + 1})
         for kind, name, text in done.facts:
-            if not record_fact(self.store, server, kind, name, text, f"party:{party_name}", now):
+            if not record_fact(self.store, server, kind, name, text, f"quest:{quest}" if quest else f"party:{party_name}", now):
                 kept = self.store.load_entry(server, name)["name"]
                 self.store.append_log(server, party_name, now, "note", "bot",
                                       f"Another party's account of {kept} was kept.")
@@ -388,8 +452,20 @@ class DM:
                 p["spotlight_sessions"] = 0 if lit else p["spotlight_sessions"] + 1
                 p["spotlights"] += 1 if lit else 0
             change_profile(self.store, server, name, count)
+        if quest:
+            self._keep_leads(server, quest, done.leads, now)
         self.store.delete_wrapup(server, party_name)
         return [f"📖 Session summary: {done.summary}"]
+
+    def _keep_leads(self, server: str, quest: str, leads: dict[str, tuple[str, str]], now: float) -> None:
+        """Each lead goes on its character's profile, and into their campaign party's log for its DM to pick up."""
+        for name, (kind, text) in leads.items():
+            add_lead(self.store, server, name, kind, text, quest, now)
+            found = self.store.character_named(server, name)
+            campaign = party_of(self.store, server, found[0]) if found else None
+            if campaign is not None:
+                self.store.append_log(server, campaign["name"], now, "note", "bot",
+                                      f"{name} was away on a quest, {quest}. It left a {kind}: {text}")
 
     def _end_wrapup(self, server: str, party_name: str, note: str) -> list[str]:
         self.store.append_log(server, party_name, self.clock(), "note", "bot", note)

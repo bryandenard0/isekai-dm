@@ -21,6 +21,7 @@ class Settings:
     adventures_channel: str = "adventures"
     void_channel: str = ""           # where White Void threads open; empty means the adventures channel
     party_finder_channel: str = "party-finder"
+    quest_channel: str = "adventurers-guild"
     batch_seconds: float = 4
     batch_max_seconds: float = 12
     pause_minutes: float = 30
@@ -39,7 +40,8 @@ class Settings:
     helper_model: str = "claude-haiku-5-5"
     dm_effort: str = "low"
     dm_max_tokens: int = 1500
-    session_token_budget: int = 400_000
+    session_token_budget: int = 1_000_000
+    quest_token_budget: int = 700_000      # a quest's, in place of the session's
     dm_log_lines: int = 40
     bible_max_chars: int = 12_000
     log_level: str = "INFO"
@@ -61,6 +63,7 @@ class Settings:
             adventures_channel=env.get("ADVENTURES_CHANNEL", "").strip() or d.adventures_channel,
             void_channel=env.get("VOID_CHANNEL", "").strip(),
             party_finder_channel=env.get("PARTY_FINDER_CHANNEL", "").strip() or d.party_finder_channel,
+            quest_channel=env.get("QUEST_CHANNEL", "").strip() or d.quest_channel,
             batch_seconds=float(env.get("BATCH_SECONDS") or d.batch_seconds),
             batch_max_seconds=float(env.get("BATCH_MAX_SECONDS") or d.batch_max_seconds),
             pause_minutes=float(env.get("PAUSE_MINUTES") or d.pause_minutes),
@@ -80,6 +83,7 @@ class Settings:
             dm_effort=env.get("DM_EFFORT", "").strip() or d.dm_effort,
             dm_max_tokens=int(env.get("DM_MAX_TOKENS") or d.dm_max_tokens),
             session_token_budget=int(env.get("SESSION_TOKEN_BUDGET") or d.session_token_budget),
+            quest_token_budget=int(env.get("QUEST_TOKEN_BUDGET") or d.quest_token_budget),
             dm_log_lines=int(env.get("DM_LOG_LINES") or d.dm_log_lines),
             bible_max_chars=int(env.get("BIBLE_MAX_CHARS") or d.bible_max_chars),
             log_level=env.get("LOG_LEVEL", "").strip().upper() or d.log_level,

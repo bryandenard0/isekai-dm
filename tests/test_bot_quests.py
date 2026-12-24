@@ -14,7 +14,7 @@ from isekai_dm.bot.profiles import change_profile
 from isekai_dm.bot.shops import open_shop
 from isekai_dm.bot.store import SqliteStore
 
-G = "g"
+G = "7"
 P1, P2, P3 = "101", "102", "103"
 
 

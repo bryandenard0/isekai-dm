@@ -3,9 +3,10 @@ silence ends it, with a summary entry in the party log. Times are seconds from a
 from __future__ import annotations
 
 from isekai_dm.bot import BotError
-from isekai_dm.bot.parties import member_names, party_of
+from isekai_dm.bot.parties import member_names, on_quest, party_of
 
 HERE_WINDOW = 10 * 60.0     # a /here (or /session start) counts for 10 minutes
+FEWEST = 2                           # a campaign is for 2 or more players
 
 
 def quorum_needed(members: int) -> int:
@@ -51,7 +52,14 @@ def start_session(store, server: str, player: str, now: float) -> dict:
         raise BotError("Only the leader can start a session.")
     if active_session(store, server, party["name"]) is not None:
         raise BotError(f"A session is already running for {party['name']}.")
+    if len(party["members"]) < FEWEST:
+        raise BotError("A campaign is for 2 or more players. Invite a friend with /party invite, or look in the party "
+                       "finder. Once you've graduated you can also play quests alone: /quest board.")
     from isekai_dm.bot.fights import to_the_death
+    away = [p for p in party["members"] if on_quest(store, server, p)]
+    if away:
+        raise BotError(f"{_names(store, server, away)} {'is' if len(away) == 1 else 'are'} on a quest. The session can "
+                       "start once they're back.")
     busy = [p for p in party["members"] if to_the_death(store, server, p)]
     if busy:
         raise BotError(f"{_names(store, server, busy)} {'is' if len(busy) == 1 else 'are'} in a fight to the death. The "
@@ -81,7 +89,7 @@ def record_message(store, server: str, party_name: str, player: str, now: float)
     return session
 
 
-def _close(store, server: str, party: dict, session: dict, now: float, paused_after: float | None = None) -> str:
+def close_session(store, server: str, party: dict, session: dict, now: float, paused_after: float | None = None) -> str:
     players = sorted(member_names(store, server, {"members": session["players"]}))
     minutes = round((now - session["started"]) / 60)
     count = session["messages"]
@@ -104,7 +112,7 @@ def end_session(store, server: str, player: str, now: float) -> str:
         raise BotError(f"There's no session running for {party['name']}.")
     if party["leader"] != player:
         raise BotError("Only the leader can end a session.")
-    return _close(store, server, party, session, now)
+    return close_session(store, server, party, session, now)
 
 
 def check_pauses(store, server: str, now: float, pause_minutes: float = 30) -> list[tuple[dict, str]]:
@@ -115,6 +123,6 @@ def check_pauses(store, server: str, now: float, pause_minutes: float = 30) -> l
             continue
         session = active_session(store, server, party["name"])
         if session is not None and now - session["last"] >= pause_minutes * 60:
-            text = _close(store, server, party, session, now, paused_after=pause_minutes)
+            text = close_session(store, server, party, session, now, paused_after=pause_minutes)
             out.append((party, text))
     return out
