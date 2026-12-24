@@ -4,7 +4,7 @@ also goes into the profile and the world bible."""
 from __future__ import annotations
 
 from isekai_dm.bot.bible import record_fact
-from isekai_dm.bot.parties import leave, party_of
+from isekai_dm.bot.parties import leave, leave_group, party_of, quest_group
 from isekai_dm.bot.profiles import change_profile, load_profile
 
 FALLEN_NOTE = "✝ {name} has died. Their story stays in /journal {label}. When you're ready, /reincarnate."
@@ -17,13 +17,17 @@ def rested_name(label: str) -> str:
 
 def leave_the_world(store, server: str, player: str, name: str, now: float, log_line: str,
                     why: str = "fallen") -> str:
-    """Shared by retiring and dying: out of the party (with `log_line` in its log), the Gift back to the pool, and the
+    """Shared by retiring and dying: out of the party and any quest (with `log_line` in its log), the Gift back to the pool, and the
     character laid to rest under "<name> (<why>)", so the player may reincarnate and the name is free. Returns the
     resting name."""
     party = party_of(store, server, player)
     if party is not None:
         store.append_log(server, party["name"], now, "note", "bot", log_line)
         leave(store, server, player)
+    group = quest_group(store, server, player)
+    if group is not None:
+        store.append_log(server, group["name"], now, "note", "bot", log_line)
+        leave_group(store, server, group, player)
     pool = store.load_pool(server)
     pool.died(name)
     store.save_pool(server, pool)

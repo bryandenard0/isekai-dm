@@ -29,7 +29,7 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, scenes, shops
+from isekai_dm.bot import BotError, duels, inventory, portraits, quests, scenes, shops
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -112,6 +112,7 @@ from isekai_dm.bot.parties import (
     member_names,
     party_by_thread,
     party_of,
+    playing_with,
     roster_lines,
     set_thread,
 )
@@ -241,6 +242,8 @@ class Reply:
     private_thread: str | None = None  # create a private thread with this name for `for_player`, then call
     for_player: str | None = None      # BotCore.void_thread_created
     archive: bool = False        # with channel: archive the thread after posting
+    quest: str | None = None     # with thread: it's this quest's, so call BotCore.quest_thread_created instead
+    board: str | None = None     # with server: this quest's post in the guild's channel, new or edited
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
     job: portraits.Job | scenes.SceneJob | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
@@ -284,6 +287,7 @@ class Turn:
     private: bool = False        # with plan: it came from /plan, so the answer goes to the player alone
     fight_round: bool = False    # a fight: play out the round
     portraits: bool = False      # the daily look at the server's portraits (it may delete files, so not in due)
+    board: bool = False          # write quests for the board's empty places
 
 
 def make_client(settings: Settings) -> DMClient:
@@ -455,7 +459,7 @@ class BotCore:
 
     def _tell_party(self, server: str, player: str, done: inventory.Done) -> list[Reply]:
         """What happened, in the thread and for the DM to know; without a thread, only to the player."""
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None or not party.get("thread"):
             return [Reply(done.line, ephemeral=True)]
         self.store.append_log(server, party["name"], self.clock(), "note", "bot", done.note or done.line)
@@ -480,7 +484,7 @@ class BotCore:
             return _replies(hound_text(self._as_it_stands(server, player, ch)), ephemeral=True)
         if ch.hound is None:
             hound_text(ch)                              # says who gets one
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         busy = fighting(self.store, server, player) or (
             party is not None and self.store.load_fight(server, party["name"]) is not None)
         if action is None:
@@ -678,7 +682,7 @@ class BotCore:
         profile, png = load_profile(self.store, server, name), portraits.portrait_of(self.store, self.gallery, server, name)
         if png is None and not profile["portrait"]:
             raise BotError("You have no portrait to share yet. Start with /portrait.")
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None or not party.get("thread"):
             raise BotError("You need a party to share it with. Join one first.")
         if png is None:
@@ -1207,6 +1211,8 @@ class BotCore:
         """One DM turn. Each post (narration or a roll) is its own message in the party thread."""
         if turn.portraits:
             return self._tend_portraits(turn.server)
+        if turn.board:
+            return self._write_board(turn.server)
         if turn.void:
             return self._void_turn(turn)
         if turn.plan:
@@ -2067,9 +2073,54 @@ class BotCore:
             raise BotError("Your party has no tournament yet: it opens at level 3.")
         return self._bracket(t, ephemeral=True)
 
+    # --- the quest board (Plan 17) -------------------------------------------------------------------
+    def _no_new_quests(self, server: str) -> str:
+        """Why no quest can be written or started now, or ""."""
+        if getattr(self.dm.client, "offline", False):
+            return "the DM isn't connected"
+        if quests.stopped(self.store, server, self.settings, self.clock()):
+            return "quests have used their part of this month's AI limit"
+        return ""
+
+    def _quest_post(self, server: str, quest: dict) -> Reply:
+        return Reply(quests.post_text(self.store, server, quest), board=quest["id"], server=server)
+
+    def _cmd_quest_board(self, server, player):
+        """What's on the board, privately. Looking is what fills its empty places, once a day."""
+        now = self.clock()
+        gone = quests.expire(self.store, server, now)
+        lines = ["📜 **The Adventurers' Guild**"]
+        for q in quests.on_board(self.store, server):
+            lines.append(f"• **{q['title']}** · {quests.headline(q)} · {quests.seats_text(self.store, server, q)}\n  "
+                         f"{q['hook']} {quests.danger(q)}")
+        if len(lines) == 1:
+            lines.append("The board is empty.")
+        if quests.wanted(self.store, server):
+            why = self._no_new_quests(server)
+            if why:
+                lines.append(f"No new quests are being written: {why}.")
+            elif quests.needs_restock(self.store, server, now):
+                self._plans.append(Turn(server, "", "", board=True))
+                lines.append("✍️ New quests are being written. Look again in a minute.")
+        return _replies("\n".join(lines), ephemeral=True) + [self._quest_post(server, q) for q in gone]
+
+    def _write_board(self, server: str) -> list[Reply]:
+        places = quests.claim_restock(self.store, server, self.clock())
+        if not places:
+            return []
+        try:
+            written = self.dm.write_quests(server, places, quests.titles(self.store, server))
+        except (DMClientError, ValueError) as e:
+            log.warning("No quests were written on %s: %s", server, e)
+            written = None
+        if not written:
+            quests.restock_failed(self.store, server, self.clock())
+            return []
+        return [self._quest_post(server, q) for q in quests.restock(self.store, server, written, self.clock())]
+
     # --- places (Plan 16b) ---------------------------------------------------------------------------
     def _own_party(self, server: str, player: str) -> dict:
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None:
             raise BotError("You're not in a party. Make one with /party create, or ask a leader for an invite.")
         return party
@@ -2180,7 +2231,7 @@ class BotCore:
         return places, {**travels, "known": known}, {k: places[k]["name"] for k in places if k in holding}
 
     def map_choices(self, server: str, player: str, text: str) -> list[str]:
-        party = party_of(self.store, server, player)
+        party = playing_with(self.store, server, player)
         if party is None:
             return []
         holding = self._known_places(server, party["name"])[2]

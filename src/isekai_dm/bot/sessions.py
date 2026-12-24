@@ -111,6 +111,8 @@ def check_pauses(store, server: str, now: float, pause_minutes: float = 30) -> l
     """End every session on this server that has been silent for pause_minutes."""
     out = []
     for party in store.parties(server):
+        if "quest" in party:                         # a quest ends its own way (bot/quests.py)
+            continue
         session = active_session(store, server, party["name"])
         if session is not None and now - session["last"] >= pause_minutes * 60:
             text = _close(store, server, party, session, now, paused_after=pause_minutes)

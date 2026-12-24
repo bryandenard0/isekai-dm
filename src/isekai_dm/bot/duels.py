@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from isekai_dm.bot import BotError
 from isekai_dm.bot.fights import LIGHT, Fight, end_fight, fight_of, open_fight, settle_dying
-from isekai_dm.bot.parties import party_of
+from isekai_dm.bot.parties import on_quest, party_of, title_of
 from isekai_dm.bot.profiles import change_profile, load_profile
 from isekai_dm.bot.store import DUEL_MARK
 from isekai_dm.bot.tournament import ARENA
@@ -263,6 +263,11 @@ def ready_text(duel: dict, now: float) -> str:
                       *waiting])
 
 
+def _groups(store, server: str, player: str) -> list[dict]:
+    """The player's campaign party and the group of the quest they are on."""
+    return [g for g in (party_of(store, server, player), on_quest(store, server, player)) if g is not None]
+
+
 def press_ready(store, server: str, duel_id: str, player: str, now: float) -> tuple[dict | None, str]:
     """Returns the duel and what happened: over, unfit (the duel is still there to close), waiting, or begin."""
     with store.locked():
@@ -274,10 +279,12 @@ def press_ready(store, server: str, duel_id: str, player: str, now: float) -> tu
         if unfit(store, server, duel):
             return duel, "unfit"
         for p, name in duel["players"].items():
-            party = party_of(store, server, p)
-            if party and store.load_session(server, party["name"]) is not None:
-                raise BotError(f"{party['name']} has a session running. Press Ready when it's over.")
-            if fight_of(store, server, p, now) is not None or (party and store.load_fight(server, party["name"])):
+            for party in _groups(store, server, p):
+                if store.load_session(server, party["name"]) is not None:
+                    raise BotError(f"{title_of(party)} has a session running. Press Ready when it's over.")
+                if store.load_fight(server, party["name"]):
+                    raise BotError(f"{name}'s party is in a fight. Press Ready when it's over.")
+            if fight_of(store, server, p, now) is not None:
                 raise BotError(f"{name}'s party is in a fight. Press Ready when it's over.")
         duel["ready"] = {p: at for p, at in duel["ready"].items() if now - at <= READY_WITHIN} | {player: now}
         begin = len(duel["ready"]) == len(duel["players"])
@@ -369,10 +376,10 @@ def let_go(store, server: str, duel: dict, fight: Fight, player: str) -> None:
 def called_off(store, server: str, fight: Fight) -> str | None:
     """Why a friendly duel can't go on: a duelist's party is in a fight that needs them."""
     for p, name in fight.fighters.items():
-        party = party_of(store, server, p)
-        doc = store.load_fight(server, party["name"]) if party else None
-        if doc is not None and p in doc["fighters"]:
-            return f"The duel is called off: {name}'s party is in a fight."
+        for party in _groups(store, server, p):
+            doc = store.load_fight(server, party["name"])
+            if doc is not None and p in doc["fighters"]:
+                return f"The duel is called off: {name}'s party is in a fight."
     return None
 
 

@@ -24,6 +24,7 @@ from isekai_dm.ai.gift_tool import GIFT_TOOL
 from isekai_dm.ai.place_tool import CHANGE_TOOL, CHANGED, NO_PLACE, PLACE_TOOL, arrived_text, did_it_reach
 from isekai_dm.ai.pricing import RATES, price_cents
 from isekai_dm.ai.prompt import MemberView, build_request, log_lines, party_lines
+from isekai_dm.ai.quest_ai import board_request, read_board
 from isekai_dm.ai.wrapup import WrapupError, validate, wrapup_request
 from isekai_dm.bot.admin import over_cap, record_spend
 from isekai_dm.bot.bible import bible_text, record_fact
@@ -39,7 +40,7 @@ from isekai_dm.bot.rests import party_rest, rest_refusal
 from isekai_dm.bot.senpai import Senpai, assigned, prompt_text, teaching
 from isekai_dm.bot.sessions import active_session
 from isekai_dm.bot.shops import open_shop
-from isekai_dm.bot.store import DUEL_MARK
+from isekai_dm.bot.store import DUEL_MARK, QUEST_MARK
 from isekai_dm.bot.tournament import TournamentError, open_tournament, tournament_refusal
 from isekai_dm.gifts.use import NEXT_CHECK
 from isekai_dm.rules.character import merged
@@ -435,6 +436,14 @@ class DM:
             model = result.model if result.model in RATES else self.settings.helper_model
             record_spend(self.store, server, "ai", price_cents(model, result.usage), note, now)
         return result
+
+    def write_quests(self, server: str, wanted: list[tuple[str, str]], titles: list[str]) -> list[dict] | None:
+        """The helper writes these quests for the board. None when it can't; raises DMClientError or QuestTextError when
+        the call or its answer is no good."""
+        request = board_request(model=self.settings.helper_model, primer=self.primer, wanted=wanted, titles=titles,
+                                bible=bible_text(self.store.entries(server), self.settings.bible_max_chars))
+        result = self.helper(server, request, f"quest board {QUEST_MARK}0")
+        return None if result is None else read_board(result.json(), wanted, titles)
 
     def _spend(self, server: str, party_name: str, result: DMResult, now: float, note: str,
                model: str | None = None) -> None:

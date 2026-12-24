@@ -52,6 +52,7 @@ from isekai_dm.rules.features import free_cast, uses_left
 from isekai_dm.rules.gear import weapon_in_hand
 from isekai_dm.rules.gift_uses import gift_uses_left
 from isekai_dm.rules.items import item_name
+from isekai_dm.rules.quests import can_die, limits
 from isekai_dm.rules.spellcasting import SpellError, always_prepared, expend_slot, slots_left
 from isekai_dm.rules.words import a_or_an
 from isekai_dm.srd import Srd, load_srd
@@ -207,6 +208,11 @@ def _cr(value) -> float:
     return float(value)
 
 
+def full_budget(characters) -> int:
+    """The most XP a campaign fight's enemies may be worth for these characters."""
+    return sum(XP_PER_FIGHTER[min(ch.level, max(XP_PER_FIGHTER))] for ch in characters)
+
+
 def cr_cap(level: int) -> float:
     return {4: 1, 5: 2}.get(level, max(0.25, level / 4))
 
@@ -265,6 +271,13 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
         raise FightError("No one in the party is here to fight.")
     characters = {p: store.character_of(server, p) for p in fighters}
     level = min(max(XP_PER_FIGHTER), max(ch.level for ch in characters.values()))
+    budget = full_budget(characters.values())
+    quest = store.load_quest(server, party["quest"]) if party.get("quest") else None
+    allowed = limits(quest, budget, len(fighters)) if quest else None
+    if allowed:
+        budget = allowed.budget
+        if not allowed.fights:
+            raise FightError("This quest has no more fights in it: the rest is decided another way.")
     from isekai_dm.bot.profiles import load_profile
     graduated = {p: bool(load_profile(store, server, characters[p].name).get("graduated")) for p in fighters}
     if kind == "tutorial" and any(graduated.values()):
@@ -294,7 +307,8 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
         xp += m["xp"] * count
     if not enemies:
         raise FightError("A fight needs at least one enemy.")
-    budget = sum(XP_PER_FIGHTER[min(ch.level, max(XP_PER_FIGHTER))] for ch in characters.values())
+    if allowed and allowed.enemies and len(enemies) > allowed.enemies:
+        raise FightError("Someone alone can only face one enemy at a time.")
     if kind in ("tutorial", "adventure") and xp > budget:
         raise FightError(f"Those enemies are worth {xp} XP; this party can face {budget} at most.")
     if kind in ("tutorial", "adventure"):
@@ -302,8 +316,9 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
     light = LIGHT.get(spec.get("light", "bright"))
     if light is None:
         raise FightError(f"Light is bright, dim or dark, not {spec.get('light')}.")
+    safe = bool(quest) and not can_die(quest)
     # Protection belongs to the character: only graduates can be dying, or die (Plan 10)
-    party_side = [from_character(srd, characters[p], protected=kind == "tournament" or not graduated[p]) for p in fighters]
+    party_side = [from_character(srd, characters[p], protected=safe or kind == "tournament" or not graduated[p]) for p in fighters]
     layout = {"size": spec.get("size"), "terrain": _terrain(spec.get("terrain")), "positions": positions,
               "party_start": list(spec.get("party_start") or [])}
     senpai = None
@@ -317,6 +332,8 @@ def _start_fight(srd: Srd, store, server: str, party_name: str, spec: dict, rng:
                        fighters, str(spec.get("reason", "")), rng, now, kind=kind, nonlethal=kind == "tournament",
                        surprised=surprised, senpai=senpai)
     store.update_session(server, party_name, lambda s: s.pop("shop", None))
+    if quest:
+        store.save_quest(server, {**quest, "fights": quest["fights"] + 1})
     return fight
 
 

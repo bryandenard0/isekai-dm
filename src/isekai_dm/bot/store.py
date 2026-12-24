@@ -50,13 +50,16 @@ CREATE TABLE IF NOT EXISTS places (
     server TEXT NOT NULL, name_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, name_key));
 CREATE TABLE IF NOT EXISTS travels (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
+CREATE TABLE IF NOT EXISTS quests (
+    server TEXT NOT NULL, quest_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, quest_id));
 CREATE TABLE IF NOT EXISTS wrapups (
     server TEXT NOT NULL, party_key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (server, party_key));
 """
 DUEL_MARK = "⚔"                    # starts a duel's id, and so never a party's name
+QUEST_MARK = "❖"                   # starts the name of a quest's group, and is in no party's name
 TABLES = ("characters", "parties", "sessions", "party_log", "gift_pools", "spend", "admin_requests", "world_bible",
           "journals", "wrapups", "profiles", "creations", "fights", "tournaments", "duels", "players",
-          "places", "travels")
+          "places", "travels", "quests")
 
 
 @dataclass(frozen=True)
@@ -469,6 +472,44 @@ class SqlStore:
             n = (self.load_duel(server, self._DUEL_COUNT) or {"last": 0})["last"] + 1
             self._put_duel(server, self._DUEL_COUNT, {"last": n})
             return f"{DUEL_MARK}{n}"
+
+    # --- quests (Plan 17) -------------------------------------------------------------------
+    _QUEST_BOARD = "#"                # the row that remembers the last number given out, and when the board was filled
+
+    def save_quest(self, server: str, quest: dict) -> None:
+        self._put_quest(server, quest["id"], quest)
+
+    def _put_quest(self, server: str, quest_id: str, data: dict) -> None:
+        self._exec("INSERT INTO quests (server, quest_id, data) VALUES (?, ?, ?) "
+                   "ON CONFLICT (server, quest_id) DO UPDATE SET data = excluded.data",
+                   (server, quest_id, json.dumps(data)))
+
+    def load_quest(self, server: str, quest_id: str) -> dict | None:
+        rows = self._exec("SELECT data FROM quests WHERE server = ? AND quest_id = ?", (server, quest_id))
+        return json.loads(rows[0][0]) if rows else None
+
+    def quests(self, server: str) -> list[dict]:
+        """Every quest still remembered, oldest first."""
+        rows = self._exec("SELECT data FROM quests WHERE server = ? AND quest_id <> ?", (server, self._QUEST_BOARD))
+        return sorted((json.loads(r[0]) for r in rows), key=lambda q: int(q["id"]))
+
+    def delete_quest(self, server: str, quest_id: str) -> None:
+        self._exec("DELETE FROM quests WHERE server = ? AND quest_id = ?", (server, quest_id))
+
+    def load_board(self, server: str) -> dict:
+        """{"last": the last quest's number, "next": when the board may be filled again}."""
+        return self.load_quest(server, self._QUEST_BOARD) or {"last": 0, "next": 0.0}
+
+    def update_board(self, server: str, change: Callable[[dict], None]) -> dict:
+        with self._lock:
+            board = self.load_board(server)
+            change(board)
+            self._put_quest(server, self._QUEST_BOARD, board)
+            return board
+
+    def next_quest_id(self, server: str) -> str:
+        """1, 2, …: a number is never given out twice, so an old button can't reach a new quest."""
+        return str(self.update_board(server, lambda b: b.update(last=b["last"] + 1))["last"])
 
     # --- tournaments (Plan 8c) --------------------------------------------------------------
     def save_tournament(self, server: str, party: str, data: dict) -> None:

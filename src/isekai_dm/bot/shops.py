@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from isekai_dm.ai.fight_ai import SHOP_SIZES, SHOP_TOOL
 from isekai_dm.bot import BotError
 from isekai_dm.bot.inventory import Done, matching, one_name, own_character, quiet_party, take_coins
-from isekai_dm.bot.parties import party_of
+from isekai_dm.bot.parties import playing_with
 from isekai_dm.rules import gear
 from isekai_dm.rules.character import Character
 from isekai_dm.rules.items import (
@@ -116,8 +116,8 @@ def open_shop(srd: Srd, store, server: str, party_name: str, call: dict, rng: ra
 
 
 def _here(store, server: str, player: str) -> tuple[dict, dict]:
-    """(the player's party, its open shop)."""
-    party = party_of(store, server, player)
+    """(whom the player adventures with, their open shop)."""
+    party = playing_with(store, server, player)
     shop = ((store.load_session(server, party["name"]) if party else None) or {}).get("shop")
     if not shop:
         raise BotError(NO_SHOP)
