@@ -1,6 +1,13 @@
 # Patch notes
 The bot posts these in #patch-notes, one message for each heading below. Newest first. Add a new one at the top; the bot posts it when it next starts. Each heading must be different, and a note can be up to 1,900 letters.
 
+## 26 December 2026: Practice fights
+**New**
+- **Practice whenever you like:** `/practice` starts a fight on your own, against a monster that suits your level. No party or session needed.
+- **Nothing is at stake:** a rested copy of you fights, so your real HP, spells and things don't change. You gain nothing either, except the know-how.
+- **It plays like a real fight:** type your turn in the thread, use the commands, or press **What can I do?**
+- To end it early, use `/practice` and pick `stop`.
+
 ## 26 December 2026: Press your turn
 **New**
 - **Buttons for your actions:** press **What can I do?** in a fight, then build your turn with buttons: move, attack, cast, use an ability or an item, dash, dodge and more. They show who is in reach and who a spell would catch.

@@ -157,7 +157,7 @@ def test_the_command_tree(core):
         "party join", "party leave", "party roster", "session start", "session end", "duel challenge", "duel yield", "duel lethal", "duel answer", "duel withdraw", "here", "credits",
         "admin portrait keep", "admin portrait delete", "admin gift off", "admin gift on", "admin gifts", "admin claims", "admin door", "admin newcomers", "admin spend", "admin tickets", "ticket open", "ticket close", "journal",
         "admin place edit", "admin place repaint", "admin place undo", "admin place remove", "admin lore add", "admin lore edit", "admin lore remove", "admin lore list", "admin lore show",
-        "tutorial", "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
+        "tutorial", "practice", "tips", "lessons", "character story", "character pick", "reincarnate", "character retire", "move", "plan", "attack", "cast", "do",
         "board", "map", "look", "bracket", "senpai", "portrait", "admin setup", "ability", "quest board", "quest take", "quest start", "quest leave", "admin quest add", "admin quest remove", "hound", "inventory", "item wear", "item remove",
         "item attune", "item look", "item use", "item give", "item pay", "shop", "buy", "sell"}
     do = next(c for c in bot.tree.get_commands() if c.name == "do")
@@ -816,3 +816,18 @@ def test_a_turn_is_built_with_buttons_and_a_form(core):
     asyncio.run(submit())
     assert answer.sent[0][0] == "edit" and "move to B4" in answer.sent[0][1]
     assert "move to B4" in thread.sent[-1]
+
+
+def test_a_practice_fight_opens_its_own_thread(core):
+    """The real slash command: a private answer, a public thread under #adventures, and the fight begun in it."""
+    core.command("7", "1", "pregen", name="Kaito")
+    adventures, thread = FakeChannel(9), FakeChannel(1000, "practice")
+    client = FakeClient(core, channels=[adventures, thread])
+    command = next(c for c in IsekaiBot(core, Settings()).tree.get_commands() if c.name == "practice")
+    i = interaction(user=1, client=client, channels=[adventures])
+    asyncio.run(command.callback(i))
+    assert adventures.threads == [("🎯 Kaito's practice", discord.ChannelType.public_thread)]
+    assert "Nothing is at stake" in i.sent[0][1] and len(i.sent) == 1
+    assert thread.sent[0].startswith("<@1>") and len(core.store.fights("7")) == 1
+    asyncio.run(command.callback(stopped := interaction(user=1, client=client), discord.app_commands.Choice(name="stop", value="stop")))
+    assert "ends in a moment" in stopped.sent[0][1]
