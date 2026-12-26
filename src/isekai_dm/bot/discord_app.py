@@ -940,6 +940,12 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
     async def tutorial(interaction: discord.Interaction) -> None:
         await run(interaction, "tutorial")
 
+    @app_commands.command(name="practice", description="A practice fight on your own: nothing real is at stake")
+    @app_commands.choices(action=[app_commands.Choice(name="stop", value="stop")])
+    @app_commands.describe(action="Leave this out to start one; stop ends the one you're in")
+    async def practice(interaction: discord.Interaction, action: app_commands.Choice[str] | None = None) -> None:
+        await run(interaction, "practice_stop" if action is not None else "practice")
+
     @party.command(name="create", description="Create a party; you lead it")
     async def party_create(interaction: discord.Interaction, name: str) -> None:
         await run(interaction, "party_create", name=name)
@@ -1349,7 +1355,7 @@ def _build_tree(bot: IsekaiBot) -> app_commands.CommandTree:
 
     for cmd in (character, party, session, quest, duel, here, status, inventory, item_group, look, map_, shop, buy, sell, hound, credits, journal,
                 tips, lessons, reincarnate, admin, move, plan, attack, cast, ability, do, board, bracket,
-                senpai, portrait, ticket, tutorial):
+                senpai, portrait, ticket, tutorial, practice):
         tree.add_command(cmd)
     return tree
 

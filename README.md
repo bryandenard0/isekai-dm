@@ -328,6 +328,10 @@ Finishing the tutorial makes fights real. Characters still in the tutorial stay 
 
 `isekai-dm bot --dry-run death` shows a newcomer falling safely, a friend saved by a Medicine check, and a death with its aftermath, offline.
 
+### Practice fights
+
+**`/practice`** starts a fight on your own, in a thread of its own, against one monster chosen for your level (`bot/practice.py`). No session or party is needed. It plays like a story fight: type your turn, use the commands, or press **What can I do?** A rested copy of the character fights, so nothing touches the real one (a house rule), and nothing is won. The DM doesn't narrate it; only a turn typed in your own words uses the AI. **`/practice`** with **stop** ends it, as do two rounds in a row without a plan, 20 rounds, or a fight your party needs you in.
+
 ### Duels
 
 Players can fight each other, in a thread of the duel's own. No session or party is needed, and the bot runs the rounds.

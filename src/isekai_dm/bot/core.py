@@ -29,7 +29,19 @@ from isekai_dm.ai.void_ai import (
     question_request,
     validate_draft,
 )
-from isekai_dm.bot import BotError, duels, inventory, portraits, quests, raids, scenes, shops, tickets, tutorial
+from isekai_dm.bot import (
+    BotError,
+    duels,
+    inventory,
+    portraits,
+    practice,
+    quests,
+    raids,
+    scenes,
+    shops,
+    tickets,
+    tutorial,
+)
 from isekai_dm.bot import action_buttons as acting
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
@@ -199,7 +211,7 @@ from isekai_dm.rules.character import merged
 from isekai_dm.rules.errors import CreationError
 from isekai_dm.rules.gear import items_of
 from isekai_dm.rules.items import Item, ItemError, item_name
-from isekai_dm.rules.words import counted
+from isekai_dm.rules.words import a_or_an, counted
 from isekai_dm.srd import Srd
 
 LIMIT = 2000   # Discord's limit for one message
@@ -341,6 +353,10 @@ def do_step(action: str, target: str | None) -> dict:
     if action == "knock down":
         return {"kind": "shove", "target": target, "option": "prone"}
     return {"kind": "release" if action == "let go" else action, "target": target}
+
+def _bout(duel: dict | None) -> str:
+    return "practice fight" if duel and duel.get("foe") else "duel"
+
 
 
 class BotCore:
@@ -1347,6 +1363,11 @@ class BotCore:
         creation = by_thread(self.store, server, thread_id)
         if creation is not None:
             return self._void_message(server, player, creation, text) if creation["player"] == player else []
+        mine = next((d for d in self.store.duels(server) if d.get("foe") and d["thread"] == thread_id), None)
+        if mine is not None:                         # a practice fight: what its player types is their turn
+            if player in mine["players"] and mine["status"] == "on" and not text.lstrip().startswith(TABLE_TALK):
+                self._plans.append(Turn(server, mine["id"], thread_id, (text,), plan=player))
+            return []
         party = party_by_thread(self.store, server, thread_id)
         if party is None or player not in party["members"]:
             return []
@@ -1968,6 +1989,19 @@ class BotCore:
         return [Reply(echo(fight, self.srd, player, steps), edit=True)]
 
     # --- duels ----------------------------------------------------------------------------------------
+    def _cmd_practice(self, server, player):
+        duel = practice.ask(self.store, server, player, self.rng, self.clock())
+        name = duel["players"][player]
+        return [Reply(f"🎯 A practice fight for {name}, against {a_or_an(duel['foe'])}. It begins in a thread of its own, in "
+                      f"#{self.settings.adventures_channel}.\nNothing is at stake: a rested copy of {name} fights, and your "
+                      "real HP, spells and things don't change (a house rule).", ephemeral=True,
+                      thread=f"🎯 {name}'s practice"[:100], duel=duel["id"])]
+
+    def _cmd_practice_stop(self, server, player):
+        duel = practice.stop(self.store, server, player)
+        return [Reply("🏁 Your practice fight ends in a moment." if duel["status"] == "on" else "Your practice fight is off.",
+                      ephemeral=True)]
+
     def _cmd_duel_challenge(self, server, me, /, player: str, player2: str | None = None, player3: str | None = None):
         others = [p for p in (player, player2, player3) if p]
         duel = duels.challenge(self.store, server, me, others, self.clock())
@@ -2079,6 +2113,8 @@ class BotCore:
         return Button("Accept", f"{key}:accept", "success"), Button("Decline", f"{key}:decline", "danger")
 
     def _cmd_duel_yield(self, server, player):
+        if (duels.duel_of(self.store, server, player) or {}).get("foe"):
+            return self._cmd_practice_stop(server, player)
         duel = duels.give_up(self.store, server, player)
         if duel["lethal"] and duel["status"] != "on":
             name = duel["players"][player]
@@ -2133,11 +2169,12 @@ class BotCore:
     def _begin_duel(self, server: str, duel: dict) -> list[Reply]:
         """The opening posts; the board follows on the next tick. Call it under the store's lock."""
         try:
-            fight = duels.start_duel(self.srd, self.store, server, duel, self.rng, self.clock())
+            start = practice.start if duel.get("foe") else duels.start_duel
+            fight = start(self.srd, self.store, server, duel, self.rng, self.clock())
         except FightError as e:
             log.warning("A duel on %s couldn't start: %s", server, e)
             self.store.delete_duel(server, duel["id"])
-            return [Reply("⚔️ The duel is called off: it couldn't start.", channel=duel["thread"])]
+            return [Reply(f"⚔️ The {_bout(duel)} is called off: it couldn't start.", channel=duel["thread"])]
         call = " ".join(f"<@{p}>" for p in duel["players"])
         return _replies(f"{call}\n{opening_text(fight)}", channel=duel["thread"])
 
@@ -2147,7 +2184,7 @@ class BotCore:
         if duel is not None and duel["lethal"]:
             told = self._close_duel(server, duel, "closed", why="Its thread couldn't be opened.")[1]
         self.store.delete_duel(server, duel_id)
-        return [Reply(f"⚔️ The duel is called off: I couldn't open a thread in #{self.settings.adventures_channel}. Ask an "
+        return [Reply(f"⚔️ The {_bout(duel)} is called off: I couldn't open a thread in #{self.settings.adventures_channel}. Ask an "
                       "admin to check that the channel is there and I can make threads in it."), *told]
 
     def _tend_duels(self, server: str, now: float) -> list[Reply]:
@@ -2173,7 +2210,8 @@ class BotCore:
             fight = load_fight(self.store, server, duel["id"], now)
             if fight is None:
                 self.store.delete_duel(server, duel["id"])
-                out.append(Reply("⚔️ The duel is called off: I lost track of the fight.", channel=duel["thread"], archive=True))
+                out.append(Reply(f"⚔️ The {_bout(duel)} is called off: I lost track of the fight.", channel=duel["thread"],
+                                 archive=True))
                 continue
             out += self._duel_moves(server, fight, None)
         return out
@@ -2189,6 +2227,8 @@ class BotCore:
             duel = self.store.load_duel(server, fight.duel)
             if duel is None or duel["status"] != "on":
                 return []
+            if duel.get("foe"):
+                return self._practice_moves(server, fight, duel, over)
             lines: list[str] = []
             if over is None:
                 going = duels.leavers(self.store, server, duel, fight)
@@ -2222,6 +2262,16 @@ class BotCore:
             if dying:                                        # both fell at once
                 lines += duels.settle_dying(fight)
             return self._finish_duel(server, fight, winner, lines)
+
+    def _practice_moves(self, server: str, fight, duel: dict, over: str | None) -> list[Reply]:
+        """Whether a practice fight ends now. Nothing is counted; what it taught is remembered."""
+        end = practice.ending(self.store, server, duel, fight, over, duels.MAX_ROUNDS)
+        if end is None:
+            return []
+        duels.drop_duel(self.store, server, fight)
+        learned = self._lessons(server, fight, [n for p, n in fight.fighters.items() if self._name(server, p) == n])
+        return [Reply("\n".join([end, *learned, "Nothing real has changed. For another, use /practice."]),
+                      channel=fight.thread, archive=True)]
 
     # --- the tournament -------------------------------------------------------------------------------
     def _members(self, server: str, party: str) -> list[tuple[str, str]]:

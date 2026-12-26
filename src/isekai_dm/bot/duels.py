@@ -94,7 +94,11 @@ def check_free(store, server: str, player: str, now: float, *, me: bool) -> str:
     if ch is None:
         raise BotError("You don't have a character yet. Make one with /reincarnate, or take a ready-made one with "
                        "/character pregen." if me else f"<@{player}> has no character here to duel.")
-    if duel_of(store, server, player) is not None:
+    duel = duel_of(store, server, player)
+    if duel is not None and duel.get("foe"):
+        raise BotError("You're already in a practice fight. Finish it, or end it with /practice and stop." if me
+                       else f"{ch.name} is in a practice fight.")
+    if duel is not None:
         raise BotError("You already have a duel open. Finish it, or end it with /duel yield." if me
                        else f"{ch.name} already has a duel open.")
     if fight_of(store, server, player, now) is not None:
@@ -381,7 +385,8 @@ def called_off(store, server: str, fight: Fight) -> str | None:
         for party in _groups(store, server, p):
             doc = store.load_fight(server, party["name"])
             if doc is not None and p in doc["fighters"]:
-                return f"The duel is called off: {name}'s party is in a fight."
+                what = "practice fight" if fight.kind == "practice" else "duel"
+                return f"The {what} is called off: {name}'s party is in a fight."
     return None
 
 

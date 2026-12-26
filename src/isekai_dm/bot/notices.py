@@ -16,7 +16,7 @@ GROUPS = {
     "Your party": ("tutorial", "party", "here", "session", "senpai", "bracket"),
     "The world": ("look", "map", "quest"),
     "Things and gold": ("inventory", "item", "shop", "buy", "sell"),
-    "In a fight": ("move", "attack", "cast", "ability", "do", "plan", "board", "hound"),
+    "In a fight": ("move", "attack", "cast", "ability", "do", "plan", "board", "hound", "practice"),
     "Player against player": ("duel",),
     "Help": ("ticket", "credits"),
 }

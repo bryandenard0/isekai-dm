@@ -43,7 +43,7 @@ Not before you graduate at the tournament. After that, yes: in the campaign, on 
 Death is final, unless a friend has the magic to bring you back before the fight ends. Your Gift returns to the world, your journal stays, and you can make a new character at once with `/reincarnate`.
 
 **Can players fight each other?**
-Yes, if they agree. `/duel challenge` is friendly and leaves no wounds. `/duel lethal` is a fight to the death between two graduates, and an admin has to approve it.
+Yes, if they agree. `/duel challenge` is friendly and leaves no wounds. `/duel lethal` is a fight to the death between two graduates, and an admin has to approve it. To practice alone, use `/practice`: one monster, and nothing at stake.
 
 ## Growing
 **How do I level up?**

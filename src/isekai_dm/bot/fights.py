@@ -102,7 +102,8 @@ class Fight:
     hinted: dict[str, list[str]] = field(default_factory=dict)   # fighter -> abilities suggested this fight
     ready_at: float = 0.0    # after a command adds a step, the round waits until then for more steps
     notes: list[str] = field(default_factory=list)               # what happened as initiative was rolled (not saved)
-    kind: str = "tutorial"   # tutorial: characters fall and wake, monsters die; tournament: everyone is knocked out
+    kind: str = "tutorial"   # tutorial: characters fall and wake, monsters die; tournament: everyone is knocked out;
+    #                          duel: players against each other; practice: one player against a monster (/practice)
     duel: str | None = None  # the duel this fight belongs to; its id then stands where the party's name would
     practice: bool = False   # fresh copies fight, and the real characters never change
     last_stand: int = 0      # rounds the Senpai has ended as the only one of the party still up
@@ -114,7 +115,7 @@ class Fight:
     @property
     def secret(self) -> bool:
         """Players against each other: their plans are private, and what they type is only talk."""
-        return self.duel is not None or self.practice
+        return (self.duel is not None or self.practice) and self.kind != "practice"
 
     @property
     def names(self) -> dict[str, str]:
