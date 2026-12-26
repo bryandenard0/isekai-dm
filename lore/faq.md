@@ -18,7 +18,7 @@ In #the-tavern. There are no commands there, and the DM isn't listening. What's 
 
 ## Playing
 **How do I say what I do?**
-Write it in your party's thread while a session is on: "I ask the ferryman about the bell." In a fight, commands such as `/attack` and `/move` work too, and a message that starts with ( is only table talk. Not sure what you can do? Press **What can I do?** under the battle board: only you see the list.
+Write it in your party's thread while a session is on: "I ask the ferryman about the bell." In a fight, commands such as `/attack` and `/move` work too, and a message that starts with ( is only table talk. Not sure what you can do? Press **What can I do?** under the battle board. Only you see it, and its buttons build your turn for you.
 
 **Can I read other people's adventures?**
 Yes, open any thread and read along. Only the players in it can type there, so anything else is removed. Talk about it in #the-tavern.

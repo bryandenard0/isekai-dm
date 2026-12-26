@@ -537,6 +537,8 @@ async def _route(core: BotCore, interaction, replies: list[Reply]) -> None:
     for r in replies:
         if r.form:
             await ask_form(core, interaction, r.form)
+        elif r.ask:
+            await interaction.response.send_modal(SquareForm(core, r.ask))
         elif r.dm:
             await send_dm(interaction.client, r.dm, r)
         elif r.admin:
@@ -730,6 +732,19 @@ class TicketForm(discord.ui.Modal, title="Open a ticket"):
         await interaction.followup.send(said, ephemeral=True)
 
 
+class SquareForm(discord.ui.Modal, title="Pick a square"):
+    """A square for the turn being built with buttons."""
+    square = discord.ui.TextInput(label="Its letter and number, like C4", min_length=2, max_length=5)
+
+    def __init__(self, core: BotCore, custom_id: str) -> None:
+        super().__init__()
+        self.core, self.asked = core, custom_id
+
+    async def on_submit(self, interaction) -> None:
+        replies = self.core.typed(str(interaction.guild_id), str(interaction.user.id), self.asked, self.square.value)
+        await apply_replies(self.core, interaction, replies)
+
+
 def give_back(text: str) -> str:
     return f"This is what you wrote, so you can copy it:\n{text}"
 
@@ -823,7 +838,7 @@ class ClaimButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class CoreButton(discord.ui.DynamicItem[discord.ui.Button],
-                 template=r"isekai:(?P<kind>void|retire|fight|tourney|duel|art|solo|quest|welcome|ticket|door|newcomer):(?P<rest>.+)"):
+                 template=r"isekai:(?P<kind>void|retire|fight|act|tourney|duel|art|solo|quest|welcome|ticket|door|newcomer):(?P<rest>.+)"):
     """White Void choices, the retire confirmation, Need more time and portraits. Routed by custom id, so presses work after a
     restart."""
 

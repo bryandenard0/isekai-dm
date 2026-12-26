@@ -1,6 +1,12 @@
 # Patch notes
 The bot posts these in #patch-notes, one message for each heading below. Newest first. Add a new one at the top; the bot posts it when it next starts. Each heading must be different, and a note can be up to 1,900 letters.
 
+## 26 December 2026: Press your turn
+**New**
+- **Buttons for your actions:** press **What can I do?** in a fight, then build your turn with buttons: move, attack, cast, use an ability or an item, dash, dodge and more. They show who is in reach and who a spell would catch.
+- **Add as many steps as you like,** or press **Start over**. If your plan was ready, the round waits a little while you choose.
+- Typing your turn and the commands work as before.
+
 ## 24 December 2026: Aetheris in pictures
 **New**
 - **Faces and gear:** the Senpai, the ready-made characters, items and the battle board now have pixel art of their own.

@@ -30,6 +30,7 @@ from isekai_dm.ai.void_ai import (
     validate_draft,
 )
 from isekai_dm.bot import BotError, duels, inventory, portraits, quests, raids, scenes, shops, tickets, tutorial
+from isekai_dm.bot import action_buttons as acting
 from isekai_dm.bot.abilities import abilities_text, ability_lines, gift_answer, switch_reaction
 from isekai_dm.bot.admin import (
     claim_buttons,
@@ -260,12 +261,14 @@ class Reply:
     wakes: bool = False          # whoever is being answered becomes an Adventurer, before any thread is made
     class_index: str | None = None   # with nick: the new character's class, for the player's role
     lock: str | None = None      # last of all: post the text (if any) in this thread, then lock and archive it
+    ask: str | None = None       # ask for a square with a form, then call BotCore.typed with this and what they wrote
     image: bytes | None = None   # a PNG to attach (the battle board)
     image_name: str = "board.png"
     alt: str = ""                # the picture in words, for screen readers
     job: portraits.Job | scenes.SceneJob | None = None   # after sending, run BotCore.paint(job) in the artist's thread and send what it says
 
 
+PLAN_CHANGED = "Your plan has changed since, so nothing was added. What do you do?"
 WAKING = ("reincarnate", "pregen", "sibling")            # the commands that begin a character
 
 
@@ -1220,6 +1223,8 @@ class BotCore:
             return self._retire_press(server, player, custom_id)
         if custom_id.startswith("isekai:fight:"):
             return self._fight_press(server, player, custom_id)
+        if custom_id.startswith("isekai:act:"):
+            return self._act_press(server, player, custom_id)
         if custom_id.startswith("isekai:tourney:"):
             return self._tourney_press(server, player, custom_id)
         if custom_id.startswith("isekai:duel:"):
@@ -1834,7 +1839,8 @@ class BotCore:
         if action == "can":
             if player not in fight.fighters:
                 return [Reply("You're not in this fight.", ephemeral=True)]
-            return _replies(fight_options(self.srd, fight, player), ephemeral=True)
+            card = _replies(fight_options(self.srd, fight, player), ephemeral=True)
+            return [*card[:-1], replace(card[-1], buttons=self._act_menu(server, fight, player, new=True))]
         if action != "more":
             return self._warning_press(server, fight, player, action, owner, round_no, digest)
         try:
@@ -1842,6 +1848,105 @@ class BotCore:
         except FightError as e:
             return [Reply(str(e), ephemeral=True)]
         return [Reply(text, channel=fight.thread)]
+
+    # --- the buttons that build a turn ------------------------------------------------------------------
+    def _act_id(self, server: str, fight, player: str, path: tuple[str, ...], *, new: bool = False) -> str:
+        """`new`: the press opens a message of its own, so the card it's on stays."""
+        return ":".join(("isekai:act", server, acting.stamp(fight), acting.plan_mark(fight, player),
+                         ".".join(("n" if new else "e", *path))))
+
+    def _act_menu(self, server: str, fight, player: str, *, new: bool = False) -> tuple[Button, ...]:
+        """A button for each kind of action, or none for someone who can't plan."""
+        try:
+            return self._act_buttons(server, fight, player, (), acting.follow(fight, self.srd, player, ()), 0, new=new)
+        except FightError:
+            return ()
+
+    def _act_buttons(self, server: str, fight, player: str, path: tuple[str, ...], question, page: int, *,
+                     new: bool = False) -> tuple[Button, ...]:
+        def to(*more: str) -> str:
+            return self._act_id(server, fight, player, (*path, *more), new=new)
+        out = [Button(c.label if len(c.label) <= acting.LABEL else f"{c.label[:acting.LABEL - 1]}…", to(acting.token(c)))
+               for c in acting.page_of(question, page)]
+        if question.typed:
+            out.append(Button("Pick a square…", to("?")))
+        if acting.pages(question) > 1:
+            out.append(Button("More…", to(f"p{(page + 1) % acting.pages(question)}")))
+        if path:
+            out.append(Button("← Back", self._act_id(server, fight, player, path[:-1])))
+        elif not new and not fight.secret and fight.plans.get(fight.fighters[player]):
+            out.append(Button("Start over", to("x"), "danger"))    # a duel's thread would hear that the plan changed
+        return tuple(out)
+
+    def typed(self, server: str, player: str, custom_id: str, text: str) -> list[Reply]:
+        """What a player wrote in the form for a square."""
+        return self._act_press(server, player, custom_id, "=" + "".join(text.split())[:10])
+
+    def _act_press(self, server: str, player: str, custom_id: str, typed: str | None = None) -> list[Reply]:
+        parts = custom_id.split(":")
+        if len(parts) != 6 or parts[2] != server or parts[5][:1] not in ("n", "e"):
+            return [Reply("That button isn't one of mine.", ephemeral=True)]
+        mark, plan, (how, *path) = parts[3], parts[4], parts[5].split(".")
+        shown = {"ephemeral": True} if how == "n" else {"edit": True}
+        try:
+            fight = self._wait_while_choosing(server, player)
+            fighter_of(fight, player)
+        except BotError as e:
+            return [Reply(str(e), ephemeral=True)]
+
+        def menu(text: str) -> list[Reply]:
+            return [Reply(text, buttons=self._act_menu(server, fight, player), **shown)]
+        if mark != acting.stamp(fight):
+            return menu("That was for an earlier round. What do you do now?")
+        page = int(path.pop()[1:]) if path and re.fullmatch(r"p\d{1,2}", path[-1]) else 0
+        if path == ["x"]:
+            return self._start_over(server, player) if plan == acting.plan_mark(fight, player) else menu(PLAN_CHANGED)
+        if path and path[-1] == "?":
+            path.pop()
+            if typed is None:
+                return [Reply("", ask=custom_id, ephemeral=True)]
+            answers = (*path, typed)
+        else:
+            answers = tuple(path)
+        try:
+            found = acting.follow(fight, self.srd, player, answers)
+        except FightError as e:
+            if typed is None:
+                return menu(f"⛔ {e}")
+            found, trouble = acting.follow(fight, self.srd, player, tuple(path)), f"⛔ {e}\n"      # ask for the square again
+            return [Reply(trouble + found.text, buttons=self._act_buttons(server, fight, player, tuple(path), found, 0), **shown)]
+        if not isinstance(found, dict):
+            return [Reply(found.text, buttons=self._act_buttons(server, fight, player, answers, found, page), **shown)]
+        if plan != acting.plan_mark(fight, player):          # pressed twice, or a command came in between
+            return menu(PLAN_CHANGED)
+        try:
+            replies = self._add_step(server, player, found)
+        except BotError as e:
+            return menu(f"⛔ {e}")
+        fight = self._my_fight(server, player)
+        told = replies[-1]                                   # the plan's echo, for the thread or for them alone
+        after = (*told.buttons, *self._act_menu(server, fight, player))
+        return [Reply(f"{told.text}\nAdd more, or leave it at that.", buttons=after, **shown),
+                *(r for r in replies if not r.ephemeral)]
+
+    def _wait_while_choosing(self, server: str, player: str):
+        """The player's fight. If their plan so far would let the round play, it waits a little for the next step."""
+        with self.store.locked():
+            fight = self._fight_to_plan(server, player)
+            if self.command_grace and fight.fighters[player] in fight.plans:
+                fight.ready_at = max(fight.ready_at, self.clock() + 2 * self.command_grace)
+                save_fight(self.store, server, fight)
+        return fight
+
+    def _start_over(self, server: str, player: str) -> list[Reply]:
+        with self.store.locked():
+            fight = self._fight_to_plan(server, player)
+            if fight.secret:
+                return [Reply("In a duel, use /plan to replace your plan.", ephemeral=True)]
+            had = fight.plans.pop(fight.fighters[player], None)
+            save_fight(self.store, server, fight)
+        heard = [Reply(f"📝 {fight.fighters[player]} starts over.", channel=fight.thread)] if had else []
+        return [Reply("Your plan is empty. What do you do?", edit=True, buttons=self._act_menu(server, fight, player)), *heard]
 
     def _warning_press(self, server, fight, player, action, owner, round_no, digest) -> list[Reply]:
         """Move anyway or Disengage first, on a plan's opportunity-attack warning: only its own player, once."""
