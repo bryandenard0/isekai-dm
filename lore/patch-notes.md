@@ -1,6 +1,12 @@
 # Patch notes
 The bot posts these in #patch-notes, one message for each heading below. Newest first. Add a new one at the top; the bot posts it when it next starts. Each heading must be different, and a note can be up to 1,900 letters.
 
+## 26 December 2026: One step leads to the next
+**Changed**
+- **Your turn grows like a tree:** after each button you see your turn so far and what you can still do. Choices you've used up disappear.
+- **No more countdown between steps:** take your time, then press **End turn**. The round waits for you, up to its own time limit. The thread sees your turn once, when it's done.
+- **One clock:** the time left in the round is shown under the battle board, and nowhere else. **Need more time** updates it right there.
+
 ## 26 December 2026: Practice fights
 **New**
 - **Practice whenever you like:** `/practice` starts a fight on your own, against a monster that suits your level. No party or session needed.

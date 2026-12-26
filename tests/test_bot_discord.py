@@ -815,6 +815,10 @@ def test_a_turn_is_built_with_buttons_and_a_form(core):
         await form.on_submit(answer)
     asyncio.run(submit())
     assert answer.sent[0][0] == "edit" and "move to B4" in answer.sent[0][1]
+    assert thread.sent == []                                             # the thread hears of a turn when it ends
+    fight = load_fight(core.store, "7", "Lanterns")
+    end = next(b.custom_id for b in core._act_menu("7", fight, "1") if b.label == "End turn")
+    asyncio.run(press(end))
     assert "move to B4" in thread.sent[-1]
 
 
