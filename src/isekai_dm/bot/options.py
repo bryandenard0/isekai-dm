@@ -16,7 +16,7 @@ ANYONE = ("Dash (move twice as far) · Disengage (leave safely) · Dodge (harder
           "Grapple · Shove · Search")
 
 
-def _foes(fight: Fight, me: Combatant) -> list[tuple[int, Combatant]]:
+def visible_foes(fight: Fight, me: Combatant) -> list[tuple[int, Combatant]]:
     """The enemies this fighter knows the place of, nearest first, with their distance."""
     enc = fight.enc
     foes = [(enc.board.distance_between(me.id, c.id), c) for c in enc.combatants.values()
@@ -25,20 +25,26 @@ def _foes(fight: Fight, me: Combatant) -> list[tuple[int, Combatant]]:
     return sorted(foes, key=lambda f: (f[0], f[1].name))
 
 
+def attack_reach(fight: Fight, srd: Srd, me: Combatant, weapon: str) -> tuple[str, int, int]:
+    """(in words, how far it hits, how far it hits with Disadvantage) for a weapon swung, shot or thrown."""
+    ranged, reach, (normal, long) = fight.enc._attack_shape(srd, me, weapon, None)
+    if ranged:
+        return f"shoots {normal} ft", normal, max(normal, long)
+    try:
+        thrown, _reach, (normal, long) = fight.enc._attack_shape(srd, me, weapon, True)
+        if thrown and fight.enc._thrown(srd, me, weapon):
+            return f"reaches {reach} ft, or throw it {normal} ft", max(reach, normal), long
+    except ActionError:                              # it can't be thrown
+        pass
+    return f"reaches {reach} ft", reach, reach
+
+
 def _attack_lines(fight: Fight, srd: Srd, me: Combatant, foes: list[tuple[int, Combatant]]) -> list[str]:
     lines = []
     for weapon in dict.fromkeys(attack_names(fight, me, [])):
-        ranged, reach, (normal, long) = fight.enc._attack_shape(srd, me, weapon, None)
-        how, far = (f"shoots {normal} ft" if ranged else f"reaches {reach} ft"), normal if ranged else reach
-        if ranged and long > normal:
-            how += f", or {long} ft with Disadvantage"
-        if not ranged:
-            try:
-                thrown, _reach, (normal, long) = fight.enc._attack_shape(srd, me, weapon, True)
-                if thrown and fight.enc._thrown(srd, me, weapon):
-                    how, far = f"{how}, or throw it {normal} ft ({long} ft with Disadvantage)", max(reach, normal)
-            except ActionError:                      # it can't be thrown
-                pass
+        how, far, long = attack_reach(fight, srd, me, weapon)
+        if long > far:
+            how += (f", or {long} ft with Disadvantage" if how.startswith("shoots") else f" ({long} ft with Disadvantage)")
         near = [c.name for d, c in foes if d <= far]
         lines.append(f"• {weapon}: {how}. " + (f"In range: {', '.join(near)}" if near else "Nobody in range: move closer"))
     return lines
@@ -89,7 +95,7 @@ def fight_options(srd: Srd, fight: Fight, player: str) -> str:
     head = [f"**{me.name}** · HP {me.hp}/{me.max_hp}{extra} · AC {me.ac}"]
     if not me.in_fight:
         return "\n".join([*head, "You're down, so there's nothing to plan. A friend can heal you."])
-    foes = _foes(fight, me)
+    foes = visible_foes(fight, me)
     head[0] += f" · at {enc.position(me.id)} · move up to {enc._speed_now(me)} ft"
     head.append(f"⏳ The round ends <t:{int(fight.deadline)}:R>.")
     if me.conditions:
@@ -112,4 +118,4 @@ def fight_options(srd: Srd, fight: Fight, player: str) -> str:
     say = "Use /plan" if fight.secret else "Post it in the thread"
     near = foes[0][1].name if foes else "the enemy"
     return "\n".join([*out, "", "**Anyone can**", f"• {ANYONE}", "",
-                      f"{say} in your own words, like: *I move closer and attack {near}.*"])
+                      f"Press a button to build your turn, one step at a time. Or {say[0].lower()}{say[1:]} in your own words, like: *I move closer and attack {near}.*"])

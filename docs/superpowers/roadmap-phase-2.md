@@ -41,8 +41,9 @@ Going live first is worth it: the tutorial is complete, so players can be in it 
 | 17 | The quest board: solo quests, and adventures for 2 to 4 | 10 (lethal fights), 13 (gold and items) |
 | 17b | Welcome, FAQ, a commands channel and tickets | 17 |
 | 18 | Raids: quests for big groups | 17 |
+| 19 | Levels 6 to 10 (later, no date set) | 11, 11b, 11c, 12 |
 
-Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md), [16b](plans/2027-01-12-places-and-maps.md), [17](plans/2027-01-13-quest-board.md), [17b](plans/2027-01-14-welcome-and-tickets.md) and [18](plans/2027-01-15-raids.md) are built. That was the last.
+Plans 10, 10b, 11, 11b, 11c, [11d](plans/2027-01-05-unique-gifts.md) (120 unique Gifts, added along the way), 12, 13, 14, 15, [16](plans/2027-01-11-art.md), [16b](plans/2027-01-12-places-and-maps.md), [17](plans/2027-01-13-quest-board.md), [17b](plans/2027-01-14-welcome-and-tickets.md) and [18](plans/2027-01-15-raids.md) are built. Plan 19 is for later: it has no plan document yet.
 
 ### Plan 10: Death, for graduates
 
@@ -187,6 +188,22 @@ Built: [the plan](plans/2027-01-15-raids.md).
 - **Still no levels:** raids follow the quest rule.
 
 **Decided:** 5 to 8 raiders. Bosses are ordinary SRD monsters with a house rule for acting between turns, since only two SRD monsters in reach have legendary actions. A raider can die only if the whole raid falls.
+
+### Plan 19: Levels 6 to 10
+
+**Decided (Dec 24):** later. Until then, level 5 is the highest (`MAX_LEVEL_NOW`, in `rules/levelup.py` and `bot/levelups.py`).
+
+What it needs:
+
+- **Every class's features for levels 6 to 10,** its subclass's too, with level-up picks suggested and explained as in Plan 11.
+- **Level 4 and 5 spells,** with their slots.
+- **Tougher monsters,** and fights, raids and treasure rebalanced for higher levels.
+- **The Pugilist and the Iaijutsu Practitioner** past level 5, from their class documents, which stay out of the repo.
+
+To decide when it's planned:
+
+- Do Gifts keep growing after level 5?
+- Do levels still come only from campaigns, at most one a session?
 
 ## Rules for every Phase 2 plan
 

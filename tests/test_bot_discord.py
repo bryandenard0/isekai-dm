@@ -768,3 +768,51 @@ def test_the_warning_reaches_the_admins(srd, tmp_path):
     press.item = SimpleNamespace(custom_id=button.custom_id)
     asyncio.run(CoreButton.callback(press, boss))
     assert record()["forever"] and boss.sent[0][0] == "edit"
+
+
+# --- the buttons that build a turn ---------------------------------------------------------------------
+
+def test_a_turn_is_built_with_buttons_and_a_form(core):
+    """The card, then Move, then a typed square: each press is routed by its id, and the form's answer edits the message."""
+    from test_bot_fights import SPEC, party
+
+    from isekai_dm.bot.fights import load_fight, start_fight
+    core.store = party(core.store, players=(("1", "kaito"), ("2", "mira")))
+    core.store.save_party("7", core.store.load_party("g", "Lanterns") | {"thread": "9"})
+    for p in ("1", "2"):
+        core.store.save_character("7", p, core.store.character_of("g", p))
+        core.store.save_session("7", "Lanterns", core.store.load_session("g", "Lanterns"))
+    start_fight(core.srd, core.store, "7", "Lanterns", SPEC, random.Random(5), 0.0)
+    thread, forms = FakeChannel(9, "Lanterns"), []
+    client = FakeClient(core, channels=[thread])
+
+    async def press(custom_id):
+        i = interaction(user=1, client=client)
+
+        async def send_modal(form):
+            i.response._done = True
+            forms.append(form)
+        i.response.send_modal = send_modal
+        item = discord.ui.Button(custom_id=custom_id)
+        match = CoreButton.__discord_ui_compiled_template__.fullmatch(custom_id)
+        await (await CoreButton.from_custom_id(i, item, match)).callback(i)
+        return i
+
+    def offered(label, *path):
+        fight = load_fight(core.store, "7", "Lanterns")
+        from isekai_dm.bot import action_buttons as ab
+        q = ab.follow(fight, core.srd, "1", path)
+        return next(b.custom_id for b in core._act_buttons("7", fight, "1", path, q, 0) if b.label.startswith(label))
+    move = offered("Move")
+    i = asyncio.run(press(move))
+    assert i.sent[0][0] == "edit" and any(b.label == "Pick a square…" for b in i.sent[0][2].children)
+    asyncio.run(press(offered("Pick a square", move.rpartition(".")[2])))
+    [form] = forms
+    form.square._value = "b4"
+    answer = interaction(user=1, client=client)
+
+    async def submit():
+        await form.on_submit(answer)
+    asyncio.run(submit())
+    assert answer.sent[0][0] == "edit" and "move to B4" in answer.sent[0][1]
+    assert "move to B4" in thread.sent[-1]
