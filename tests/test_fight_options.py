@@ -3,6 +3,7 @@ import random
 
 import pytest
 from test_bot_fights import SPEC, party
+from test_quest_rules import leveled
 
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
@@ -71,17 +72,26 @@ def test_a_caster_sees_spells_and_slots_and_a_fighter_does_not(world):
     f = world[2]
     rin = fight_options(SRD, f, "u2")
     ch = f.enc.combatants["Rin"].character
-    assert "**Spells**" in rin and SRD.spell(ch.cantrips[0])["name"] in rin
+    assert "Cantrips (free)" in rin and SRD.spell(ch.cantrips[0])["name"] in rin
     assert "Level 1 (2 of 2 slots left)" in rin
     assert "Burning Hands (15-ft cone from you)" in rin
     ch.slots_expended = {1: 2}
     assert "Level 1 (0 of 2 slots left)" in fight_options(SRD, f, "u2")
-    assert "**Spells**" not in fight_options(SRD, f, "u1")
+    assert "Cantrips" not in fight_options(SRD, f, "u1")
 
 
 def test_abilities_show_what_is_left(world):
-    text = fight_options(SRD, world[2], "u1")
-    assert "**Abilities**" in text and " left" in text
+    f = world[2]
+    assert " left)" in fight_options(SRD, f, "u1")
+
+
+def test_the_card_is_in_main_and_bonus_actions(world):
+    f = world[2]
+    f.enc.combatants["Kaito"].character = leveled(SRD, f.enc.combatants["Kaito"].character, 5)
+    text = fight_options(SRD, f, "u1")
+    main, bonus = text.index("**Main action**"), text.index("**Bonus action**")
+    assert main < text.index("• Unarmed Strike") < text.index("Dash (move twice as far)") < bonus < text.index("• Cunning Action")
+    assert text.index("**Extras**") > bonus and "**Bonus action**" not in fight_options(SRD, f, "u2")
 
 
 def test_a_hidden_enemy_is_not_given_away(world):
@@ -103,7 +113,7 @@ def test_the_fallen_are_told_there_is_nothing_to_do(world):
     f.enc.combatants["Kaito"].hp = 0
     f.enc.combatants["Kaito"].conditions.add("unconscious")
     text = fight_options(SRD, f, "u1")
-    assert "down" in text and "**Attack**" not in text
+    assert "down" in text and "**Main action**" not in text
 
 
 def test_someone_outside_the_fight_and_a_finished_one(world):
