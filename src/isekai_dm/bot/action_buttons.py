@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from isekai_dm.bot.fights import (
+    GRIPS,
     KIND_TO_ALLIES,
     Fight,
     FightError,
@@ -33,6 +34,7 @@ from isekai_dm.combat.area_spells import ZONE_SPELLS, is_self_area
 from isekai_dm.combat.areas import DIRECTION_WORDS, area_squares
 from isekai_dm.combat.blessings import BOONS
 from isekai_dm.combat.board import BoardError, Square, cheapest_path, neighbors, reachable, shortest_path
+from isekai_dm.combat.class_features import attacks_per_action
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.conditions import effective_speed
 from isekai_dm.combat.item_use import POTIONS, usable_items
@@ -48,6 +50,7 @@ from isekai_dm.srd.spell_profiles import SpellProfile, spell_profile
 PAGE = 20                       # choices on one message: Discord takes 25 buttons, and some are for getting around
 LABEL = 80                      # Discord's limit for a button's words
 SLOT_AMOUNTS = {"regain-inspiration", "divine-smite", "convert-spell-slot"}    # their number is a slot's level
+ACTIONS = ("dash", "disengage", "dodge", "hide", "search", "help", "escape")     # each takes the whole action
 PLAIN_ACTIONS = (("Dash", "dash"), ("Disengage", "disengage"), ("Dodge", "dodge"), ("Hide", "hide"))
 
 
@@ -162,15 +165,31 @@ class _Turn:
         return tuple(out)
 
 
+def _spent(t: _Turn) -> tuple[bool, bool]:
+    """Whether the plan leaves no attack, and no action. It says so only when that is sure: the engine has the last word."""
+    if t.me.id in t.enc.wild_forms or any(s.get("name") == "gift" for s in t.plan):
+        return False, False
+    known = {p.name: p.casting for p in _spells(t, every=True)}
+    actions = 1 + sum(s.get("name") == "action-surge" for s in t.plan)
+    swings = sum(s["kind"] in ("attack", *GRIPS) for s in t.plan)
+    others = sum(s["kind"] in ACTIONS or s["kind"] == "cast" and known.get(s["spell"]) == "action" for s in t.plan)
+    others -= any(s.get("name") == "quickened" for s in t.plan)
+    each = max((attacks_per_action(t.srd, t.me, w) for w in attack_names(t.fight, t.me, [])), default=1)
+    return -(-(swings + 1) // each) + others > actions, -(-swings // each) + others >= actions
+
+
 def _script(t: _Turn) -> Script:
-    kinds = [Choice("Move", _move), Choice("Attack", _attack)]
+    no_attack, _ = _spent(t)
+    kinds = [Choice("Move", _move)] if t.feet else []
+    kinds += [] if no_attack else [Choice("Attack", _attack)]
     if _spells(t) and "rage" not in t.me.effects and t.me.id not in t.enc.wild_forms:
         kinds.append(Choice("Cast a spell", _cast))
     if abilities_for(t.srd, t.ch):
         kinds.append(Choice("Use an ability", _ability))
     if _items(t):
         kinds.append(Choice("Use an item", _item))
-    kinds.append(Choice("Something else", _other))
+    if _other_choices(t):
+        kinds.append(Choice("Something else", _other))
     named = {c.label: c.value for c in kinds}
     kind = yield Question("What do you do?", tuple(Choice(c.label, c.label) for c in kinds))
     return (yield from named[kind](t))
@@ -227,8 +246,11 @@ def _attack(t: _Turn) -> Script:
 
 
 # --- spells -------------------------------------------------------------------------------------------------
-def _spells(t: _Turn) -> list[SpellProfile]:
+def _spells(t: _Turn, every: bool = False) -> list[SpellProfile]:
+    """What they can cast; once the action is spent only Bonus Action spells, unless `every` (or they can quicken one)."""
     found = [spell_profile(t.srd, name) for name in castable(t.srd, t.ch)]
+    if not every and _spent(t)[1] and all(a.key != "quickened" for a in abilities_for(t.srd, t.ch)):
+        found = [p for p in found if p.casting != "action"]
     return sorted((p for p in found if p.casting in ("action", "bonus_action")), key=lambda p: (p.level, p.name))
 
 
@@ -391,18 +413,29 @@ def _item(t: _Turn) -> Script:
 
 
 # --- everything anyone can do ---------------------------------------------------------------------------------
-def _other(t: _Turn) -> Script:
-    choices = [Choice(label, kind) for label, kind in PLAIN_ACTIONS]
-    choices += [Choice("Help", "help"), Choice("Grapple", "grapple"), Choice("Shove back", "push"), Choice("Knock down", "prone")]
-    heard = {cid: sq for cid, sq in _hidden_spots(t.enc, t.me.id).items()
-             if sq is not None and t.enc.combatants[cid].side != t.me.side}      # only what their own board shows them
-    if heard:
+def _heard(t: _Turn) -> dict[str, Square]:
+    """The hidden foes whose square their own board shows them."""
+    return {cid: sq for cid, sq in _hidden_spots(t.enc, t.me.id).items()
+            if sq is not None and t.enc.combatants[cid].side != t.me.side}
+
+
+def _other_choices(t: _Turn) -> tuple[Choice, ...]:
+    no_attack, no_action = _spent(t)
+    choices = [] if no_action else [*(Choice(label, kind) for label, kind in PLAIN_ACTIONS), Choice("Help", "help")]
+    if not no_attack:
+        choices += [Choice("Grapple", "grapple"), Choice("Shove back", "push"), Choice("Knock down", "prone")]
+    if _heard(t) and not no_action:
         choices.append(Choice("Search", "search"))
-    if t.enc.grapplers_of(t.me.id) or t.enc._vines_on(t.me) is not None:
+    if not no_action and (t.enc.grapplers_of(t.me.id) or t.enc._vines_on(t.me) is not None):
         choices.append(Choice("Break free", "escape"))
     if t.me.grappling:
         choices.append(Choice("Let go", "release"))
-    kind = yield Question("What else?", tuple(choices))
+    return tuple(choices)
+
+
+def _other(t: _Turn) -> Script:
+    heard = _heard(t)
+    kind = yield Question("What else?", _other_choices(t))
     if kind == "search":
         return {"kind": kind, "target": (yield Question("Search where?", tuple(Choice(f"Near {sq}", cid) for cid, sq in heard.items())))}
     if kind == "help":

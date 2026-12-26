@@ -101,6 +101,8 @@ class Fight:
     used: dict[str, list[str]] = field(default_factory=dict)     # fighter -> ability and reaction keys used
     hinted: dict[str, list[str]] = field(default_factory=dict)   # fighter -> abilities suggested this fight
     ready_at: float = 0.0    # after a command adds a step, the round waits until then for more steps
+    building: dict[str, bool] = field(default_factory=dict)      # fighter -> they're building a turn with buttons, and
+    #                          the round waits for End turn; True once the thread has heard of a plan of theirs
     notes: list[str] = field(default_factory=list)               # what happened as initiative was rolled (not saved)
     kind: str = "tutorial"   # tutorial: characters fall and wake, monsters die; tournament: everyone is knocked out;
     #                          duel: players against each other; practice: one player against a monster (/practice)
@@ -131,7 +133,7 @@ class Fight:
                 "announced": self.announced, "deadline": self.deadline,
                 "extended": self.extended, "plans": self.plans, "attacked": sorted(self.attacked),
                 "hurt": sorted(self.hurt), "saved": sorted(self.saved), "kind": self.kind, "used": self.used, "hinted": self.hinted,
-                "ready_at": self.ready_at, "duel": self.duel, "practice": self.practice,
+                "ready_at": self.ready_at, "building": self.building, "duel": self.duel, "practice": self.practice,
                 "last_stand": self.last_stand, "firm": self.firm, "missed": self.missed, "reminded": self.reminded,
                 "lost": self.lost}
 
@@ -143,7 +145,7 @@ class Fight:
         return cls(doc["party"], doc["thread"], enc, doc["fighters"], doc["reason"], doc["round"], doc["announced"],
                    doc["deadline"], doc["extended"], doc["plans"], set(doc["attacked"]), set(doc["hurt"]),
                    saved=set(doc.get("saved", ())), used=doc.get("used", {}), hinted=doc.get("hinted", {}),
-                   ready_at=doc.get("ready_at", 0.0), kind=doc.get("kind", "tutorial"),
+                   ready_at=doc.get("ready_at", 0.0), building=doc.get("building", {}), kind=doc.get("kind", "tutorial"),
                    duel=doc.get("duel"), practice=doc.get("practice", False), last_stand=doc.get("last_stand", 0),
                    firm=doc.get("firm", False), missed=doc.get("missed", {}), reminded=doc.get("reminded", False),
                    lost=doc.get("lost", False))
@@ -823,6 +825,11 @@ def plan_text(fight: Fight, steps: list[dict]) -> str:
     return ", then ".join(parts)
 
 
+def plan_tree(fight: Fight, steps: list[dict]) -> str:
+    """The turn as a branch that grows by a step at a time."""
+    return "\n".join(f"{chr(0x2003) * n}└ {plan_text(fight, [s])}" for n, s in enumerate(steps))
+
+
 def ability_text(s: dict, names: dict[str, str]) -> str:
     extra = " ".join(str(s[k]) for k in ("option", "amount") if s.get(k))
     return (s.get("label") or ability_name(s["name"])) + (f" ({extra})" if extra else "") + (f" on {names[s['target']]}" if s.get("target") else "")
@@ -956,7 +963,7 @@ def everyone_planned(fight: Fight) -> bool:
     """A raid waits only for those who are still there; if that is no one, the deadline ends the round."""
     able = planners(fight)
     there = [n for n in able if not away(fight, n)]
-    return (bool(there) or not able) and all(n in fight.plans for n in there)
+    return (bool(there) or not able) and all(n in fight.plans and n not in fight.building for n in there)
 
 
 def away(fight: Fight, name: str) -> bool:
@@ -988,7 +995,7 @@ def extend(store, server: str, fight: Fight, player: str) -> str:
     fight.extended = True
     fight.deadline += EXTEND_SECONDS
     save_fight(store, server, fight)
-    return f"⏳ {fight.fighters[player]} asked for more time: the round now ends <t:{int(fight.deadline)}:R>."
+    return f"⏳ {fight.fighters[player]} asked for more time: {EXTEND_SECONDS / 60:.0f} more minutes."
 
 
 def fill_timeouts(fight: Fight) -> list[str]:
@@ -1517,7 +1524,7 @@ def _death_lines(c: Combatant, engine_line: str) -> list[str]:
 
 def next_round(store, server: str, fight: Fight, now: float) -> None:
     fight.round = fight.enc.round
-    fight.plans = {}
+    fight.plans, fight.building = {}, {}
     fight.extended = False
     fight.announced = fight.reminded = False
     fight.deadline = now + ROUND_SECONDS

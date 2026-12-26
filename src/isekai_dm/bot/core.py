@@ -95,6 +95,8 @@ from isekai_dm.bot.fights import (
     next_round,
     opening_text,
     plan_digest,
+    plan_text,
+    plan_tree,
     resolve_round,
     round_due,
     round_prompt,
@@ -1561,7 +1563,8 @@ class BotCore:
                     return []
                 fight = now
                 steps = check_steps(fight, turn.plan, raw)
-                first = me.name not in fight.plans
+                first = me.name not in fight.plans or not fight.building.get(me.name, True)
+                fight.building.pop(me.name, None)            # their words are the whole turn
                 set_plan(self.store, turn.server, fight, turn.plan, steps)
         except BotError as e:
             return _replies(str(e), **to)
@@ -1868,7 +1871,11 @@ class BotCore:
             text = extend(self.store, server, fight, player)
         except FightError as e:
             return [Reply(str(e), ephemeral=True)]
-        return [Reply(text, channel=fight.thread)]
+        prompt = round_prompt(fight)                 # the one clock, put right where it stands
+        if board_image(fight, faces=self._faces(server, fight)) is None:
+            prompt = f"{board_text(fight)}\n{prompt}"
+        can = Button("What can I do?", f"isekai:fight:{server}:{fight.party}:can", "success")
+        return [Reply(prompt, edit=True, buttons=(can,)), Reply(text, channel=fight.thread)]
 
     # --- the buttons that build a turn ------------------------------------------------------------------
     def _act_id(self, server: str, fight, player: str, path: tuple[str, ...], *, new: bool = False) -> str:
@@ -1895,8 +1902,10 @@ class BotCore:
             out.append(Button("More…", to(f"p{(page + 1) % acting.pages(question)}")))
         if path:
             out.append(Button("← Back", self._act_id(server, fight, player, path[:-1])))
-        elif not new and not fight.secret and fight.plans.get(fight.fighters[player]):
-            out.append(Button("Start over", to("x"), "danger"))    # a duel's thread would hear that the plan changed
+        elif fight.plans.get(name := fight.fighters[player]) and (not new or name in fight.building):
+            out.append(Button("End turn", to("z"), "success"))
+            if not new and not fight.secret:                       # a duel's thread would hear that the plan changed
+                out.append(Button("Start over", to("x"), "danger"))
         return tuple(out)
 
     def typed(self, server: str, player: str, custom_id: str, text: str) -> list[Reply]:
@@ -1922,6 +1931,8 @@ class BotCore:
         page = int(path.pop()[1:]) if path and re.fullmatch(r"p\d{1,2}", path[-1]) else 0
         if path == ["x"]:
             return self._start_over(server, player) if plan == acting.plan_mark(fight, player) else menu(PLAN_CHANGED)
+        if path == ["z"]:
+            return self._end_turn(server, player, shown) if plan == acting.plan_mark(fight, player) else menu(PLAN_CHANGED)
         if path and path[-1] == "?":
             path.pop()
             if typed is None:
@@ -1933,7 +1944,7 @@ class BotCore:
             found = acting.follow(fight, self.srd, player, answers)
         except FightError as e:
             if typed is None:
-                return menu(f"⛔ {e}")
+                return menu(f"⛔ {e}" if plan == acting.plan_mark(fight, player) else PLAN_CHANGED)
             found, trouble = acting.follow(fight, self.srd, player, tuple(path)), f"⛔ {e}\n"      # ask for the square again
             return [Reply(trouble + found.text, buttons=self._act_buttons(server, fight, player, tuple(path), found, 0), **shown)]
         if not isinstance(found, dict):
@@ -1941,20 +1952,42 @@ class BotCore:
         if plan != acting.plan_mark(fight, player):          # pressed twice, or a command came in between
             return menu(PLAN_CHANGED)
         try:
-            replies = self._add_step(server, player, found)
+            fight, _ = self._grow_plan(server, player, found, building=True)
         except BotError as e:
             return menu(f"⛔ {e}")
-        fight = self._my_fight(server, player)
-        told = replies[-1]                                   # the plan's echo, for the thread or for them alone
-        after = (*told.buttons, *self._act_menu(server, fight, player))
-        return [Reply(f"{told.text}\nAdd more, or leave it at that.", buttons=after, **shown),
-                *(r for r in replies if not r.ephemeral)]
+        return [self._tree(server, fight, player, **shown)]
 
-    def _wait_while_choosing(self, server: str, player: str):
-        """The player's fight. If their plan so far would let the round play, it waits a little for the next step."""
+    def _tree(self, server: str, fight, player: str, **shown) -> Reply:
+        """The turn so far as a branch, and what can come next. Only the player sees it."""
+        steps = fight.plans[fight.fighters[player]]
+        warn = warning(fight, self.srd, player, steps)
+        lines = ["🌿 **Your turn**", plan_tree(fight, steps), *([warn] if warn else []),
+                 "What next? The round waits for you to press **End turn**."]
+        first = tuple(b for b in self._echo(server, fight, player, steps).buttons if b.label != "Move anyway")
+        return Reply("\n".join(lines), buttons=(*first, *self._act_menu(server, fight, player)), **shown)
+
+    def _end_turn(self, server: str, player: str, shown: dict) -> list[Reply]:
+        """The turn is built: the round no longer waits for them, and the thread hears what they do."""
         with self.store.locked():
             fight = self._fight_to_plan(server, player)
-            if self.command_grace and fight.fighters[player] in fight.plans:
+            name = fight.fighters[player]
+            heard = fight.building.pop(name, True)
+            if self.command_grace:                           # nothing left to wait for on their account
+                fight.ready_at = min(fight.ready_at, self.clock() + self.command_grace)
+            save_fight(self.store, server, fight)
+        steps = fight.plans[name]
+        done = Reply(f"✅ **Your turn is set**\n{plan_tree(fight, steps)}\nTo change it before the round plays, press "
+                     "**What can I do?** again.", **shown)
+        if fight.secret or hidden(fight, player):
+            return [done, *self._has_a_plan(fight, name, not heard)]
+        return [done, Reply(f"📝 {name}: {plan_text(fight, steps)}.", channel=fight.thread)]
+
+    def _wait_while_choosing(self, server: str, player: str):
+        """The player's fight. If their turn was set and would let the round play, it waits a little: they may change it."""
+        with self.store.locked():
+            fight = self._fight_to_plan(server, player)
+            name = fight.fighters[player]
+            if self.command_grace and name in fight.plans and name not in fight.building:
                 fight.ready_at = max(fight.ready_at, self.clock() + 2 * self.command_grace)
                 save_fight(self.store, server, fight)
         return fight
@@ -1964,7 +1997,7 @@ class BotCore:
             fight = self._fight_to_plan(server, player)
             if fight.secret:
                 return [Reply("In a duel, use /plan to replace your plan.", ephemeral=True)]
-            had = fight.plans.pop(fight.fighters[player], None)
+            had = fight.plans.pop(fight.fighters[player], None) and fight.building.pop(fight.fighters[player], True)
             save_fight(self.store, server, fight)
         heard = [Reply(f"📝 {fight.fighters[player]} starts over.", channel=fight.thread)] if had else []
         return [Reply("Your plan is empty. What do you do?", edit=True, buttons=self._act_menu(server, fight, player)), *heard]
@@ -1977,6 +2010,8 @@ class BotCore:
         steps = fight.plans.get(name) if name else None
         if str(fight.round) != round_no or not steps or plan_digest(steps) != digest:
             return [Reply("That plan has changed; post again.", ephemeral=True)]
+        if action == "anyway" and name in fight.building:
+            return [self._tree(server, fight, player, edit=True)]
         if action == "anyway":
             return [Reply(f"{echo(fight, self.srd, player, steps)}\n👍 {name} moves anyway.", edit=True)]
         try:
@@ -1986,6 +2021,8 @@ class BotCore:
                 set_plan(self.store, server, fight, player, steps)
         except BotError as e:
             return [Reply(str(e), ephemeral=True)]
+        if name in fight.building:
+            return [self._tree(server, fight, player, edit=True)]
         return [Reply(echo(fight, self.srd, player, steps), edit=True)]
 
     # --- duels ----------------------------------------------------------------------------------------
@@ -2364,9 +2401,11 @@ class BotCore:
         buttons = (Button("What can I do?", f"isekai:fight:{server}:{party}:can", "success"),)
         if not fight.firm:
             buttons += (Button("Need more time (+2 min)", f"isekai:fight:{server}:{party}:more"),)
-        image = board_image(fight, faces=self._faces(server, fight))
-        text = round_prompt(fight) if image else f"{board_text(fight)}\n{round_prompt(fight)}"
-        return [*hints, Reply(text, channel=thread or fight.thread, buttons=buttons, image=image)]
+        to, image = thread or fight.thread, board_image(fight, faces=self._faces(server, fight))
+        if image is None:
+            return [*hints, Reply(f"{board_text(fight)}\n{round_prompt(fight)}", channel=to, buttons=buttons)]
+        # Discord shows a message's words above its picture, so the clock and the buttons come in one below the board
+        return [*hints, Reply("", channel=to, image=image), Reply(round_prompt(fight), channel=to, buttons=buttons)]
 
     def _remind(self, server: str, party: str, now: float) -> list[Reply]:
         """A raid's round is about to end: call those who haven't planned."""
@@ -2380,7 +2419,7 @@ class BotCore:
             fight.reminded = True
             save_fight(self.store, server, fight)
         who = " ".join(f"<@{p}>" for p in players)
-        return [Reply(f"⏰ {who} The round ends <t:{int(fight.deadline)}:R>. What do you do? Without a plan you take "
+        return [Reply(f"⏰ {who} The round is about to end. What do you do? Without a plan you take "
                       "the Dodge action.", channel=fight.thread)]
 
     def _ability_hints(self, server: str, fight) -> list[Reply]:
@@ -2429,18 +2468,28 @@ class BotCore:
         return fight
 
     def _add_step(self, server, player, step: dict) -> list[Reply]:
-        ready_at = self.clock() + self.command_grace if self.command_grace else 0.0
-        with self.store.locked():
-            fight = self._fight_to_plan(server, player)
-            name = fight.fighters[player]
-            first = name not in fight.plans
-            steps = add_step(self.store, server, fight, player, step, ready_at)
-            if not fight.duel:                       # playing by command is playing: the session isn't silent
-                self.store.update_session(server, fight.party, lambda s: s.update(last=self.clock()))
+        fight, first = self._grow_plan(server, player, step)
+        name = fight.fighters[player]
+        steps = fight.plans[name]
         if fight.secret or hidden(fight, player):
             return [*self._has_a_plan(fight, name, first),
                     self._echo(server, fight, player, steps, ephemeral=True)]
         return [self._echo(server, fight, player, steps, channel=fight.thread)]
+
+    def _grow_plan(self, server, player, step: dict, *, building: bool = False):
+        """One more step. After a button the round waits for End turn, and the thread hears nothing yet; after a command it
+        waits a moment. Returns the fight, and whether this is the first the thread would hear of a plan."""
+        ready_at = self.clock() + self.command_grace if self.command_grace and not building else 0.0
+        with self.store.locked():
+            fight = self._fight_to_plan(server, player)
+            name = fight.fighters[player]
+            heard = fight.building.get(name, name in fight.plans)
+            if building or name in fight.building:
+                fight.building[name] = heard or not building
+            add_step(self.store, server, fight, player, step, ready_at)
+            if not fight.duel:                       # playing by command is playing: the session isn't silent
+                self.store.update_session(server, fight.party, lambda s: s.update(last=self.clock()))
+        return fight, not heard
 
     def _has_a_plan(self, fight, name: str, first: bool) -> list[Reply]:
         """All the thread hears of a private plan. Between duelists it is said once a round: a second time would tell
@@ -2463,7 +2512,7 @@ class BotCore:
         """The plan's echo; with the opportunity-attack warning it carries Move anyway and Disengage first."""
         text = echo(fight, self.srd, player, steps)
         if fight.ready_at > self.clock() and everyone_planned(fight):
-            text += f"\n⏳ The round plays <t:{int(fight.ready_at)}:R>; add more steps until then."
+            text += "\nAdd more now, or the round plays in a moment."
         buttons = ()
         if warning(fight, self.srd, player, steps):
             base = f"isekai:fight:{server}:{fight.party}:{{}}:{player}:{fight.round}:{plan_digest(steps)}"

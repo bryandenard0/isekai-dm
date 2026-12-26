@@ -748,8 +748,9 @@ def test_need_more_time_once_per_round(core):
     from isekai_dm.bot.fights import load_fight
     _fight(core)
     deadline = load_fight(core.store, "g", "Lanterns").deadline
-    [r] = core.button("g", "u2", "isekai:fight:g:Lanterns:more")
-    assert r.channel == "t9" and r.text == f"⏳ Mira asked for more time: the round now ends <t:{int(deadline) + 120}:R>."
+    clock, r = core.button("g", "u2", "isekai:fight:g:Lanterns:more")
+    assert clock.edit and f"<t:{int(deadline) + 120}:R>" in clock.text and [b.label for b in clock.buttons] == ["What can I do?"]
+    assert r.channel == "t9" and r.text == "⏳ Mira asked for more time: 2 more minutes."
     [r] = core.button("g", "u1", "isekai:fight:g:Lanterns:more")
     assert r.ephemeral and r.text == "Someone already asked for more time this round."
     [r] = core.button("g", "u3", "isekai:fight:g:Lanterns:more")
@@ -796,9 +797,9 @@ def test_a_round_posts_the_engine_the_narration_the_board_and_the_next_prompt(co
     engine = texts[0]
     assert "🛡️ Kaito takes the Dodge action." in engine and "🛡️ Mira takes the Dodge action." in engine
     assert texts[1] == "Blades ring in the reeds."
-    assert len(out) == 3 and texts[2].startswith("Round 2. Post what you do")
-    assert out[2].buttons[1].custom_id == "isekai:fight:g:Lanterns:more"
-    assert out[2].image.startswith(b"\x89PNG")
+    assert len(out) == 4 and texts[3].startswith("Round 2. Post what you do") and "<t:" in texts[3]
+    assert out[3].buttons[1].custom_id == "isekai:fight:g:Lanterns:more" and out[3].image is None
+    assert out[2].image.startswith(b"\x89PNG") and not out[2].text and not out[2].buttons       # the board, then its clock
     request = core.dm.client.requests[-1]
     assert "never change who hit" in request.system[-1]["text"]
     assert "🛡️ Kaito takes the Dodge action." in request.messages[0]["content"]
@@ -813,7 +814,7 @@ def test_offline_the_engine_lines_stand_alone(core):
     core.command("g", "u1", "do", action="dodge")
     core.command("g", "u2", "do", action="dodge")
     out = core.tick(["g"])
-    assert len(out) == 2 and out[1].text.startswith("Round 2.") and out[1].image is not None
+    assert len(out) == 3 and out[1].image is not None and out[2].text.startswith("Round 2.")
 
 
 def test_a_hidden_fighter_gets_the_board_privately(core):
@@ -934,8 +935,8 @@ def test_a_hidden_fighters_plan_and_moves_stay_private(core):
 def test_the_prompt_carries_the_board_image_with_everyone_glowing(core):
     replies = _fight(core)
     assert "```" not in replies[0].text and "Initiative:" in replies[0].text
-    prompt = replies[-1]
-    assert prompt.image.startswith(b"\x89PNG") and prompt.image_name == "board.png"
+    board = replies[-2]
+    assert board.image.startswith(b"\x89PNG") and board.image_name == "board.png"
     from isekai_dm.bot.fights import load_fight, waiting
     assert waiting(load_fight(core.store, "g", "Lanterns")) == ["Kaito", "Mira"]
 

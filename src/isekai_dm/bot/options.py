@@ -97,7 +97,6 @@ def fight_options(srd: Srd, fight: Fight, player: str) -> str:
         return "\n".join([*head, "You're down, so there's nothing to plan. A friend can heal you."])
     foes = visible_foes(fight, me)
     head[0] += f" · at {enc.position(me.id)} · move up to {enc._speed_now(me)} ft"
-    head.append(f"⏳ The round ends <t:{int(fight.deadline)}:R>.")
     if me.conditions:
         head.append(f"Conditions: {', '.join(sorted(c.title() for c in me.conditions))}")
     if why := why_idle(me):

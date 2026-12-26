@@ -274,7 +274,7 @@ def test_a_command_leaves_time_to_add_more(paladin3):
     now = [10.0]
     core.clock = lambda: now[0]
     [r] = core.command("g", "u1", "attack", target="Goblin Warrior 1")
-    assert "⏳ The round plays <t:25:R>; add more steps until then." in r.text
+    assert "Add more now" in r.text and "<t:" not in r.text              # the only clock is under the board
     assert core.due(["g"])[0] == []
     now[0] = 20.0
     core.command("g", "u1", "ability", name="smite")

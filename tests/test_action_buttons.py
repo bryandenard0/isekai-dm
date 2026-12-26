@@ -9,6 +9,7 @@ from test_bot_fights import SPEC, party
 from test_bot_kits import _skills
 from test_quest_rules import leveled
 
+from isekai_dm.ai.client import ScriptedClient
 from isekai_dm.bot import action_buttons as ab
 from isekai_dm.bot.config import Settings
 from isekai_dm.bot.core import BotCore
@@ -19,13 +20,16 @@ from isekai_dm.bot.fights import (
     castable,
     check_steps,
     load_fight,
+    next_round,
+    round_due,
     save_fight,
     start_fight,
 )
 from isekai_dm.bot.kits import ARRANGEMENTS, build_from_choices, suggested_increase
-from isekai_dm.combat.board import Square
+from isekai_dm.combat.board import Square, neighbors
 from isekai_dm.rules.spellcasting import class_spells, max_slots
 from isekai_dm.srd import load_srd
+from tests.test_bot_core import _steps
 
 SRD = load_srd()
 CAN = "isekai:fight:g:Lanterns:can"
@@ -107,9 +111,8 @@ def test_an_attack_is_a_weapon_then_an_enemy(table):
     table.press("Attack", "Unarmed Strike", "Goblin Warrior 2")
     [step] = table.plan()
     assert step["kind"] == "attack" and step["target"] == "goblin-warrior-2"
-    thread = next(r for r in table.replies if r.channel)
-    assert "attack Goblin Warrior 2" in thread.text                       # the thread hears of it, as with /attack
     assert "attack Goblin Warrior 2" in table.private.text and "Move" in table.labels      # and there's more to add
+    assert not [r for r in table.replies if r.channel]                    # the thread hears of it when the turn ends
 
 
 def test_a_button_adds_what_the_command_adds():
@@ -180,7 +183,7 @@ def test_a_bigger_slot_is_offered_only_when_it_changes_something(table):
     assert table.labels[:2] == ["Level 1 slot", "Level 2 slot"]
     table.press("Level 2 slot", "Goblin Warrior 1", player="u2")
     assert table.plan("u2")[0]["slot"] == 2
-    table.press("Cast a spell", "Mage Armor", player="u2")
+    table.press("Start over", "Cast a spell", "Mage Armor", player="u2")
     assert "Level 1 slot" not in table.labels
 
 
@@ -211,8 +214,7 @@ def test_break_free_and_let_go_only_when_they_mean_something(table):
 
 
 def test_a_refusal_keeps_the_buttons(table):
-    for _ in range(6):
-        table.core.command("g", "u1", "do", action="dodge")
+    table.change(lambda f: f.plans.update(Kaito=[{"kind": "release"}] * 6))
     table.open()
     table.press("Something else", "Dash")
     assert "At most 6 steps" in table.private.text and len(table.plan()) == 6 and "Move" in table.labels
@@ -240,8 +242,12 @@ def test_start_over_clears_the_plan(table):
     table.open()
     table.press("Something else", "Dash")
     table.press("Start over")
-    assert table.plan() is None and "Start over" not in table.labels
-    assert any(r.channel and "Kaito" in r.text for r in table.replies)
+    assert table.plan() is None and "Start over" not in table.labels and "End turn" not in table.labels
+    assert not [r for r in table.replies if r.channel]                    # the thread hadn't heard of it
+    table.press("Something else", "Dash", "End turn")
+    table.open()
+    table.press("Move", "Next to", "Start over")
+    assert [r.text for r in table.replies if r.channel] == ["📝 Kaito starts over."]
 
 
 def test_a_duelist_is_not_given_away():
@@ -250,9 +256,12 @@ def test_a_duelist_is_not_given_away():
     table.change(lambda f: setattr(f, "practice", True))
     table.open()
     table.press("Something else", "Hide")
+    assert not [r for r in table.replies if r.channel] and "Start over" not in table.labels
+    table.press("Move", "Next to", "End turn")
     assert [r.text for r in table.replies if r.channel] == ["📝 Kaito has a plan."]
-    assert "Start over" not in table.labels
-    table.press("Something else", "Dash")
+    table.change(lambda f: f.plans.update(Kaito=f.plans["Kaito"][:1]))
+    table.open()
+    table.press("Move", "Next to", "End turn")
     assert not [r for r in table.replies if r.channel]
 
 
@@ -289,17 +298,122 @@ def test_a_garbled_button_is_harmless(table, bad):
     assert all(r.ephemeral or r.edit for r in table.send(bad)) and table.plan() is None
 
 
+ONE = {**SPEC, "enemies": [{"monster": "Goblin Warrior", "count": 1, "squares": ["F3"]}]}
+
+
+def alone(grace=15.0):
+    table = Table(players=(("u1", "kaito"),), grace=grace, spec=ONE)
+    table.change(lambda f: setattr(f, "announced", True))
+    return table
+
+
+def due(table):
+    return round_due(table.fight, table.now)
+
+
+def test_each_step_leads_to_the_next_until_you_end_your_turn():
+    """No countdown: however long you take, the round waits for End turn, or for its own time limit."""
+    table = alone()
+    table.open()
+    table.press("Move", "Next to")
+    first = table.private.text
+    assert "└ move to" in first and "What next?" in first and "<t:" not in first and "End turn" in table.labels
+    table.now += 100
+    assert not due(table)
+    table.press("Attack", "Unarmed Strike", "Goblin Warrior 1")
+    assert re.search(r"└ move to \w+\n.+└ attack Goblin Warrior 1", table.private.text)
+    table.send(next(b for b in table.private.buttons if b.label == "End turn").custom_id)
+    edited, heard = table.replies
+    assert edited.edit and not edited.buttons and "What can I do?" in edited.text and "<t:" not in edited.text
+    assert heard.channel == "t1" and "move to" in heard.text and "attack Goblin Warrior 1" in heard.text and "<t:" not in heard.text
+    assert due(table)
+
+
+def test_the_rounds_own_end_still_comes():
+    table = alone()
+    table.open()
+    table.press("Move", "Next to")
+    table.now = table.fight.deadline
+    assert due(table)
+    assert table.fight.plans["Kaito"]                       # and what they had chosen is played
+
+
+def test_words_in_the_thread_replace_a_turn_half_built():
+    table = alone()
+    table.open()
+    table.press("Move", "Next to")
+    table.core.dm.client = ScriptedClient([_steps({"kind": "dodge"})])
+    table.core.command("g", "u1", "plan", text="I hold my ground")
+    table.core.run(table.core._plans.pop())
+    assert table.plan() == [{"kind": "dodge"}] and due(table)
+
+
+def test_a_turn_half_built_ends_with_the_round():
+    table = alone()
+    table.open()
+    table.press("Move", "Next to")
+    f = table.fight
+    next_round(table.store, "g", f, 5.0)
+    assert table.fight.building == {}
+
+
+def test_disengaging_first_stays_in_the_tree():
+    table = alone()
+    table.change(lambda f: f.enc.board.positions.update({"Kaito": Square(4, 2)}))
+    table.open()
+    table.press("Move", "Away")
+    assert "⚠️" in table.private.text and "Move anyway" not in table.labels and "Disengage first" in table.labels
+    table.press("Disengage first")
+    assert [s["kind"] for s in table.plan()] == ["disengage", "move"] and "End turn" in table.labels
+
+
+def test_a_spent_action_is_no_longer_a_branch(table):
+    table.open("u2")
+    table.press("Something else", "Dodge", player="u2")
+    assert "Attack" not in table.labels and "Something else" not in table.labels and "Cast a spell" not in table.labels
+    assert table.labels == ["Move", "End turn", "Start over"]
+
+
+def plays(f, player, *steps):
+    again = Fight.from_doc(f.to_doc())
+    name = again.fighters[player]
+    again.plans[name] = check_steps(again, player, list(steps))
+    return _fighter_turn(again, SRD, again.enc.combatants[name])
+
+
+@pytest.mark.parametrize("cls", sorted(ARRANGEMENTS))
+def test_only_what_the_rules_would_refuse_is_hidden(cls):
+    """Whenever Attack or Something else is gone from the tree, the engine really does refuse one more."""
+    _, f, _ = fight_with(level_5(cls), "B4")
+    foe = next(c for c in f.enc.combatants.values() if c.side == "enemy")
+    foe.hp = foe.max_hp = 500
+    f.enc.board.positions[foe.id] = next(s for s in neighbors(f.enc.board, f.enc.board.positions["Tester"])
+                                         if f.enc.board.in_bounds(s) and s not in f.enc.board.positions.values())
+    hit = {"kind": "attack", "target": foe.name, "weapon": None}
+    surge = [{"kind": "ability", "name": "action-surge"}] if cls == "Fighter" else []
+    hidden = 0
+    for plan in ([hit], [hit, hit], [{"kind": "dodge"}], [hit, {"kind": "dash"}], [hit, *surge], [hit, *surge, hit, hit],
+                 [hit, hit, *surge, hit, hit], [{"kind": "shove", "target": foe.name, "option": "push"}], [{"kind": "dash"}, *surge]):
+        steps = check_steps(f, "u1", plan)
+        f.plans["Tester"] = steps
+        shown = [c.label for c in ab.follow(f, SRD, "u1", ()).choices]
+        for label, more in (("Attack", hit), ("Something else", {"kind": "dodge"})):
+            if label not in shown:
+                hidden += 1
+                assert any(x.startswith("⛔") for x in plays(f, "u1", *plan, more)), (plan, label)
+    assert hidden
+
+
 def test_the_round_waits_while_you_choose():
     table = Table(players=(("u1", "kaito"),), grace=15.0,
                   spec={**SPEC, "enemies": [{"monster": "Goblin Warrior", "count": 1, "squares": ["F3"]}]})
     table.open()
     table.press("Something else")
     assert table.fight.ready_at == 0                       # no plan yet: the round waits anyway
-    table.press("Dash")
-    first = table.fight.ready_at
-    table.now += 10
-    table.press("Attack")
-    assert table.fight.ready_at > first
+    table.press("Dash", "End turn")
+    table.open()                                           # they think again
+    table.press("Move")
+    assert table.now < table.fight.ready_at <= table.now + 30
     assert table.fight.deadline == 121.0                   # never past the round's own end
 
 

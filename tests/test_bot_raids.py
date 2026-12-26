@@ -930,7 +930,7 @@ def test_no_reminder_for_one_who_left(core, clock):
     dodge(core, P1, P2, P3)
     clock.t = fight_of(core, n).deadline - 20
     out = texts(core.tick([G]))
-    assert "⏰ <@104> The round ends" in out and "<@105>" not in out
+    assert "⏰ <@104> The round is about to end" in out and "<@105>" not in out
 
 
 def test_a_death_during_the_call_settles_it(core, clock):
