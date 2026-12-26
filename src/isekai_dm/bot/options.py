@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from isekai_dm.bot.fights import Fight, attack_names, castable, plan_text
 from isekai_dm.combat import ActionError
-from isekai_dm.combat.abilities import abilities_for, ability_uses
+from isekai_dm.combat.abilities import Ability, abilities_for, ability_uses
 from isekai_dm.combat.combatant import Combatant
 from isekai_dm.combat.holding import why_idle
-from isekai_dm.combat.item_use import usable_items
-from isekai_dm.rules.items import item_name
+from isekai_dm.combat.item_use import POTIONS, usable_items
+from isekai_dm.rules.items import Item, item_name
 from isekai_dm.rules.spellcasting import max_slots, slots_left
 from isekai_dm.srd import Srd
 from isekai_dm.srd.spell_profiles import SpellProfile, spell_profile
 
+MAIN, BONUS, EXTRA = "action", "bonus action", "extra"          # the branches of a turn, in the words abilities use
+ONE_ATTACK, WHOLE_TURN = "one attack", "the whole turn"         # two more costs that come out of the main action
 ANYONE = ("Dash (move twice as far) · Disengage (leave safely) · Dodge (harder to hit) · Hide · Help a friend · "
           "Grapple · Shove · Search")
 
@@ -54,36 +56,59 @@ def _spell(p: SpellProfile) -> str:
     where = {None: "any distance", 0: "yourself", 5: "touch"}.get(p.range_ft, f"{p.range_ft} ft")
     if p.range_ft == 0 and p.area:
         where = f"{p.area[1]}-ft {p.area[0]} from you"
-    facts = [where, *(["Bonus Action"] if p.casting == "bonus_action" else []), *(["Concentration"] if p.concentration else [])]
+    facts = [where, *(["Concentration"] if p.concentration else [])]
     return f"{p.name} ({', '.join(facts)})"
 
 
-def _spell_lines(srd: Srd, ch) -> list[str]:
-    """What can be cast on a turn, by level. Reactions fire by themselves, and long castings don't fit in a fight."""
-    by_level: dict[int, list[str]] = {}
+def ability_branch(a: Ability) -> str:
+    """Where an ability belongs: the main action, the bonus action, or what costs neither."""
+    return MAIN if a.cost in (MAIN, ONE_ATTACK, WHOLE_TURN) else BONUS if a.cost == BONUS else EXTRA
+
+
+def item_cost(srd: Srd, item: Item) -> str:
+    """A potion is a bonus action, a scroll takes what its spell takes, and the rest take the main action."""
+    quick = item.key in POTIONS or item.spell and spell_profile(srd, item.spell).casting == "bonus_action"
+    return BONUS if quick else MAIN
+
+
+def _spell_lines(srd: Srd, ch) -> tuple[list[str], list[str]]:
+    """What can be cast on a turn, by level: as a main action, and as a bonus action. Reactions fire by themselves, and
+    long castings don't fit in a fight."""
+    by_level: dict[str, dict[int, list[str]]] = {"action": {}, "bonus_action": {}}
     for name in castable(srd, ch):
         p = spell_profile(srd, name)
-        if p.casting in ("action", "bonus_action"):
-            by_level.setdefault(p.level, []).append(_spell(p))
+        if p.casting in by_level:
+            by_level[p.casting].setdefault(p.level, []).append(_spell(p))
+    main, bonus = by_level["action"], by_level["bonus_action"]
     top, left = max_slots(srd, ch), slots_left(srd, ch)
     lines = []
-    for level in sorted({*by_level, *top}):
+    for level in sorted({*main, *top}):
         if level == 0:
             head = "Cantrips (free)"
         elif level in top:
             head = f"Level {level} ({left.get(level, 0)} of {top[level]} slots left)"
         else:
             head = f"Level {level}"
-        lines.append(f"• {head}: {', '.join(by_level.get(level, [])) or 'use it to cast a lower spell'}")
-    return lines
+        spare = "see your bonus action" if level in bonus else "use it to cast a lower spell"
+        lines.append(f"• {head}: {', '.join(main.get(level, [])) or spare}")
+    return lines, [f"• {f'Level {level} spells' if level else 'Cantrips'}: {', '.join(names)}"
+                   for level, names in sorted(bonus.items())]
 
 
-def _ability_lines(srd: Srd, ch) -> list[str]:
+def _ability_lines(srd: Srd, ch, branch: str) -> list[str]:
     lines = []
     for a in abilities_for(srd, ch):
+        if ability_branch(a) != branch:
+            continue
         left = ability_uses(srd, ch, a)
-        lines.append(f"• {a.name} ({a.cost}{'' if left is None else f', {left} left'}): {a.line}")
+        facts = [*([] if a.cost in (MAIN, BONUS) else [a.cost]), *([] if left is None else [f"{left} left"])]
+        lines.append(f"• {a.name}{f' ({", ".join(facts)})' if facts else ''}: {a.line}")
     return lines
+
+
+def _item_lines(srd: Srd, ch, cost: str) -> list[str]:
+    names = dict.fromkeys(item_name(srd, i) for i in usable_items(srd, ch) if item_cost(srd, i) == cost)
+    return [f"• Use an item: {', '.join(names)}"] if names else []
 
 
 def fight_options(srd: Srd, fight: Fight, player: str) -> str:
@@ -103,18 +128,22 @@ def fight_options(srd: Srd, fight: Fight, player: str) -> str:
         head.append(why)
     if plan := fight.plans.get(me.id):
         head.append(f"📝 Your plan so far: {plan_text(fight, plan)}")
+    main, bonus = _spell_lines(srd, ch)
+    if me.id in enc.wild_forms:
+        main, bonus = ["• You can't cast spells in Wild Shape."], []
+    elif "rage" in me.effects and (main or bonus):
+        main, bonus = ["• You can't cast spells while raging."], []
+    bonus = [*_ability_lines(srd, ch, BONUS), *bonus, *_item_lines(srd, ch, BONUS)]
+    extras = _ability_lines(srd, ch, EXTRA)
     out = [*head, "", "**Enemies**",
            *([f"• {c.name} at {enc.position(c.id)}, {d} ft away" for d, c in foes] or ["None that you can see."]),
-           "", "**Attack**", *_attack_lines(fight, srd, me, foes)]
-    if me.id in enc.wild_forms:
-        out += ["", "You can't cast spells in Wild Shape."]
-    elif spells := _spell_lines(srd, ch):
-        out += ["", "You can't cast spells while raging."] if "rage" in me.effects else ["", "**Spells**", *spells]
-    if abilities := _ability_lines(srd, ch):
-        out += ["", "**Abilities**", *abilities]
-    if items := list(dict.fromkeys(item_name(srd, i) for i in usable_items(srd, ch))):
-        out += ["", "**Items you can use**", f"• {', '.join(items)}"]
+           "", "**Main action** (one a turn)", *_attack_lines(fight, srd, me, foes), *main,
+           *_ability_lines(srd, ch, MAIN), *_item_lines(srd, ch, MAIN), f"• {ANYONE}"]
+    if bonus:
+        out += ["", "**Bonus action** (one a turn)", *bonus]
+    if extras:
+        out += ["", "**Extras** (use neither)", *extras]
     say = "Use /plan" if fight.secret else "Post it in the thread"
     near = foes[0][1].name if foes else "the enemy"
-    return "\n".join([*out, "", "**Anyone can**", f"• {ANYONE}", "",
+    return "\n".join([*out, "",
                       f"Press a button to build your turn, one step at a time. Or {say[0].lower()}{say[1:]} in your own words, like: *I move closer and attack {near}.*"])

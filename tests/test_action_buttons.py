@@ -26,7 +26,10 @@ from isekai_dm.bot.fights import (
     start_fight,
 )
 from isekai_dm.bot.kits import ARRANGEMENTS, build_from_choices, suggested_increase
+from isekai_dm.bot.options import fight_options
+from isekai_dm.combat.abilities import abilities_for
 from isekai_dm.combat.board import Square, neighbors
+from isekai_dm.combat.item_use import usable_items
 from isekai_dm.rules.spellcasting import class_spells, max_slots
 from isekai_dm.srd import load_srd
 from tests.test_bot_core import _steps
@@ -89,26 +92,27 @@ def table():
 
 def test_the_card_has_a_button_for_each_kind_of_action(table):
     table.open("u2")
-    assert table.labels == ["Move", "Attack", "Cast a spell", "Something else"]
+    assert table.labels == ["Move", "Main action"]
     assert table.replies[-1].buttons and not any(r.buttons for r in table.replies[:-1])
 
 
 def test_a_fighter_gets_no_spell_button(table):
     table.open()
-    assert "Cast a spell" not in table.labels
+    table.press("Main action")
+    assert "Cast a spell" not in table.labels and "Attack" in table.labels
 
 
 def test_the_card_stays_and_the_choices_open_beside_it(table):
     table.open()
-    [r] = table.press("Attack")
+    [r] = table.press("Main action")
     assert r.ephemeral and not r.edit
-    [r] = table.press("Unarmed Strike")
+    [r] = table.press("Attack")
     assert r.edit
 
 
 def test_an_attack_is_a_weapon_then_an_enemy(table):
     table.open()
-    table.press("Attack", "Unarmed Strike", "Goblin Warrior 2")
+    table.press("Main action", "Attack", "Unarmed Strike", "Goblin Warrior 2")
     [step] = table.plan()
     assert step["kind"] == "attack" and step["target"] == "goblin-warrior-2"
     assert "attack Goblin Warrior 2" in table.private.text and "Move" in table.labels      # and there's more to add
@@ -118,18 +122,18 @@ def test_an_attack_is_a_weapon_then_an_enemy(table):
 def test_a_button_adds_what_the_command_adds():
     a, b = Table(), Table()
     a.open()
-    a.press("Attack", "Unarmed Strike", "Goblin Warrior 1")
+    a.press("Main action", "Attack", "Unarmed Strike", "Goblin Warrior 1")
     b.core.command("g", "u1", "attack", target="Goblin Warrior 1", weapon="Unarmed Strike")
     assert a.plan() == b.plan()
 
 
 def test_who_is_out_of_reach_is_marked_from_where_the_plan_leaves_you(table):
     table.open()
-    table.press("Attack", "Unarmed Strike")
+    table.press("Main action", "Attack", "Unarmed Strike")
     assert any(x.startswith("Goblin Warrior 1") and "out of reach" in x for x in table.labels)
-    table.press("← Back", "← Back", "Move", "Next to Goblin Warrior 1")
+    table.press("← Back", "← Back", "← Back", "Move", "Next to Goblin Warrior 1")
     assert table.plan()[0]["kind"] == "move"
-    table.press("Attack", "Unarmed Strike")
+    table.press("Main action", "Attack", "Unarmed Strike")
     assert any(x.startswith("Goblin Warrior 1") and "out of reach" not in x for x in table.labels)
 
 
@@ -165,7 +169,7 @@ def test_a_cone_is_aimed_at_who_it_would_catch(table):
         f.enc.board.positions["Rin"], f.enc.board.positions["goblin-warrior-1"] = Square(1, 5), Square(2, 5)
     table.change(close)
     table.open("u2")
-    table.press("Cast a spell", "Burning Hands", player="u2")
+    table.press("Main action", "Cast a spell", "Burning Hands", player="u2")
     assert table.labels[0].startswith("East: Goblin Warrior 1") and len([x for x in table.labels if ":" in x]) >= 8
     table.press("East", player="u2")
     [step] = table.plan("u2")
@@ -179,50 +183,50 @@ def test_a_bigger_slot_is_offered_only_when_it_changes_something(table):
         ch.prepared_spells = ["magic-missile", "mage-armor"]
     table.change(grow)
     table.open("u2")
-    table.press("Cast a spell", "Magic Missile", player="u2")
+    table.press("Main action", "Cast a spell", "Magic Missile", player="u2")
     assert table.labels[:2] == ["Level 1 slot", "Level 2 slot"]
     table.press("Level 2 slot", "Goblin Warrior 1", player="u2")
     assert table.plan("u2")[0]["slot"] == 2
-    table.press("Start over", "Cast a spell", "Mage Armor", player="u2")
+    table.press("Start over", "Main action", "Cast a spell", "Mage Armor", player="u2")
     assert "Level 1 slot" not in table.labels
 
 
 def test_no_slots_left_says_so(table):
     table.change(lambda f: setattr(f.enc.combatants["Rin"].character, "slots_expended", {1: 2}))
     table.open("u2")
-    table.press("Cast a spell", "Burning Hands", player="u2")
+    table.press("Main action", "Cast a spell", "Burning Hands", player="u2")
     assert "no spell slots left" in table.private.text and table.plan("u2") is None and "Move" in table.labels
 
 
 def test_dash_is_one_press_away(table):
     table.open()
-    table.press("Something else", "Dash")
+    table.press("Main action", "Dash")
     assert table.plan() == [{"kind": "dash"}]
 
 
 def test_break_free_and_let_go_only_when_they_mean_something(table):
     table.open()
-    table.press("Something else")
+    table.press("Main action")
     assert "Break free" not in table.labels and "Let go" not in table.labels
 
     def grab(f):
         f.enc.combatants["goblin-warrior-1"].grappling = "Kaito"
     table.change(grab)
     table.open()
-    table.press("Something else")
+    table.press("Main action")
     assert "Break free" in table.labels
 
 
 def test_a_refusal_keeps_the_buttons(table):
     table.change(lambda f: f.plans.update(Kaito=[{"kind": "release"}] * 6))
     table.open()
-    table.press("Something else", "Dash")
+    table.press("Main action", "Dash")
     assert "At most 6 steps" in table.private.text and len(table.plan()) == 6 and "Move" in table.labels
 
 
 def test_a_double_press_adds_one_step(table):
     table.open()
-    table.press("Something else")
+    table.press("Main action")
     dash = next(b for b in table.private.buttons if b.label == "Dash").custom_id
     table.send(dash)
     table.send(dash)
@@ -231,7 +235,7 @@ def test_a_double_press_adds_one_step(table):
 
 def test_a_button_from_an_earlier_round_does_nothing(table):
     table.open()
-    table.press("Something else")
+    table.press("Main action")
     dash = next(b for b in table.private.buttons if b.label == "Dash").custom_id
     table.change(lambda f: setattr(f, "round", 2))
     table.send(dash)
@@ -240,11 +244,11 @@ def test_a_button_from_an_earlier_round_does_nothing(table):
 
 def test_start_over_clears_the_plan(table):
     table.open()
-    table.press("Something else", "Dash")
+    table.press("Main action", "Dash")
     table.press("Start over")
     assert table.plan() is None and "Start over" not in table.labels and "End turn" not in table.labels
     assert not [r for r in table.replies if r.channel]                    # the thread hadn't heard of it
-    table.press("Something else", "Dash", "End turn")
+    table.press("Main action", "Dash", "End turn")
     table.open()
     table.press("Move", "Next to", "Start over")
     assert [r.text for r in table.replies if r.channel] == ["📝 Kaito starts over."]
@@ -255,7 +259,7 @@ def test_a_duelist_is_not_given_away():
     table = Table()
     table.change(lambda f: setattr(f, "practice", True))
     table.open()
-    table.press("Something else", "Hide")
+    table.press("Main action", "Hide")
     assert not [r for r in table.replies if r.channel] and "Start over" not in table.labels
     table.press("Move", "Next to", "End turn")
     assert [r.text for r in table.replies if r.channel] == ["📝 Kaito has a plan."]
@@ -268,9 +272,9 @@ def test_a_duelist_is_not_given_away():
 def test_a_hidden_enemy_is_not_a_button(table):
     table.change(lambda f: f.enc.hide_totals.update({"goblin-warrior-1": 18}))
     table.open()
-    table.press("Attack", "Unarmed Strike")
+    table.press("Main action", "Attack", "Unarmed Strike")
     assert not any("Goblin Warrior 1" in x for x in table.labels) and any("Goblin Warrior 2" in x for x in table.labels)
-    table.press("← Back", "← Back", "Move")
+    table.press("← Back", "← Back", "← Back", "Move")
     assert not any("Goblin Warrior 1" in x for x in table.labels)
 
 
@@ -285,7 +289,7 @@ def test_the_fallen_get_no_buttons(table):
 
 def test_someone_elses_buttons_and_a_finished_fight(table):
     table.open()
-    attack = next(b for b in table.private.buttons if b.label == "Attack").custom_id
+    attack = next(b for b in table.private.buttons if b.label == "Main action").custom_id
     [r] = table.send(attack, player="u9")
     assert r.ephemeral and "not in a fight" in r.text
     table.store.delete_fight("g", "Lanterns")
@@ -320,7 +324,7 @@ def test_each_step_leads_to_the_next_until_you_end_your_turn():
     assert "└ move to" in first and "What next?" in first and "<t:" not in first and "End turn" in table.labels
     table.now += 100
     assert not due(table)
-    table.press("Attack", "Unarmed Strike", "Goblin Warrior 1")
+    table.press("Main action", "Attack", "Unarmed Strike", "Goblin Warrior 1")
     assert re.search(r"└ move to \w+\n.+└ attack Goblin Warrior 1", table.private.text)
     table.send(next(b for b in table.private.buttons if b.label == "End turn").custom_id)
     edited, heard = table.replies
@@ -369,8 +373,7 @@ def test_disengaging_first_stays_in_the_tree():
 
 def test_a_spent_action_is_no_longer_a_branch(table):
     table.open("u2")
-    table.press("Something else", "Dodge", player="u2")
-    assert "Attack" not in table.labels and "Something else" not in table.labels and "Cast a spell" not in table.labels
+    table.press("Main action", "Dodge", player="u2")
     assert table.labels == ["Move", "End turn", "Start over"]
 
 
@@ -383,7 +386,7 @@ def plays(f, player, *steps):
 
 @pytest.mark.parametrize("cls", sorted(ARRANGEMENTS))
 def test_only_what_the_rules_would_refuse_is_hidden(cls):
-    """Whenever Attack or Something else is gone from the tree, the engine really does refuse one more."""
+    """Whenever Attack or Dodge is gone from the tree, the engine really does refuse one more."""
     _, f, _ = fight_with(level_5(cls), "B4")
     foe = next(c for c in f.enc.combatants.values() if c.side == "enemy")
     foe.hp = foe.max_hp = 500
@@ -397,7 +400,9 @@ def test_only_what_the_rules_would_refuse_is_hidden(cls):
         steps = check_steps(f, "u1", plan)
         f.plans["Tester"] = steps
         shown = [c.label for c in ab.follow(f, SRD, "u1", ()).choices]
-        for label, more in (("Attack", hit), ("Something else", {"kind": "dodge"})):
+        for label, more in (("Attack", hit), ("Dodge", {"kind": "dodge"})):
+            if "Main action" in shown:
+                shown = [c.label for c in ab.follow(f, SRD, "u1", (ab.token(ab.Choice("", "Main action")),)).choices]
             if label not in shown:
                 hidden += 1
                 assert any(x.startswith("⛔") for x in plays(f, "u1", *plan, more)), (plan, label)
@@ -408,7 +413,7 @@ def test_the_round_waits_while_you_choose():
     table = Table(players=(("u1", "kaito"),), grace=15.0,
                   spec={**SPEC, "enemies": [{"monster": "Goblin Warrior", "count": 1, "squares": ["F3"]}]})
     table.open()
-    table.press("Something else")
+    table.press("Main action")
     assert table.fight.ready_at == 0                       # no plan yet: the round waits anyway
     table.press("Dash", "End turn")
     table.open()                                           # they think again
@@ -459,15 +464,103 @@ def test_more_than_a_page_of_choices():
     assert ab.pages(q) == 3 and sum((ab.page_of(q, n) for n in range(3)), ()) == q.choices
 
 
-def test_an_ability_that_changes_an_attack_says_to_add_it_first():
-    table = Table(players=(("u1", "kaito"), ("u2", "rin")))
+def labels_at(f, *path):
+    """The buttons under these choices, by their words, for the player u1."""
+    tokens = ()
+    for start in path:
+        q = ab.follow(f, SRD, "u1", tokens)
+        tokens += (ab.token(next(c for c in q.choices if c.label.startswith(start))),)
+    return [c.label for c in ab.follow(f, SRD, "u1", tokens).choices]
 
-    def grow(f):
-        f.enc.combatants["Kaito"].character = leveled(SRD, table.store.character_of("g", "u1"), 5)
-    table.change(grow)
-    table.open()
-    table.press("Use an ability", "Cunning Strike")
-    assert "Add the attack first" in table.private.text and "/attack" not in table.private.text
+
+def grown(cls, *plan):
+    _, f, _ = fight_with(level_5(cls), "B4")
+    f.plans["Tester"] = check_steps(f, "u1", list(plan)) if plan else []
+    return f
+
+
+def test_a_bonus_action_has_a_branch_of_its_own():
+    f = grown("Rogue")
+    assert labels_at(f) == ["Move", "Main action", "Bonus action"]
+    assert any(x.startswith("Cunning Action") for x in labels_at(f, "Bonus action"))
+    assert not any("Cunning Action" in x for x in labels_at(f, "Main action"))
+    f = grown("Cleric")
+    bonus = labels_at(f, "Bonus action")
+    assert any(x.startswith("Healing Word") for x in bonus) and not any(x.startswith("Healing Word") for x in labels_at(f, "Main", "Cast"))
+    assert any(x.startswith("Turn Undead") for x in labels_at(f, "Main action", "Use an ability"))
+
+
+def test_each_is_used_up_on_its_own():
+    f = grown("Fighter", {"kind": "ability", "name": "second-wind"})
+    assert "Bonus action" not in labels_at(f) and "Main action" in labels_at(f)
+    f = grown("Fighter", {"kind": "dodge"})
+    assert "Bonus action" in labels_at(f) and "Main action" not in labels_at(f)
+    assert any(x.startswith("Action Surge") for x in labels_at(f, "Extras"))
+    f = grown("Fighter", {"kind": "dodge"}, {"kind": "ability", "name": "action-surge"})
+    assert "Main action" in labels_at(f)
+
+
+def test_a_potion_is_a_bonus_action():
+    from isekai_dm.rules.gear import add
+    from isekai_dm.rules.items import Item
+    ch = add(SRD, level_5("Fighter"), Item("1", "potion-of-healing"))
+    _, f, _ = fight_with(ch, "B4")
+    assert any("Potion of Healing" in x for x in labels_at(f, "Bonus action")) and "Use an item" not in labels_at(f, "Main action")
+    [potion] = [s for s in [{"kind": "use", "item": i.id} for i in usable_items(SRD, ch)]]
+    f.plans["Tester"] = check_steps(f, "u1", [potion])
+    assert "Bonus action" not in labels_at(f)
+
+
+@pytest.mark.parametrize("cls", sorted(ARRANGEMENTS))
+def test_the_card_names_what_the_buttons_offer(cls):
+    """The card's bonus actions and the Bonus action button come and go together."""
+    f = grown(cls)
+    text = fight_options(SRD, f, "u1")
+    assert ("**Bonus action**" in text) == ("Bonus action" in labels_at(f)) and "Bonus Action)" not in text
+
+
+def test_what_rides_on_an_attack_waits_for_one():
+    hit = {"kind": "attack", "target": "Goblin Warrior 1", "weapon": None}
+    assert "Extras" not in labels_at(grown("Barbarian"))
+    assert any(x.startswith("Reckless Attack") for x in labels_at(grown("Barbarian", hit), "Extras"))
+    assert not any(x.startswith("Divine Smite") for x in labels_at(grown("Paladin"), "Bonus action"))
+    assert any(x.startswith("Divine Smite") for x in labels_at(grown("Paladin", hit), "Bonus action"))
+
+
+def test_a_sorcerer_can_still_quicken_a_second_spell():
+    f = grown("Sorcerer", {"kind": "dodge"})
+    assert labels_at(f, "Main action") == ["Cast a spell, then add Quickened Spell"]
+
+
+@pytest.mark.parametrize("cls", sorted(ARRANGEMENTS))
+def test_every_ability_is_in_exactly_one_branch(cls):
+    hit, spell = {"kind": "attack", "target": "Goblin Warrior 1", "weapon": None}, {"kind": "cast", "spell": "Fire Bolt"}
+    f = grown(cls, hit)
+    if cls == "Sorcerer":
+        f.plans["Tester"] = [*f.plans["Tester"], spell | {"target": "goblin-warrior-1"}]
+    root = labels_at(f)
+    found = [*(labels_at(grown(cls), "Main", "Use an ability") if "Use an ability" in labels_at(grown(cls), "Main") else []),
+             *(labels_at(f, "Bonus") if "Bonus action" in root else []), *(labels_at(f, "Extras") if "Extras" in root else [])]
+    for a in abilities_for(SRD, f.enc.combatants["Tester"].character):
+        assert sum(x == a.name or x.startswith(f"{a.name} (") for x in found) == 1, (a.name, found)
+
+
+@pytest.mark.parametrize("cls", sorted(ARRANGEMENTS))
+def test_the_engine_refuses_a_second_bonus_action(cls):
+    """Once Bonus action is gone from the tree, one more really is refused."""
+    f = grown(cls)
+    mine = [a for a in abilities_for(SRD, f.enc.combatants["Tester"].character)
+            if a.cost == "bonus action" and a.target is None and a.timing == "now" and not a.options and not a.amount]
+    for a in mine:
+        step = {"kind": "ability", "name": a.key}
+        first = plays(f, "u1", step)
+        if any(x.startswith("⛔") for x in first):
+            continue                                       # it can't be used now at all
+        f.plans["Tester"] = check_steps(f, "u1", [step])
+        assert "Bonus action" not in labels_at(f)
+        for b in mine:
+            assert any(x.startswith("⛔") for x in plays(f, "u1", step, {"kind": "ability", "name": b.key})), (a.key, b.key)
+        f.plans["Tester"] = []
 
 
 def level_5(cls):

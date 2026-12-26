@@ -1,6 +1,13 @@
 # Patch notes
 The bot posts these in #patch-notes, one message for each heading below. Newest first. Add a new one at the top; the bot posts it when it next starts. Each heading must be different, and a note can be up to 1,900 letters.
 
+## 26 December 2026: Main actions and bonus actions
+**Changed**
+- **Your turn in clear parts:** the buttons now start with **Move**, **Main action** and **Bonus action**. You get one main action and one bonus action a turn, and each part disappears once you've used it.
+- **Everything in its place:** attacks, most spells, Dash, Dodge and Hide are main actions. Potions, quick spells like Healing Word and many class abilities are bonus actions.
+- **Extras:** things that use neither, like Action Surge, show up when you can use them.
+- **What can I do?** lists your choices under the same headings.
+
 ## 26 December 2026: One step leads to the next
 **Changed**
 - **Your turn grows like a tree:** after each button you see your turn so far and what you can still do. Choices you've used up disappear.

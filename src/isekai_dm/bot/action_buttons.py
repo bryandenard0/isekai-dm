@@ -19,7 +19,17 @@ from isekai_dm.bot.fights import (
     fighter_of,
     plan_digest,
 )
-from isekai_dm.bot.options import attack_reach, visible_foes
+from isekai_dm.bot.options import (
+    BONUS,
+    EXTRA,
+    MAIN,
+    ONE_ATTACK,
+    WHOLE_TURN,
+    ability_branch,
+    attack_reach,
+    item_cost,
+    visible_foes,
+)
 from isekai_dm.combat import ActionError
 from isekai_dm.combat.abilities import (
     HOUND_ORDERS,
@@ -165,34 +175,120 @@ class _Turn:
         return tuple(out)
 
 
-def _spent(t: _Turn) -> tuple[bool, bool]:
-    """Whether the plan leaves no attack, and no action. It says so only when that is sure: the engine has the last word."""
-    if t.me.id in t.enc.wild_forms or any(s.get("name") == "gift" for s in t.plan):
-        return False, False
-    known = {p.name: p.casting for p in _spells(t, every=True)}
-    actions = 1 + sum(s.get("name") == "action-surge" for s in t.plan)
-    swings = sum(s["kind"] in ("attack", *GRIPS) for s in t.plan)
-    others = sum(s["kind"] in ACTIONS or s["kind"] == "cast" and known.get(s["spell"]) == "action" for s in t.plan)
-    others -= any(s.get("name") == "quickened" for s in t.plan)
+@dataclass(frozen=True)
+class _Left:
+    """What the plan leaves. It says something is gone only when that is sure: the engine has the last word."""
+    attack: bool
+    action: bool
+    bonus: bool
+    quicken: bool                # the action is gone, but one more spell could still be quickened
+
+
+def _left(t: _Turn) -> _Left:
+    known = {p.name: p.casting for p in _spells(t)}
+    mine = {a.key: a for a in abilities_for(t.srd, t.ch)}
+    items = {i.id: i for i in gear.items_of(t.srd, t.ch)}
+    costs = []                                         # what each step takes, in the words abilities use
+    for s in t.plan:
+        if s["kind"] in ("attack", *GRIPS):
+            costs.append(ONE_ATTACK)
+        elif s["kind"] in ACTIONS:
+            costs.append(MAIN)
+        elif s["kind"] == "cast":
+            costs.append(known.get(s["spell"], "").replace("_", " "))
+        elif s["kind"] == "use" and s["item"] in items:
+            costs.append(item_cost(t.srd, items[s["item"]]))
+        elif s.get("name") in mine:
+            costs.append(mine[s["name"]].cost)
+    names = [s.get("name") for s in t.plan]
+    quickened = "quickened" in names
+    bonus = not (quickened or BONUS in costs or WHOLE_TURN in costs)
+    if t.me.id in t.enc.wild_forms or "gift" in names:
+        return _Left(True, True, bonus, False)
+    actions, swings = 1 + names.count("action-surge"), costs.count(ONE_ATTACK)
+    others = costs.count(MAIN) + costs.count(WHOLE_TURN) - quickened
     each = max((attacks_per_action(t.srd, t.me, w) for w in attack_names(t.fight, t.me, [])), default=1)
-    return -(-(swings + 1) // each) + others > actions, -(-swings // each) + others >= actions
+    used = -(-swings // each) + others
+    return _Left(-(-(swings + 1) // each) + others <= actions, used < actions, bonus,
+                 used == actions and bonus and "quickened" in mine)
 
 
 def _script(t: _Turn) -> Script:
-    no_attack, _ = _spent(t)
-    kinds = [Choice("Move", _move)] if t.feet else []
-    kinds += [] if no_attack else [Choice("Attack", _attack)]
-    if _spells(t) and "rage" not in t.me.effects and t.me.id not in t.enc.wild_forms:
-        kinds.append(Choice("Cast a spell", _cast))
-    if abilities_for(t.srd, t.ch):
-        kinds.append(Choice("Use an ability", _ability))
-    if _items(t):
-        kinds.append(Choice("Use an item", _item))
-    if _other_choices(t):
-        kinds.append(Choice("Something else", _other))
-    named = {c.label: c.value for c in kinds}
-    kind = yield Question("What do you do?", tuple(Choice(c.label, c.label) for c in kinds))
-    return (yield from named[kind](t))
+    kinds = {"Move": _move} if t.feet else {}
+    kinds |= {name: branch for name, choices, branch in (("Main action", _main_choices, _main),
+              ("Bonus action", _bonus_choices, _bonus), ("Extras", _extra_choices, _extra)) if choices(t)}
+    kind = yield Question("What do you do?", tuple(Choice(k, k) for k in kinds))
+    return (yield from kinds[kind](t))
+
+
+# --- the main action, the bonus action, and what costs neither ------------------------------------------------
+def _main_choices(t: _Turn) -> tuple[Choice, ...]:
+    left = _left(t)
+    out = [Choice("Attack", "attack")] if left.attack else []
+    if (left.action or left.quicken) and _can_cast(t) and _spells(t, "action"):
+        out.append(Choice("Cast a spell" if left.action else "Cast a spell, then add Quickened Spell", "cast"))
+    if _abilities(t, MAIN):
+        out.append(Choice("Use an ability", "ability"))
+    if left.action and _items(t, MAIN):
+        out.append(Choice("Use an item", "item"))
+    if left.action:
+        out += [*(Choice(label, kind) for label, kind in PLAIN_ACTIONS), Choice("Help", "help")]
+    if left.attack:
+        out += [Choice("Grapple", "grapple"), Choice("Shove back", "push"), Choice("Knock down", "prone")]
+    if left.action and _heard(t):
+        out.append(Choice("Search", "search"))
+    if left.action and (t.enc.grapplers_of(t.me.id) or t.enc._vines_on(t.me) is not None):
+        out.append(Choice("Break free", "escape"))
+    return tuple(out)
+
+
+def _main(t: _Turn) -> Script:
+    kind = yield Question("What's your main action?", _main_choices(t))
+    if kind == "attack":
+        return (yield from _attack(t))
+    if kind == "cast":
+        spells = {p.name: p for p in _spells(t, "action")}
+        name = yield Question("Which spell?", tuple(_spell_choice(p, p.name) for p in spells.values()))
+        return (yield from _cast(t, spells[name]))
+    if kind == "ability":
+        mine = {a.key: a for a in _abilities(t, MAIN)}
+        return (yield from _ability(t, mine[(yield Question("Which ability?", tuple(_ability_choice(t, a, a.key)
+                                                                                      for a in mine.values())))]))
+    if kind == "item":
+        items = _items(t, MAIN)
+        return (yield from _item(t, items[(yield Question("Use which item?", tuple(
+            Choice(item_name(t.srd, i), key) for key, i in items.items())))]))
+    return (yield from _plain(t, kind))
+
+
+def _bonus_choices(t: _Turn) -> tuple[Choice, ...]:
+    if not _left(t).bonus:
+        return ()
+    spells = _spells(t, "bonus_action") if _can_cast(t) else []
+    return (*(_ability_choice(t, a, ("ability", a.key)) for a in _abilities(t, BONUS)),
+            *(_spell_choice(p, ("cast", p.name)) for p in spells),
+            *(Choice(item_name(t.srd, i), ("item", key)) for key, i in _items(t, BONUS).items()))
+
+
+def _bonus(t: _Turn) -> Script:
+    kind, what = yield Question("What's your bonus action?", _bonus_choices(t))
+    if kind == "cast":
+        return (yield from _cast(t, next(p for p in _spells(t, "bonus_action") if p.name == what)))
+    if kind == "item":
+        return (yield from _item(t, _items(t, BONUS)[what]))
+    return (yield from _ability(t, next(a for a in _abilities(t, BONUS) if a.key == what)))
+
+
+def _extra_choices(t: _Turn) -> tuple[Choice, ...]:
+    return (*(_ability_choice(t, a, a.key) for a in _abilities(t, EXTRA)),
+            *((Choice("Let go", "release"),) if t.me.grappling else ()))
+
+
+def _extra(t: _Turn) -> Script:
+    key = yield Question("These use neither your main action nor your bonus action. Which one?", _extra_choices(t))
+    if key == "release":
+        return {"kind": "release"}
+    return (yield from _ability(t, next(a for a in _abilities(t, EXTRA) if a.key == key)))
 
 
 # --- moving -------------------------------------------------------------------------------------------------
@@ -246,22 +342,23 @@ def _attack(t: _Turn) -> Script:
 
 
 # --- spells -------------------------------------------------------------------------------------------------
-def _spells(t: _Turn, every: bool = False) -> list[SpellProfile]:
-    """What they can cast; once the action is spent only Bonus Action spells, unless `every` (or they can quicken one)."""
+def _can_cast(t: _Turn) -> bool:
+    return "rage" not in t.me.effects and t.me.id not in t.enc.wild_forms
+
+
+def _spells(t: _Turn, *casting: str) -> list[SpellProfile]:
+    """What they can cast on a turn: all of it, or only what takes an "action" or a "bonus_action"."""
     found = [spell_profile(t.srd, name) for name in castable(t.srd, t.ch)]
-    if not every and _spent(t)[1] and all(a.key != "quickened" for a in abilities_for(t.srd, t.ch)):
-        found = [p for p in found if p.casting != "action"]
-    return sorted((p for p in found if p.casting in ("action", "bonus_action")), key=lambda p: (p.level, p.name))
+    return sorted((p for p in found if p.casting in (casting or ("action", "bonus_action"))), key=lambda p: (p.level, p.name))
 
 
-def _cast(t: _Turn) -> Script:
-    by_name = {p.name: p for p in _spells(t)}
-    name = yield Question("Which spell?", tuple(
-        Choice(f"{p.name} ({f'level {p.level}' if p.level else 'cantrip'}"
-               f"{', Bonus Action' if p.casting == 'bonus_action' else ''})", p.name) for p in by_name.values()))
-    p = by_name[name]
+def _spell_choice(p: SpellProfile, value: Any) -> Choice:
+    return Choice(f"{p.name} ({f'level {p.level}' if p.level else 'cantrip'})", value)
+
+
+def _cast(t: _Turn, p: SpellProfile) -> Script:
     slot = yield from _slot(t, p)
-    return {"kind": "cast", "spell": name, "slot": slot, **(yield from _where(t, p))}
+    return {"kind": "cast", "spell": p.name, "slot": slot, **(yield from _where(t, p))}
 
 
 def _slot(t: _Turn, p: SpellProfile) -> Generator[Question, Any, int | None]:
@@ -340,17 +437,21 @@ def _point(t: _Turn, p: SpellProfile, reach: int | None) -> Generator[Question, 
 
 
 # --- abilities ----------------------------------------------------------------------------------------------
-def _ability(t: _Turn) -> Script:
-    mine = {a.key: a for a in abilities_for(t.srd, t.ch)}
+def _abilities(t: _Turn, branch: str) -> list[Ability]:
+    """The abilities of one branch that the plan leaves room for. What rides on an attack or a spell waits for one."""
+    left, kinds = _left(t), {s["kind"] for s in t.plan}
+    room = {MAIN: left.action, ONE_ATTACK: left.attack, WHOLE_TURN: left.action and left.bonus, BONUS: left.bonus}
+    needs = {NEXT_ATTACK: "attack", ON_HIT: "attack", NEXT_SPELL: "cast"}
+    return [a for a in abilities_for(t.srd, t.ch) if ability_branch(a) == branch and room.get(a.cost, True)
+            and (a.timing not in needs or needs[a.timing] in kinds)]
 
-    def words(a: Ability) -> str:
-        left = ability_uses(t.srd, t.ch, a)
-        return f"{a.name} ({a.cost}{'' if left is None else f', {left} left'})"
-    a = mine[(yield Question("Which ability?", tuple(Choice(words(a), a.key) for a in mine.values())))]
-    first = {NEXT_ATTACK: "attack", ON_HIT: "attack", NEXT_SPELL: "cast"}.get(a.timing)
-    if first and not any(s["kind"] == first for s in t.plan):
-        raise FightError(f"{a.name} goes with {'an attack' if first == 'attack' else 'a spell'}. "
-                         f"Add the {'attack' if first == 'attack' else 'spell'} first, then {a.name}.")
+
+def _ability_choice(t: _Turn, a: Ability, value: Any) -> Choice:
+    left = ability_uses(t.srd, t.ch, a)
+    return Choice(a.name if left is None else f"{a.name} ({left} left)", value)
+
+
+def _ability(t: _Turn, a: Ability) -> Script:
     step: dict = {"kind": "ability", "name": a.key}
     if a.options and not a.square:
         plain = () if a.option_needed else (Choice(f"Just {a.name}", None),)
@@ -387,19 +488,17 @@ def _ability_target(t: _Turn, a: Ability, option: str | None) -> Generator[Quest
 
 
 # --- items --------------------------------------------------------------------------------------------------
-def _items(t: _Turn) -> dict[str, Any]:
-    """What can be used, by id: one of each name, without what the plan has used up."""
+def _items(t: _Turn, cost: str) -> dict[str, Any]:
+    """What can be used at this cost, by id: one of each name, without what the plan has used up."""
     gone = {s["item"] for s in t.plan if s.get("one_use")}
     out: dict[str, Any] = {}
     for i in usable_items(t.srd, t.ch):
-        if i.id not in gone and item_name(t.srd, i) not in {item_name(t.srd, x) for x in out.values()}:
+        if item_cost(t.srd, i) == cost and i.id not in gone and item_name(t.srd, i) not in {item_name(t.srd, x) for x in out.values()}:
             out[i.id] = i
     return out
 
 
-def _item(t: _Turn) -> Script:
-    items = _items(t)
-    item = items[(yield Question("Use which item?", tuple(Choice(item_name(t.srd, i), key) for key, i in items.items())))]
+def _item(t: _Turn, item: Any) -> Script:
     step = {"kind": "use", "item": item.id}
     if item.spell:
         return {**step, **(yield from _where(t, spell_profile(t.srd, item.spell)))}
@@ -419,23 +518,8 @@ def _heard(t: _Turn) -> dict[str, Square]:
             if sq is not None and t.enc.combatants[cid].side != t.me.side}
 
 
-def _other_choices(t: _Turn) -> tuple[Choice, ...]:
-    no_attack, no_action = _spent(t)
-    choices = [] if no_action else [*(Choice(label, kind) for label, kind in PLAIN_ACTIONS), Choice("Help", "help")]
-    if not no_attack:
-        choices += [Choice("Grapple", "grapple"), Choice("Shove back", "push"), Choice("Knock down", "prone")]
-    if _heard(t) and not no_action:
-        choices.append(Choice("Search", "search"))
-    if not no_action and (t.enc.grapplers_of(t.me.id) or t.enc._vines_on(t.me) is not None):
-        choices.append(Choice("Break free", "escape"))
-    if t.me.grappling:
-        choices.append(Choice("Let go", "release"))
-    return tuple(choices)
-
-
-def _other(t: _Turn) -> Script:
+def _plain(t: _Turn, kind: str) -> Script:
     heard = _heard(t)
-    kind = yield Question("What else?", _other_choices(t))
     if kind == "search":
         return {"kind": kind, "target": (yield Question("Search where?", tuple(Choice(f"Near {sq}", cid) for cid, sq in heard.items())))}
     if kind == "help":
